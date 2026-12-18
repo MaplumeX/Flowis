@@ -5,6 +5,8 @@ export interface Tag {
   name: string;
   colorKey: TagColorKey;
   createdAtMs: number;
+  archivedAtMs: number | null;
+  sortOrder: number;
 }
 
 export type SessionStatus = "completed" | "overtime" | "early_ended";
@@ -81,6 +83,7 @@ export interface HistorySummary {
 export interface HistoryPayload {
   summary: HistorySummary;
   sessions: FocusSession[];
+  usedTagIds: string[];
 }
 
 export const TAG_COLOR_KEYS: readonly TagColorKey[] = [

@@ -11,12 +11,14 @@ import {
   DECK_ROOT_SCREEN_VARIANTS,
 } from "./lib/motion";
 import { HistoryView } from "./views/HistoryView";
+import { MattersView } from "./views/MattersView";
 import { SettingsView } from "./views/SettingsView";
 import { TimerView } from "./views/TimerView";
 
 function readInitialRoute(): AppRoute {
   if (typeof window === "undefined") return "timer";
   const hashBase = window.location.hash.split("?")[0];
+  if (hashBase === "#matters") return "matters";
   if (hashBase === "#history") return "history";
   if (hashBase === "#settings") return "settings";
   return "timer";
@@ -108,6 +110,7 @@ export default function App() {
           <TopBar
             view="timer"
             receded={isActiveFocus}
+            onNavigateMatters={() => pushRoute("matters")}
             onNavigateHistory={() => pushRoute("history")}
             onNavigateSettings={() => pushRoute("settings")}
           />
@@ -128,7 +131,7 @@ export default function App() {
               onFinish={engine.finish}
               onSelectTag={engine.selectTag}
               onAssignPostFinishTag={engine.assignPostFinishTag}
-              onCreateTag={engine.createTag}
+              onOpenMatters={() => pushRoute("matters")}
               onReload={engine.reload}
               onDismissPostFinish={engine.dismissPostFinish}
             />
@@ -175,12 +178,24 @@ export default function App() {
                   }
                 />
                 <div className="app-screen-body">
-                  {route === "history" ? (
+                  {route === "matters" ? (
+                    <MattersView
+                      bridge={engine.bridge}
+                      tags={engine.tags}
+                      loading={engine.loading}
+                      error={engine.error}
+                      onCreateTag={engine.createTag}
+                      onUpdateTag={engine.updateTag}
+                      onArchiveTag={engine.archiveTag}
+                      onReorderTags={engine.reorderTags}
+                      onDeleteTag={engine.deleteTag}
+                      onReload={engine.reload}
+                    />
+                  ) : route === "history" ? (
                     <HistoryView
                       bridge={engine.bridge}
                       tags={engine.tags}
-                      onUpdateTag={engine.updateTag}
-                      onDeleteTag={engine.deleteTag}
+                      onOpenMatters={() => pushRoute("matters")}
                       onGoToTimer={() => pushRoute("timer")}
                     />
                   ) : (

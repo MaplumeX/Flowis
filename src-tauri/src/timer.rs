@@ -394,4 +394,74 @@ mod tests {
         assert_eq!(recovered.phase, TimerPhase::Overtime);
         assert_eq!(recovered.overtime_sec, 200);
     }
+
+    #[test]
+    fn additive_migration_upgrades_legacy_tags_table_and_backfills_sort_order() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "
+            CREATE TABLE tags (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                color_key TEXT NOT NULL DEFAULT 'stone',
+                created_at_ms INTEGER NOT NULL
+            );
+            INSERT INTO tags (id, name, color_key, created_at_ms) VALUES
+                ('legacy-b', '阅读', 'sage', 2000),
+                ('legacy-a', '写作', 'amber', 1000);
+            ",
+        )
+        .unwrap();
+
+        let db = Database::from_connection_for_test(conn).unwrap();
+        let tags = db.list_tags().unwrap();
+        assert_eq!(tags.len(), 2);
+        assert_eq!(tags[0].id, "legacy-a");
+        assert_eq!(tags[0].sort_order, 0);
+        assert_eq!(tags[0].archived_at_ms, None);
+        assert_eq!(tags[1].id, "legacy-b");
+        assert_eq!(tags[1].sort_order, 1);
+        assert_eq!(tags[1].archived_at_ms, None);
+    }
+
+    #[test]
+    fn archive_restore_reorder_and_used_tag_ids_work_end_to_end() {
+        let db = Database::open_in_memory().unwrap();
+        let first = db.create_tag("深度阅读", Some("sage"), T0).unwrap();
+        let second = db.create_tag("产品写作", Some("amber"), T0 + 10).unwrap();
+        let third = db.create_tag("代码架构", Some("slate"), T0 + 20).unwrap();
+        assert_eq!(first.sort_order, 0);
+        assert_eq!(second.sort_order, 1);
+        assert_eq!(third.sort_order, 2);
+
+        // Reorder: third -> first -> second
+        let reordered = db
+            .reorder_tags(&[third.id.clone(), first.id.clone(), second.id.clone()])
+            .unwrap();
+        assert_eq!(reordered[0].id, third.id);
+        assert_eq!(reordered[1].id, first.id);
+        assert_eq!(reordered[2].id, second.id);
+
+        // Record a session under `first`, then archive `first`
+        FocusEngine::start(&db, 10, Some(first.id.clone()), T0).unwrap();
+        FocusEngine::finish(&db, T0 + 600_000).unwrap();
+
+        let archived = db.set_tag_archived(&first.id, true, T0 + 700_000).unwrap();
+        assert_eq!(archived.archived_at_ms, Some(T0 + 700_000));
+
+        // Even when filtered to another tag, `used_tag_ids` still reports `first`
+        let filtered = db
+            .get_history(Some(&second.id), T0 - 1000, T0 - 1000)
+            .unwrap();
+        assert!(filtered.sessions.is_empty());
+        assert_eq!(filtered.used_tag_ids, vec![first.id.clone()]);
+
+        // Restoring clears archived_at_ms
+        let restored = db.set_tag_archived(&first.id, false, T0 + 800_000).unwrap();
+        assert_eq!(restored.archived_at_ms, None);
+
+        // Validation errors use "事项" terminology
+        let dup_err = db.create_tag("深度阅读", None, T0 + 900_000).unwrap_err();
+        assert!(dup_err.to_string().contains("已存在同名事项"));
+    }
 }

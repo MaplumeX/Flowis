@@ -1,5 +1,5 @@
 import { motion, type PanInfo } from "motion/react";
-import { CheckCircle2, Info, Tag as TagIcon, X } from "lucide-react";
+import { Bookmark, CheckCircle2, Info, X } from "lucide-react";
 import { formatCompactDuration } from "../lib/format";
 import { hapticTap } from "../lib/haptics";
 import { SNAPPY_TAP, TOAST_VARIANTS } from "../lib/motion";
@@ -108,8 +108,8 @@ export function PostFinishToast({
           }}
           className="inline-flex min-h-[36px] items-center gap-1 rounded-full px-3 text-xs font-semibold text-success-fg transition-colors duration-150 hover:bg-surface-raised/60"
         >
-          <TagIcon className="h-3.5 w-3.5" strokeWidth={2} />
-          <span>{session.tagName ? "换标签" : "补选标签"}</span>
+          <Bookmark className="h-3.5 w-3.5" strokeWidth={2} />
+          <span>{session.tagName ? "换事项" : "补选事项"}</span>
         </motion.button>
         <motion.button
           type="button"

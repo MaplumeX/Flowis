@@ -7,6 +7,8 @@ pub struct Tag {
     pub name: String,
     pub color_key: String,
     pub created_at_ms: i64,
+    pub archived_at_ms: Option<i64>,
+    pub sort_order: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -188,4 +190,5 @@ pub struct HistorySummary {
 pub struct HistoryPayload {
     pub summary: HistorySummary,
     pub sessions: Vec<FocusSession>,
+    pub used_tag_ids: Vec<String>,
 }

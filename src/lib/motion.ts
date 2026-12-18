@@ -136,3 +136,19 @@ export const TOAST_VARIANTS: Variants = {
     transition: { duration: 0.18, ease: EMPHASIZED_ACCEL },
   },
 };
+
+export const DIALOG_PANEL_VARIANTS: Variants = {
+  initial: { opacity: 0, scale: 0.96, y: 8 },
+  animate: {
+    opacity: 1,
+    scale: 1,
+    y: 0,
+    transition: CONTROL_SPRING,
+  },
+  exit: {
+    opacity: 0,
+    scale: 0.96,
+    y: 6,
+    transition: { duration: 0.16, ease: EMPHASIZED_ACCEL },
+  },
+};

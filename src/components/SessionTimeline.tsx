@@ -81,7 +81,7 @@ export function SessionTimeline({
                       </span>
                     ) : (
                       <span className="text-xs font-medium text-text-muted">
-                        无标签
+                        无事项
                       </span>
                     )}
 

@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { LayoutGroup, motion } from "motion/react";
-import { AlertCircle, Clock, SlidersHorizontal } from "lucide-react";
+import { AlertCircle, Archive, Clock, SlidersHorizontal } from "lucide-react";
 import { DeleteSessionConfirmSheet } from "../components/DeleteSessionConfirmSheet";
 import { SessionTimeline } from "../components/SessionTimeline";
 import { SummaryCard } from "../components/SummaryCard";
-import { TagManageSheet } from "../components/TagManageSheet";
 import { getLocalDayAndWeekBounds } from "../lib/format";
 import { hapticTap } from "../lib/haptics";
 import { INDICATOR_SPRING, SNAPPY_TAP } from "../lib/motion";
@@ -17,19 +16,13 @@ import {
   type FocusSession,
   type HistoryPayload,
   type Tag,
-  type TagColorKey,
 } from "../types/focus";
 
 interface HistoryViewProps {
   bridge: FocusBridge;
   tags: Tag[];
   previewStateOverride?: string | null;
-  onUpdateTag: (
-    id: string,
-    name: string,
-    colorKey: TagColorKey
-  ) => Promise<Tag>;
-  onDeleteTag: (id: string) => Promise<void>;
+  onOpenMatters: () => void;
   onGoToTimer: () => void;
 }
 
@@ -43,14 +36,14 @@ const EMPTY_HISTORY: HistoryPayload = {
     weekSessions: 0,
   },
   sessions: [],
+  usedTagIds: [],
 };
 
 export function HistoryView({
   bridge,
   tags,
   previewStateOverride,
-  onUpdateTag,
-  onDeleteTag,
+  onOpenMatters,
   onGoToTimer,
 }: HistoryViewProps) {
   const [hashPreviewState, setHashPreviewState] = useState<string | null>(() =>
@@ -77,8 +70,6 @@ export function HistoryView({
   const [pendingDeleteSession, setPendingDeleteSession] =
     useState<FocusSession | null>(null);
   const [deletingSession, setDeletingSession] = useState(false);
-
-  const [manageTagsOpen, setManageTagsOpen] = useState(false);
 
   const loadHistory = useCallback(async () => {
     if (previewState === "loading") {
@@ -116,7 +107,30 @@ export function HistoryView({
 
   useEffect(() => {
     void loadHistory();
-  }, [loadHistory]);
+  }, [loadHistory, tags]);
+
+  useEffect(() => {
+    if (
+      selectedFilter !== null &&
+      selectedFilter !== "__untagged__" &&
+      !tags.some((t) => t.id === selectedFilter)
+    ) {
+      setSelectedFilter(null);
+    }
+  }, [selectedFilter, tags]);
+
+  const activeFilterTags = useMemo(
+    () => tags.filter((t) => t.archivedAtMs === null),
+    [tags]
+  );
+
+  // Archived matters with historical sessions remain filterable at the tail of the rail
+  // while staying hidden from daily timer selection.
+  // See ADR 2026-12-18-matter-management-and-dialog-redesign.
+  const archivedFilterTags = useMemo(() => {
+    const usedSet = new Set(data.usedTagIds);
+    return tags.filter((t) => t.archivedAtMs !== null && usedSet.has(t.id));
+  }, [tags, data.usedTagIds]);
 
   const handleConfirmDeleteSession = async () => {
     if (!pendingDeleteSession) return;
@@ -130,23 +144,6 @@ export function HistoryView({
     } finally {
       setDeletingSession(false);
     }
-  };
-
-  const handleUpdateTag = async (
-    id: string,
-    name: string,
-    colorKey: TagColorKey
-  ) => {
-    await onUpdateTag(id, name, colorKey);
-    await loadHistory();
-  };
-
-  const handleDeleteTag = async (id: string) => {
-    await onDeleteTag(id);
-    if (selectedFilter === id) {
-      setSelectedFilter(null);
-    }
-    await loadHistory();
   };
 
   const isGlobalEmpty =
@@ -220,14 +217,14 @@ export function HistoryView({
           {/* Today & Week Unified Summary Card */}
           <SummaryCard summary={data.summary} loading={loading} />
 
-          {/* Tag Filter Bar (visible once there are sessions or active filters) */}
+          {/* Matter Filter Bar (visible once there are sessions or active filters) */}
           {!loading && (
             <div className="flex items-center gap-2">
               <LayoutGroup id="history-tag-filters">
                 <div
                   className="no-scrollbar flex flex-1 items-center gap-2 overflow-x-auto py-0.5"
                   role="tablist"
-                  aria-label="按标签筛选专注记录"
+                  aria-label="按事项筛选专注记录"
                 >
                   <motion.button
                     type="button"
@@ -280,10 +277,10 @@ export function HistoryView({
                         className="absolute inset-0 rounded-full bg-accent"
                       />
                     )}
-                    <span className="relative z-10">无标签</span>
+                    <span className="relative z-10">无事项</span>
                   </motion.button>
 
-                  {tags.map((tag) => {
+                  {activeFilterTags.map((tag) => {
                     const active = selectedFilter === tag.id;
                     return (
                       <motion.button
@@ -325,23 +322,60 @@ export function HistoryView({
                       </motion.button>
                     );
                   })}
+
+                  {archivedFilterTags.map((tag) => {
+                    const active = selectedFilter === tag.id;
+                    return (
+                      <motion.button
+                        key={tag.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        title={`${tag.name}（已归档）`}
+                        whileTap={SNAPPY_TAP}
+                        onClick={() => {
+                          hapticTap(bridge);
+                          setSelectedFilter(tag.id);
+                        }}
+                        className={`relative inline-flex min-h-[40px] max-w-[152px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs transition-colors duration-150 ${
+                          active
+                            ? "font-semibold text-accent-fg"
+                            : "border border-border bg-surface font-medium text-text-muted hover:text-text-secondary"
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layout="position"
+                            layoutId="history-filter-active"
+                            transition={INDICATOR_SPRING}
+                            aria-hidden="true"
+                            className="absolute inset-0 rounded-full bg-accent"
+                          />
+                        )}
+                        <Archive
+                          className="relative z-10 h-3 w-3 shrink-0"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span className="relative z-10 truncate">{tag.name}</span>
+                      </motion.button>
+                    );
+                  })}
                 </div>
               </LayoutGroup>
 
-              {tags.length > 0 && (
-                <motion.button
-                  type="button"
-                  whileTap={SNAPPY_TAP}
-                  onClick={() => {
-                    hapticTap(bridge);
-                    setManageTagsOpen(true);
-                  }}
-                  aria-label="管理标签"
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
-                >
-                  <SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} />
-                </motion.button>
-              )}
+              <motion.button
+                type="button"
+                whileTap={SNAPPY_TAP}
+                onClick={() => {
+                  hapticTap(bridge);
+                  onOpenMatters();
+                }}
+                aria-label="管理事项"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+              >
+                <SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} />
+              </motion.button>
             </div>
           )}
 
@@ -372,15 +406,6 @@ export function HistoryView({
           )}
         </>
       ) : null}
-
-      {/* Tag Management Bottom Sheet */}
-      <TagManageSheet
-        open={manageTagsOpen}
-        tags={tags}
-        onUpdateTag={handleUpdateTag}
-        onDeleteTag={handleDeleteTag}
-        onClose={() => setManageTagsOpen(false)}
-      />
 
       {/* Delete Session Confirmation Sheet */}
       <DeleteSessionConfirmSheet

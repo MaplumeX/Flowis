@@ -229,7 +229,7 @@ export function useFocusEngine(customBridge?: FocusBridge) {
           const next = await bridgeRef.current.updateActiveTag(tagId);
           setSnapshot(next);
         } catch (e) {
-          setError(e instanceof Error ? e.message : "更新标签失败");
+          setError(e instanceof Error ? e.message : "更新事项失败");
         }
       }
     },
@@ -247,7 +247,7 @@ export function useFocusEngine(customBridge?: FocusBridge) {
           prev ? { ...prev, session: updated } : null
         );
       } catch (e) {
-        setError(e instanceof Error ? e.message : "补选标签失败");
+        setError(e instanceof Error ? e.message : "补选事项失败");
       }
     },
     []
@@ -270,6 +270,24 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     },
     []
   );
+
+  const archiveTag = useCallback(
+    async (id: string, archived: boolean): Promise<Tag> => {
+      const updated = await bridgeRef.current.setTagArchived(id, archived);
+      setTags((prev) => prev.map((t) => (t.id === id ? updated : t)));
+      if (archived && snapshot.phase === "idle") {
+        setSelectedTagId((prev) => (prev === id ? null : prev));
+      }
+      return updated;
+    },
+    [snapshot.phase]
+  );
+
+  const reorderTags = useCallback(async (ids: string[]): Promise<Tag[]> => {
+    const next = await bridgeRef.current.reorderTags(ids);
+    setTags(next);
+    return next;
+  }, []);
 
   const deleteTag = useCallback(async (id: string) => {
     await bridgeRef.current.deleteTag(id);
@@ -308,6 +326,8 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     assignPostFinishTag,
     createTag,
     updateTag,
+    archiveTag,
+    reorderTags,
     deleteTag,
     saveSettings,
     dismissPostFinish,

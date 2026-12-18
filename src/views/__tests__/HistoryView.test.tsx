@@ -4,17 +4,20 @@ import { createMockBridge } from "../../lib/tauriBridge";
 import { HistoryView } from "../HistoryView";
 
 describe("HistoryView", () => {
-  it("renders today/week summary, overtime badges, tag filtering, and delete confirmation", async () => {
+  it("renders today/week summary, overtime badges, matter filtering, archived filter visibility, and delete confirmation", async () => {
     const bridge = createMockBridge({ empty: false });
+    // Archive one matter WITH sessions (tag-reading) and one WITHOUT sessions (tag-code)
+    await bridge.setTagArchived("tag-reading", true);
+    await bridge.setTagArchived("tag-code", true);
     const tags = await bridge.listTags();
+    const onOpenMatters = vi.fn();
 
     render(
       <HistoryView
         bridge={bridge}
         tags={tags}
         previewStateOverride={null}
-        onUpdateTag={bridge.updateTag}
-        onDeleteTag={bridge.deleteTag}
+        onOpenMatters={onOpenMatters}
         onGoToTimer={vi.fn()}
       />
     );
@@ -27,11 +30,19 @@ describe("HistoryView", () => {
     // Shows seeded sessions & overtime badge
     expect(screen.getByText("+13m")).toBeInTheDocument();
 
-    // Filter to tagless sessions
-    fireEvent.click(screen.getByRole("tab", { name: "无标签" }));
+    // Archived matter with sessions stays filterable; archived matter without sessions is hidden
+    expect(screen.getByRole("tab", { name: "深度阅读" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "代码架构" })).not.toBeInTheDocument();
+
+    // Filter to matterless sessions
+    fireEvent.click(screen.getByRole("tab", { name: "无事项" }));
     await waitFor(() => {
       expect(screen.queryByText("+13m")).not.toBeInTheDocument();
     });
+
+    // Clicking manage button navigates to MattersView
+    fireEvent.click(screen.getByRole("button", { name: "管理事项" }));
+    expect(onOpenMatters).toHaveBeenCalledTimes(1);
 
     // Switch back to all and delete a session through confirmation dialog
     fireEvent.click(screen.getByRole("tab", { name: "全部" }));
@@ -57,8 +68,7 @@ describe("HistoryView", () => {
         bridge={bridge}
         tags={[]}
         previewStateOverride={null}
-        onUpdateTag={bridge.updateTag}
-        onDeleteTag={bridge.deleteTag}
+        onOpenMatters={vi.fn()}
         onGoToTimer={onGoToTimer}
       />
     );
@@ -68,7 +78,7 @@ describe("HistoryView", () => {
     });
 
     expect(
-      screen.queryByRole("tablist", { name: "按标签筛选专注记录" })
+      screen.queryByRole("tablist", { name: "按事项筛选专注记录" })
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "去专注" }));
@@ -82,8 +92,7 @@ describe("HistoryView", () => {
         bridge={bridge}
         tags={[]}
         previewStateOverride="error"
-        onUpdateTag={bridge.updateTag}
-        onDeleteTag={bridge.deleteTag}
+        onOpenMatters={vi.fn()}
         onGoToTimer={vi.fn()}
       />
     );
