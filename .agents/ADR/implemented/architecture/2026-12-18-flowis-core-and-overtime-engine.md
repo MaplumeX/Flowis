@@ -20,7 +20,7 @@ Flowis uses **Tauri v2 + React 19 + TypeScript + Vite + Tailwind CSS v4** with a
 - Lifecycle states:
   - `Idle` — user selects duration (`1–120m`, `1m` step, quick anchors `15 / 25 / 45 / 60`, remembers last-used duration) and optionally picks a tag.
   - `Focusing` — counts down toward `planned_sec`. Pause/resume is supported; paused intervals are excluded from effective focus duration.
-  - `GraceOvertime` — triggers seamlessly at `00:00` with a single gentle cue (`sound_vibrate | vibrate | silent`, no blocking dialog). During the configurable grace window (`0 / 15 / 30 / 60s`, default `30s`), the clock continues counting continuously; finishing inside the grace window records a standard `completed` session with `overtime_sec = 0` and `actual_focus_sec = planned_sec`.
+  - `GraceOvertime` — triggers seamlessly at `00:00` with a single gentle cue (`sound_vibrate | vibrate | silent`, no blocking dialog). During the configurable grace window (`0–3600s`, default `30s`, clamped to `MAX_GRACE_SEC = 3600`; widened from the original `0 / 15 / 30 / 60s` presets in [the custom grace window and pause-gated finish decision](../feature/2026-12-18-custom-grace-window-and-pause-gated-finish.md)), the clock continues counting continuously; finishing inside the grace window records a standard `completed` session with `overtime_sec = 0` and `actual_focus_sec = planned_sec`.
   - `Overtime` — once elapsed time passes `planned_sec + grace_sec` without confirmation, the UI explicitly displays `+MM:SS` flow overtime (including the continuous grace seconds so no focus time is lost) until the user manually ends the session.
   - `Paused` — freezes elapsed accumulation from `Focusing`, `GraceOvertime`, or `Overtime` until resumed.
 - Early termination & tag binding:
@@ -33,7 +33,7 @@ Flowis uses **Tauri v2 + React 19 + TypeScript + Vite + Tailwind CSS v4** with a
   - `tags (id, name, color_key, created_at_ms, archived_at_ms)`
   - `focus_sessions (id, tag_id REFERENCES tags(id) ON DELETE SET NULL, started_at_ms, ended_at_ms, planned_sec, actual_focus_sec, overtime_sec, paused_sec, status)`
   - `active_session (singleton row)` — persisted on every state transition so process termination / cold relaunch reconstructs the exact countdown or `+MM:SS` overtime state immediately.
-  - `app_settings (key, value)` — stores `theme_mode` (`system | light | dark`), `grace_sec` (default `30`), `cue_mode` (`sound_vibrate | vibrate | silent`), `keep_screen_on` (default `false`), and `last_duration_min` (default `25`).
+  - `app_settings (key, value)` — stores `theme_mode` (`system | light | dark`), `grace_sec` (`0–3600`, default `30`), `cue_mode` (`sound_vibrate | vibrate | silent`), `keep_screen_on` (default `false`), and `last_duration_min` (default `25`).
 - Deleting a tag sets `tag_id = NULL` on linked sessions rather than deleting historical focus time.
 
 ### Android background reliability & cross-platform boundary
@@ -42,7 +42,7 @@ Flowis uses **Tauri v2 + React 19 + TypeScript + Vite + Tailwind CSS v4** with a
 - On desktop targets (Linux/Windows), the plugin compiles cleanly with a lightweight no-op adapter (`src/desktop.rs`) so core Rust and frontend code stay cross-platform without conditional clutter.
 
 ### Companion design records
-Visual tokens, corner radii, contrast ratios, and component contracts are governed by [the Flowis design system](../design/2026-12-18-flowis-design-system.md). Android-native UI shell commands added to `tauri-plugin-focus-service` (`perform_haptic`, `set_system_bars_theme`, `set_back_intercept`), navigation stack transitions, and draggable sheet interactions are governed by [the Android-native interaction and motion decision](../design/2026-12-18-android-native-interaction-and-motion.md). User-facing "事项" terminology, additive `tags` columns (`archived_at_ms`, `sort_order`), pure selection dialogs, and dedicated matter management are governed by [the matter management and dialog redesign](../feature/2026-12-18-matter-management-and-dialog-redesign.md).
+Visual tokens, corner radii, contrast ratios, and component contracts are governed by [the Flowis design system](../design/2026-12-18-flowis-design-system.md). Android-native UI shell commands added to `tauri-plugin-focus-service` (`perform_haptic`, `set_system_bars_theme`, `set_back_intercept`), navigation stack transitions, and draggable sheet interactions are governed by [the Android-native interaction and motion decision](../design/2026-12-18-android-native-interaction-and-motion.md). Custom grace-window numeric input (`0–3600s`) and pause-gated timer finishing are governed by [the custom grace window and pause-gated finish decision](../feature/2026-12-18-custom-grace-window-and-pause-gated-finish.md). User-facing "事项" terminology, additive `tags` columns (`archived_at_ms`, `sort_order`), pure selection dialogs, and dedicated matter management are governed by [the matter management and dialog redesign](../feature/2026-12-18-matter-management-and-dialog-redesign.md).
 
 ## Alternatives considered
 

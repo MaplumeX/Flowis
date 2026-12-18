@@ -4,7 +4,7 @@
 
 - **Audience & Context**: Everyday individual focus sessions on Android (mobile-first, ~400px) and future desktop windows (`max-width: 480px`), designed for quick entry, minimal friction, and uninterrupted transition from countdown into flow overtime.
 - **Voice & Tone**: Calm, concise, non-judgmental.
-  - Primary actions: `开始专注` / `暂停` / `继续` / `结束专注`
+  - Primary actions: `开始专注` / `暂停` / `继续专注` / `结束` (while timing, only `暂停` is shown; `继续专注` and `结束` appear only when paused)
   - Empty state: `还没有专注记录` — `选一个顺手的时长，开始第一段专注。` — `去专注`
   - Error state: `暂时无法读取本地数据` — `重新加载`
 - **Aesthetic Thesis**: Soft warm off-white surfaces (`#f9f8f6`) and warm charcoal ink (`#231f1a`) paired with an Android-native interaction skeleton — flush `28px` top-corner draggable modal sheets, Material 3 Shared Axis X secondary routes, spring press feedback, native haptics, and synchronized system bars. Warm amber (`--flow-*`) is reserved strictly for overtime flow semantics.
@@ -30,7 +30,7 @@
 | `TopBar` | `src/components/TopBar.tsx` | Root Timer (`事项` / `记录` / `设置`) / Pushed Matters, History & Settings header | `default`, `focus-receded`, `focus-visible` | `--text`, `--text-muted`, `--accent-subtle` |
 | `BottomSheet` | `src/components/BottomSheet.tsx` | Draggable confirmation sheet (`28px` top radius, scroll-top handoff, overscroll skirt) | `open`, `dragging`, `dismiss-disabled` | `--surface-raised`, `--surface-scrim`, `--border-strong`, `--shadow-lg` |
 | `CenterDialog` | `src/components/CenterDialog.tsx` | Centered modal card (`16px` radius, `max-w-[380px]`, LIFO back/Esc dismiss) | `open`, `dismiss-disabled` | `--surface-raised`, `--surface-scrim`, `--border`, `--shadow-lg` |
-| `TimerDisplay` | `src/components/TimerDisplay.tsx` | `idle`, `focusing`, `paused`, `grace`, `overtime` | `default`, `loading`, `edge` (`>= 100m` `H:MM:SS`) | `--text`, `--flow-digits`, `--flow-subtle`, `--flow-fg` |
+| `TimerDisplay` | `src/components/TimerDisplay.tsx` | `idle`, `focusing`, `paused`, `paused-grace`, `paused-overtime`, `grace`, `overtime` | `default`, `loading`, `edge` (`>= 100m` `H:MM:SS`) | `--text`, `--flow-digits`, `--flow-subtle`, `--flow-fg` |
 | `DurationRuler` | `src/components/DurationRuler.tsx` | Interactive horizontal dial + `layoutId` anchors | `default`, `dragging`, `focus-visible`, `disabled` | `--text`, `--border-strong`, `--text-muted`, `--accent` |
 | `TagPill` / `MatterPickerDialog` | `src/components/TagPill.tsx`, `src/components/MatterPickerDialog.tsx` | Matterless (`无事项`) / Matter pill + pure-selection centered dialog (no inline creation) | `default`, `empty`, `edge` (CJK truncate) | `--surface-raised`, `--surface-sunken`, `--tag-*`, `--accent-subtle` |
 | `MattersView` / `MatterFormDialog` / `DeleteMatterConfirmDialog` | `src/views/MattersView.tsx`, `src/components/MatterFormDialog.tsx`, `src/components/DeleteMatterConfirmDialog.tsx` | Full-screen pushed matter management (CRUD via centered dialogs, collapsible archive, sort-mode drag handles) | `default`, `sorting`, `empty`, `loading`, `error`, `edge` | `--surface-raised`, `--surface-sunken`, `--tag-*`, `--accent`, `--danger-cta` |
@@ -38,4 +38,4 @@
 | `DeleteSessionConfirmSheet` | `src/components/DeleteSessionConfirmSheet.tsx` | Destructive session deletion bottom sheet | `default`, `loading`, `focus-visible` | `--surface-raised`, `--danger-cta`, `--border-strong` |
 | `PostFinishToast` | `src/components/PostFinishToast.tsx` | Spring swipe-dismissable post-session summary + matter assign (`补选事项` / `换事项`) | `default`, `empty` (matterless), `error` | `--surface-raised`, `--success-subtle`, `--flow-fg` |
 | `SummaryCard` / `SessionTimeline` | `src/components/SummaryCard.tsx`, `src/components/SessionTimeline.tsx` | Today/Week stats + date-grouped timeline + active/archived matter filter bar | `default`, `empty`, `loading`, `error`, `edge` | `--surface-raised`, `--text`, `--flow-fg`, `--border` |
-| `SettingsView` | `src/views/SettingsView.tsx` | Full-screen pushed Android settings page with grouped cards, `layoutId` segments & spring switch | `default`, `loading`, `error`, `focus-visible`, `disabled` | `--surface-raised`, `--surface-sunken`, `--accent`, `--success-fg` |
+| `SettingsView` | `src/views/SettingsView.tsx` | Full-screen pushed Android settings page with grouped cards, numeric grace-window input (`0–3600s`), `layoutId` segments & spring switch | `default`, `loading`, `error`, `validation-alert`, `focus-visible`, `disabled` | `--surface-raised`, `--surface-sunken`, `--accent`, `--success-fg`, `--danger-fg`, `--danger-border` |
