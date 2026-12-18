@@ -1,91 +1,215 @@
-import { useEffect, useState } from "react";
-import { SettingsSheet } from "./components/SettingsSheet";
-import { TopBar } from "./components/TopBar";
+import { useCallback, useEffect, useState } from "react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { TopBar, type AppRoute } from "./components/TopBar";
+import { useAndroidBack } from "./hooks/useAndroidBack";
 import { useFocusEngine } from "./hooks/useFocusEngine";
+import { hapticTap } from "./lib/haptics";
+import {
+  DECK_POP_TRANSITION,
+  DECK_PUSHED_SCREEN_VARIANTS,
+  DECK_PUSH_TRANSITION,
+  DECK_ROOT_SCREEN_VARIANTS,
+} from "./lib/motion";
 import { HistoryView } from "./views/HistoryView";
+import { SettingsView } from "./views/SettingsView";
 import { TimerView } from "./views/TimerView";
 
-function readInitialView(): "timer" | "history" {
+function readInitialRoute(): AppRoute {
   if (typeof window === "undefined") return "timer";
   const hashBase = window.location.hash.split("?")[0];
-  return hashBase === "#history" ? "history" : "timer";
+  if (hashBase === "#history") return "history";
+  if (hashBase === "#settings") return "settings";
+  return "timer";
+}
+
+function buildInitialStack(): AppRoute[] {
+  const initial = readInitialRoute();
+  return initial === "timer" ? ["timer"] : ["timer", initial];
+}
+
+function syncHashForRoute(route: AppRoute) {
+  if (typeof window === "undefined") return;
+  const targetHash = route === "timer" ? "" : `#${route}`;
+  const currentBase = window.location.hash.split("?")[0];
+  if (currentBase !== targetHash) {
+    const querySuffix = window.location.hash.includes("?")
+      ? `?${window.location.hash.split("?")[1]}`
+      : "";
+    window.history.replaceState(
+      null,
+      "",
+      `${window.location.pathname}${window.location.search}${targetHash}${targetHash ? querySuffix : ""}`
+    );
+  }
 }
 
 export default function App() {
   const engine = useFocusEngine();
-  const [view, setView] = useState<"timer" | "history">(readInitialView);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [stack, setStack] = useState<AppRoute[]>(buildInitialStack);
 
   useEffect(() => {
-    const onHashChange = () => setView(readInitialView());
+    const onHashChange = () => {
+      const next = readInitialRoute();
+      setStack((prev) => {
+        const cur = prev[prev.length - 1];
+        if (cur === next) return prev;
+        if (next === "timer") return ["timer"];
+        return ["timer", next];
+      });
+    };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
-  const navigate = (next: "timer" | "history") => {
-    setView(next);
-    if (typeof window !== "undefined") {
-      const targetHash = next === "history" ? "#history" : "";
-      if (window.location.hash !== targetHash) {
-        window.history.replaceState(
-          null,
-          "",
-          `${window.location.pathname}${window.location.search}${targetHash}`
-        );
-      }
-    }
-  };
+  const pushRoute = useCallback(
+    (next: AppRoute) => {
+      hapticTap(engine.bridge);
+      setStack((prev) => {
+        const cur = prev[prev.length - 1];
+        if (cur === next) return prev;
+        if (next === "timer") {
+          syncHashForRoute("timer");
+          return ["timer"];
+        }
+        syncHashForRoute(next);
+        return [...prev, next];
+      });
+    },
+    [engine.bridge]
+  );
+
+  const popRoute = useCallback(() => {
+    hapticTap(engine.bridge);
+    setStack((prev) => {
+      if (prev.length <= 1) return prev;
+      const nextStack = prev.slice(0, -1);
+      syncHashForRoute(nextStack[nextStack.length - 1]);
+      return nextStack;
+    });
+  }, [engine.bridge]);
+
+  useAndroidBack(stack.length > 1, popRoute, engine.bridge);
 
   const isActiveFocus = engine.snapshot.phase !== "idle";
+  const topIndex = stack.length - 1;
+  const pushedRoutes = stack.slice(1);
 
   return (
-    <main className="app-shell">
-      <TopBar
-        view={view}
-        receded={view === "timer" && isActiveFocus}
-        onNavigateHistory={() => navigate("history")}
-        onNavigateTimer={() => navigate("timer")}
-        onOpenSettings={() => setSettingsOpen(true)}
-      />
+    <MotionConfig reducedMotion="user">
+      <main className="app-viewport">
+        {/* Root Timer screen stays mounted underneath for zero-flash, zero-ghosting parallax */}
+        <motion.div
+          variants={DECK_ROOT_SCREEN_VARIANTS}
+          initial={false}
+          animate={topIndex > 0 ? "covered" : "active"}
+          aria-hidden={topIndex > 0}
+          className={`app-screen z-0 ${topIndex > 0 ? "pointer-events-none" : ""}`}
+        >
+          <TopBar
+            view="timer"
+            receded={isActiveFocus}
+            onNavigateHistory={() => pushRoute("history")}
+            onNavigateSettings={() => pushRoute("settings")}
+          />
+          <div className="app-screen-body">
+            <TimerView
+              loading={engine.loading}
+              error={engine.error}
+              tags={engine.tags}
+              snapshot={engine.snapshot}
+              selectedDurationMin={engine.selectedDurationMin}
+              selectedTagId={engine.selectedTagId}
+              busyAction={engine.busyAction}
+              postFinish={engine.postFinish}
+              onChangeDuration={engine.setSelectedDurationMin}
+              onStart={engine.start}
+              onPause={engine.pause}
+              onResume={engine.resume}
+              onFinish={engine.finish}
+              onSelectTag={engine.selectTag}
+              onAssignPostFinishTag={engine.assignPostFinishTag}
+              onCreateTag={engine.createTag}
+              onReload={engine.reload}
+              onDismissPostFinish={engine.dismissPostFinish}
+            />
+          </div>
 
-      {view === "timer" ? (
-        <TimerView
-          loading={engine.loading}
-          error={engine.error}
-          tags={engine.tags}
-          snapshot={engine.snapshot}
-          selectedDurationMin={engine.selectedDurationMin}
-          selectedTagId={engine.selectedTagId}
-          busyAction={engine.busyAction}
-          postFinish={engine.postFinish}
-          onChangeDuration={engine.setSelectedDurationMin}
-          onStart={engine.start}
-          onPause={engine.pause}
-          onResume={engine.resume}
-          onFinish={engine.finish}
-          onSelectTag={engine.selectTag}
-          onAssignPostFinishTag={engine.assignPostFinishTag}
-          onCreateTag={engine.createTag}
-          onReload={engine.reload}
-          onDismissPostFinish={engine.dismissPostFinish}
-        />
-      ) : (
-        <HistoryView
-          bridge={engine.bridge}
-          tags={engine.tags}
-          onUpdateTag={engine.updateTag}
-          onDeleteTag={engine.deleteTag}
-          onGoToTimer={() => navigate("timer")}
-        />
-      )}
+          {/* Subtle dim scrim over root when covered by a pushed secondary screen */}
+          <motion.div
+            aria-hidden="true"
+            initial={false}
+            animate={{ opacity: topIndex > 0 ? 1 : 0 }}
+            transition={topIndex > 0 ? DECK_PUSH_TRANSITION : DECK_POP_TRANSITION}
+            className="pointer-events-none absolute inset-0 z-30"
+            style={{ backgroundColor: "rgba(24, 22, 19, 0.14)" }}
+          />
+        </motion.div>
 
-      <SettingsSheet
-        open={settingsOpen}
-        bridge={engine.bridge}
-        settings={engine.settings}
-        onSave={engine.saveSettings}
-        onClose={() => setSettingsOpen(false)}
-      />
-    </main>
+        {/* Pushed opaque secondary screens (History, Settings) */}
+        <AnimatePresence initial={false}>
+          {pushedRoutes.map((route, offset) => {
+            const stackIndex = offset + 1;
+            const isCovered = stackIndex < topIndex;
+            const screenKey = `${stackIndex}-${route}`;
+
+            return (
+              <motion.div
+                key={screenKey}
+                variants={DECK_PUSHED_SCREEN_VARIANTS}
+                initial="initial"
+                animate={isCovered ? "covered" : "active"}
+                exit="exit"
+                aria-hidden={isCovered}
+                style={{ zIndex: stackIndex * 10 }}
+                className={`app-screen app-screen-pushed ${
+                  isCovered ? "pointer-events-none" : ""
+                }`}
+              >
+                <TopBar
+                  view={route}
+                  onBack={popRoute}
+                  onNavigateSettings={
+                    route === "history"
+                      ? () => pushRoute("settings")
+                      : undefined
+                  }
+                />
+                <div className="app-screen-body">
+                  {route === "history" ? (
+                    <HistoryView
+                      bridge={engine.bridge}
+                      tags={engine.tags}
+                      onUpdateTag={engine.updateTag}
+                      onDeleteTag={engine.deleteTag}
+                      onGoToTimer={() => pushRoute("timer")}
+                    />
+                  ) : (
+                    <SettingsView
+                      bridge={engine.bridge}
+                      settings={engine.settings}
+                      loading={engine.loading}
+                      error={engine.error}
+                      onSave={engine.saveSettings}
+                      onReload={engine.reload}
+                    />
+                  )}
+                </div>
+
+                <motion.div
+                  aria-hidden="true"
+                  initial={false}
+                  animate={{ opacity: isCovered ? 1 : 0 }}
+                  transition={
+                    isCovered ? DECK_PUSH_TRANSITION : DECK_POP_TRANSITION
+                  }
+                  className="pointer-events-none absolute inset-0 z-30"
+                  style={{ backgroundColor: "rgba(24, 22, 19, 0.14)" }}
+                />
+              </motion.div>
+            );
+          })}
+        </AnimatePresence>
+      </main>
+    </MotionConfig>
   );
 }

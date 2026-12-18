@@ -1,9 +1,12 @@
+import { motion } from "motion/react";
 import { Sparkles, Trash2 } from "lucide-react";
 import {
   formatCompactDuration,
   formatTimeRange,
   groupSessionsByDate,
 } from "../lib/format";
+import { hapticTap } from "../lib/haptics";
+import { SNAPPY_TAP } from "../lib/motion";
 import { TAG_COLOR_VAR, type FocusSession } from "../types/focus";
 
 interface SessionTimelineProps {
@@ -107,14 +110,18 @@ export function SessionTimeline({
                     {formatCompactDuration(session.actualFocusSec)}
                   </span>
 
-                  <button
+                  <motion.button
                     type="button"
-                    onClick={() => onRequestDelete(session)}
+                    whileTap={SNAPPY_TAP}
+                    onClick={() => {
+                      hapticTap();
+                      onRequestDelete(session);
+                    }}
                     aria-label="删除这条专注记录"
                     className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-danger-subtle hover:text-danger-fg"
                   >
                     <Trash2 className="h-4 w-4" strokeWidth={1.75} />
-                  </button>
+                  </motion.button>
                 </div>
               </li>
             ))}

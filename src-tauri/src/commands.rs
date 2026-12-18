@@ -1,6 +1,7 @@
 use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_focus_service::{
-    BackgroundReminderStatus, CuePayload, FocusServiceExt, ForegroundTimerPayload, ScreenOnPayload,
+    BackInterceptPayload, BackgroundReminderStatus, CuePayload, FocusServiceExt,
+    ForegroundTimerPayload, HapticPayload, ScreenOnPayload, SystemBarsPayload,
 };
 
 use crate::db::Database;
@@ -220,5 +221,26 @@ pub fn request_ignore_battery_optimization<R: Runtime>(app: AppHandle<R>) -> Res
 pub fn open_notification_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     app.focus_service()
         .open_notification_settings()
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn perform_haptic<R: Runtime>(app: AppHandle<R>, kind: String) -> Result<(), String> {
+    app.focus_service()
+        .perform_haptic(HapticPayload { kind })
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn set_system_bars_theme<R: Runtime>(app: AppHandle<R>, is_dark: bool) -> Result<(), String> {
+    app.focus_service()
+        .set_system_bars_theme(SystemBarsPayload { is_dark })
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn set_back_intercept<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Result<(), String> {
+    app.focus_service()
+        .set_back_intercept(BackInterceptPayload { enabled })
         .map_err(err_str)
 }

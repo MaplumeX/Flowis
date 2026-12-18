@@ -1,4 +1,7 @@
 import { useCallback, useRef, useState } from "react";
+import { LayoutGroup, motion } from "motion/react";
+import { hapticTap, hapticTick } from "../lib/haptics";
+import { INDICATOR_SPRING, SNAPPY_TAP } from "../lib/motion";
 
 const MIN_MINUTES = 1;
 const MAX_MINUTES = 120;
@@ -34,9 +37,11 @@ export function DurationRuler({
   } | null>(null);
 
   const commitMinutes = useCallback(
-    (next: number) => {
+    (next: number, withHaptic: "tick" | "tap" | "none" = "none") => {
       const clamped = clampMinutes(next);
       if (clamped !== value) {
+        if (withHaptic === "tick") hapticTick();
+        if (withHaptic === "tap") hapticTap();
         onChange(clamped);
       }
     },
@@ -66,6 +71,7 @@ export function DurationRuler({
     setDragOffsetPx(residualPx);
     if (snapped !== st.lastMinutes) {
       st.lastMinutes = snapped;
+      hapticTick();
       onChange(snapped);
     }
   };
@@ -87,7 +93,7 @@ export function DurationRuler({
       Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
     if (dominantDelta === 0) return;
     const step = dominantDelta > 0 ? 1 : -1;
-    commitMinutes(value + step);
+    commitMinutes(value + step, "tick");
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -95,26 +101,25 @@ export function DurationRuler({
     const step = e.shiftKey ? 5 : 1;
     if (e.key === "ArrowRight" || e.key === "ArrowUp") {
       e.preventDefault();
-      commitMinutes(value + step);
+      commitMinutes(value + step, "tick");
     } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
       e.preventDefault();
-      commitMinutes(value - step);
+      commitMinutes(value - step, "tick");
     } else if (e.key === "PageUp") {
       e.preventDefault();
-      commitMinutes(value + 5);
+      commitMinutes(value + 5, "tick");
     } else if (e.key === "PageDown") {
       e.preventDefault();
-      commitMinutes(value - 5);
+      commitMinutes(value - 5, "tick");
     } else if (e.key === "Home") {
       e.preventDefault();
-      commitMinutes(MIN_MINUTES);
+      commitMinutes(MIN_MINUTES, "tap");
     } else if (e.key === "End") {
       e.preventDefault();
-      commitMinutes(MAX_MINUTES);
+      commitMinutes(MAX_MINUTES, "tap");
     }
   };
 
-  // Render a centered window of ticks around the active value so DOM stays light and crisp.
   const windowHalf = 18;
   const startTick = Math.max(MIN_MINUTES, value - windowHalf);
   const endTick = Math.min(MAX_MINUTES, value + windowHalf);
@@ -175,7 +180,7 @@ export function DurationRuler({
                   transform: `translateX(${offsetPx}px) translateX(-50%)`,
                   transition: dragging
                     ? "none"
-                    : "transform 160ms var(--ease-out)",
+                    : "transform 160ms var(--ease-emphasized)",
                   opacity,
                 }}
               >
@@ -224,31 +229,43 @@ export function DurationRuler({
       </div>
 
       {/* Quick anchor buttons (min 44px touch targets, >= 8px gap) */}
-      <div
-        className="mt-3 flex items-center justify-center gap-2"
-        role="group"
-        aria-label="常用时长快捷选择"
-      >
-        {QUICK_ANCHORS.map((anchor) => {
-          const active = value === anchor;
-          return (
-            <button
-              key={anchor}
-              type="button"
-              disabled={disabled}
-              onClick={() => commitMinutes(anchor)}
-              className={`tabular-digits inline-flex min-h-[44px] min-w-[56px] items-center justify-center rounded-full px-3.5 text-sm transition-colors duration-150 ${
-                active
-                  ? "bg-accent-subtle font-semibold text-text"
-                  : "bg-transparent font-medium text-text-muted hover:bg-accent-subtle hover:text-text-secondary"
-              }`}
-              aria-pressed={active}
-            >
-              {anchor}m
-            </button>
-          );
-        })}
-      </div>
+      <LayoutGroup id="duration-ruler-anchors">
+        <div
+          className="mt-3 flex items-center justify-center gap-2"
+          role="group"
+          aria-label="常用时长快捷选择"
+        >
+          {QUICK_ANCHORS.map((anchor) => {
+            const active = value === anchor;
+            return (
+              <motion.button
+                key={anchor}
+                type="button"
+                disabled={disabled}
+                whileTap={SNAPPY_TAP}
+                onClick={() => commitMinutes(anchor, "tap")}
+                className={`tabular-digits relative inline-flex min-h-[44px] min-w-[56px] items-center justify-center rounded-full px-3.5 text-sm transition-colors duration-150 ${
+                  active
+                    ? "font-semibold text-text"
+                    : "bg-transparent font-medium text-text-muted hover:text-text-secondary"
+                }`}
+                aria-pressed={active}
+              >
+                {active && (
+                  <motion.span
+                    layout="position"
+                    layoutId="ruler-anchor-active"
+                    transition={INDICATOR_SPRING}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-full bg-accent-subtle"
+                  />
+                )}
+                <span className="relative z-10">{anchor}m</span>
+              </motion.button>
+            );
+          })}
+        </div>
+      </LayoutGroup>
     </div>
   );
 }

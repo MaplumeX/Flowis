@@ -1,5 +1,7 @@
-import { Sparkles, Pause, CheckCircle2 } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { CheckCircle2, Pause, Sparkles } from "lucide-react";
 import { formatCompactDuration, formatTimerDigits } from "../lib/format";
+import { BADGE_SWAP_VARIANTS, EMPHASIZED_DECEL } from "../lib/motion";
 import type { TimerSnapshot } from "../types/focus";
 
 interface TimerDisplayProps {
@@ -53,36 +55,59 @@ export function TimerDisplay({
       ? 0
       : Math.min(1, snapshot.elapsedFocusSec / snapshot.plannedSec);
 
+  const badgeKey = isPaused
+    ? isOvertime
+      ? "paused-overtime"
+      : "paused"
+    : isOvertime
+      ? "overtime"
+      : isGrace
+        ? "grace"
+        : !isIdle
+          ? "focusing"
+          : "idle";
+
   return (
     <div className="flex flex-col items-center justify-center select-none">
       {/* Fixed-height status badge slot prevents vertical layout shift across phase transitions */}
       <div className="flex h-8 items-center justify-center">
-        {isPaused ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-sunken px-3 py-1 text-xs font-medium text-text-secondary">
-            <Pause className="h-3.5 w-3.5" strokeWidth={2} />
-            <span>
-              {isOvertime ? "心流已暂停" : "已暂停"}
-            </span>
-          </span>
-        ) : isOvertime ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-flow-border bg-flow-subtle px-3 py-1 text-xs font-medium text-flow-fg">
-            <Sparkles className="h-3.5 w-3.5" strokeWidth={2} />
-            <span>心流延续中 · 目标 {Math.round(snapshot.plannedSec / 60)}m 已达成</span>
-          </span>
-        ) : isGrace ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-flow-border bg-flow-subtle px-3 py-1 text-xs font-medium text-flow-fg">
-            <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={2} />
-            <span>已达目标 · 随时可结束，否则继续心流</span>
-          </span>
-        ) : !isIdle ? (
-          <span className="text-xs font-medium tracking-wide text-text-muted">
-            专注中 · 目标 {Math.round(snapshot.plannedSec / 60)} 分钟
-          </span>
-        ) : (
-          <span className="text-xs font-medium tracking-wide text-text-muted">
-            滑动下方标尺设定时长
-          </span>
-        )}
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={badgeKey}
+            variants={BADGE_SWAP_VARIANTS}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="flex items-center justify-center"
+          >
+            {isPaused ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-sunken px-3 py-1 text-xs font-medium text-text-secondary">
+                <Pause className="h-3.5 w-3.5" strokeWidth={2} />
+                <span>{isOvertime ? "心流已暂停" : "已暂停"}</span>
+              </span>
+            ) : isOvertime ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-flow-border bg-flow-subtle px-3 py-1 text-xs font-medium text-flow-fg">
+                <Sparkles className="h-3.5 w-3.5" strokeWidth={2} />
+                <span>
+                  心流延续中 · 目标 {Math.round(snapshot.plannedSec / 60)}m 已达成
+                </span>
+              </span>
+            ) : isGrace ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-flow-border bg-flow-subtle px-3 py-1 text-xs font-medium text-flow-fg">
+                <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={2} />
+                <span>已达目标 · 随时可结束，否则继续心流</span>
+              </span>
+            ) : !isIdle ? (
+              <span className="text-xs font-medium tracking-wide text-text-muted">
+                专注中 · 目标 {Math.round(snapshot.plannedSec / 60)} 分钟
+              </span>
+            ) : (
+              <span className="text-xs font-medium tracking-wide text-text-muted">
+                滑动下方标尺设定时长
+              </span>
+            )}
+          </motion.div>
+        </AnimatePresence>
       </div>
 
       {/* Main tabular time readout */}
@@ -99,31 +124,47 @@ export function TimerDisplay({
 
       {/* Subtle hairline progress bar while active (GPU scaleX only, zero layout animation) */}
       <div className="mt-5 flex h-5 flex-col items-center justify-center">
-        {!isIdle ? (
-          <div className="flex flex-col items-center gap-2">
-            <div className="h-[3px] w-44 overflow-hidden rounded-full bg-surface-sunken">
-              <div
-                className={`h-full w-full origin-left rounded-full transition-transform duration-300 ${
-                  isOvertime || isGrace ? "bg-flow-cta" : "bg-accent"
-                }`}
-                style={{
-                  transform: `scaleX(${isOvertime || isGrace ? 1 : progressRatio})`,
-                }}
-              />
-            </div>
-            <p className="tabular-digits text-xs text-text-muted">
-              {isOvertime
-                ? `本次累计专注 ${formatCompactDuration(snapshot.elapsedFocusSec)}`
-                : isGrace
-                  ? `缓冲期内结束按 ${Math.round(snapshot.plannedSec / 60)} 分钟记`
-                  : `已专注 ${formatCompactDuration(snapshot.elapsedFocusSec)}`}
-            </p>
-          </div>
-        ) : (
-          <span className="text-xs text-text-muted">
-            到点轻提醒，不操作自动延续正向计时
-          </span>
-        )}
+        <AnimatePresence mode="wait" initial={false}>
+          {!isIdle ? (
+            <motion.div
+              key="active-progress"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.2, ease: EMPHASIZED_DECEL }}
+              className="flex flex-col items-center gap-2"
+            >
+              <div className="h-[3px] w-44 overflow-hidden rounded-full bg-surface-sunken">
+                <div
+                  className={`h-full w-full origin-left rounded-full transition-transform duration-300 ${
+                    isOvertime || isGrace ? "bg-flow-cta" : "bg-accent"
+                  }`}
+                  style={{
+                    transform: `scaleX(${isOvertime || isGrace ? 1 : progressRatio})`,
+                  }}
+                />
+              </div>
+              <p className="tabular-digits text-xs text-text-muted">
+                {isOvertime
+                  ? `本次累计专注 ${formatCompactDuration(snapshot.elapsedFocusSec)}`
+                  : isGrace
+                    ? `缓冲期内结束按 ${Math.round(snapshot.plannedSec / 60)} 分钟记`
+                    : `已专注 ${formatCompactDuration(snapshot.elapsedFocusSec)}`}
+              </p>
+            </motion.div>
+          ) : (
+            <motion.span
+              key="idle-hint"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.2, ease: EMPHASIZED_DECEL }}
+              className="text-xs text-text-muted"
+            >
+              到点轻提醒，不操作自动延续正向计时
+            </motion.span>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

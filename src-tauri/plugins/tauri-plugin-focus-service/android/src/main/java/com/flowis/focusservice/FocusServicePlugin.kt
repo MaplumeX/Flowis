@@ -10,9 +10,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
 import android.view.WindowManager
+import android.webkit.WebView
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
@@ -44,12 +49,55 @@ class ScreenOnArgs {
     var enabled: Boolean = false
 }
 
+@InvokeArg
+class HapticArgs {
+    var kind: String = "tap"
+}
+
+@InvokeArg
+class SystemBarsArgs {
+    var isDark: Boolean = false
+}
+
+@InvokeArg
+class BackInterceptArgs {
+    var enabled: Boolean = false
+}
+
 @TauriPlugin(
     permissions = [
         Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications")
     ]
 )
 class FocusServicePlugin(private val activity: Activity) : Plugin(activity) {
+
+    // Dynamically toggled so Android retains native predictive back-to-home at the root view
+    // while delegating overlay/secondary-route dismissal to the WebView stack.
+    // See ADR 2026-12-18-android-native-interaction-and-motion.
+    private var attachedWebView: WebView? = null
+    private val backCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            attachedWebView?.post {
+                attachedWebView?.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('flowis:android-back'));",
+                    null
+                )
+            }
+        }
+    }
+
+    override fun load(webView: WebView) {
+        super.load(webView)
+        attachedWebView = webView
+        activity.runOnUiThread {
+            (activity as? ComponentActivity)?.let { componentActivity ->
+                componentActivity.onBackPressedDispatcher.addCallback(
+                    componentActivity,
+                    backCallback
+                )
+            }
+        }
+    }
 
     @Command
     fun startForegroundTimer(invoke: Invoke) {
@@ -191,6 +239,49 @@ class FocusServicePlugin(private val activity: Activity) : Plugin(activity) {
             }.onFailure {
                 runCatching { activity.startActivity(fallbackDetails) }
             }
+        }
+        invoke.resolve()
+    }
+
+    @Command
+    fun performHaptic(invoke: Invoke) {
+        val args = invoke.parseArgs(HapticArgs::class.java)
+        val constant = when (args.kind) {
+            "tick" -> HapticFeedbackConstants.CLOCK_TICK
+            "confirm" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.CONFIRM
+            } else {
+                HapticFeedbackConstants.CONTEXT_CLICK
+            }
+            "heavy" -> HapticFeedbackConstants.LONG_PRESS
+            else -> HapticFeedbackConstants.CONTEXT_CLICK
+        }
+        activity.runOnUiThread {
+            val target = attachedWebView ?: activity.window.decorView
+            target.performHapticFeedback(constant)
+        }
+        invoke.resolve()
+    }
+
+    @Command
+    fun setSystemBarsTheme(invoke: Invoke) {
+        val args = invoke.parseArgs(SystemBarsArgs::class.java)
+        activity.runOnUiThread {
+            val controller = WindowCompat.getInsetsController(
+                activity.window,
+                activity.window.decorView
+            )
+            controller.isAppearanceLightStatusBars = !args.isDark
+            controller.isAppearanceLightNavigationBars = !args.isDark
+        }
+        invoke.resolve()
+    }
+
+    @Command
+    fun setBackIntercept(invoke: Invoke) {
+        val args = invoke.parseArgs(BackInterceptArgs::class.java)
+        activity.runOnUiThread {
+            backCallback.isEnabled = args.enabled
         }
         invoke.resolve()
     }

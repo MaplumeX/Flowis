@@ -2,8 +2,8 @@ use serde::de::DeserializeOwned;
 use tauri::{plugin::PluginApi, AppHandle, Runtime};
 
 use crate::{
-    BackgroundReminderStatus, CuePayload, ForegroundTimerPayload, PermissionResponse, Result,
-    ScreenOnPayload,
+    BackInterceptPayload, BackgroundReminderStatus, CuePayload, ForegroundTimerPayload,
+    HapticPayload, PermissionResponse, Result, ScreenOnPayload, SystemBarsPayload,
 };
 
 pub fn init<R: Runtime, C: DeserializeOwned>(
@@ -54,6 +54,18 @@ impl<R: Runtime> FocusService<R> {
     }
 
     pub fn open_notification_settings(&self) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn perform_haptic(&self, _payload: HapticPayload) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn set_system_bars_theme(&self, _payload: SystemBarsPayload) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn set_back_intercept(&self, _payload: BackInterceptPayload) -> Result<()> {
         Ok(())
     }
 }
