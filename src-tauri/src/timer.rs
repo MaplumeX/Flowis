@@ -384,6 +384,8 @@ mod tests {
                 cue_mode: CueMode::Vibrate,
                 keep_screen_on: true,
                 last_duration_min: 45,
+                focus_mode_enabled: true,
+                focus_mode_dnd: true,
             })
             .unwrap();
         assert_eq!(db.get_settings().unwrap(), saved);
@@ -501,5 +503,32 @@ mod tests {
             db.get_settings().unwrap().grace_sec,
             crate::db::MAX_GRACE_SEC
         );
+    }
+
+    #[test]
+    fn focus_mode_settings_default_false_and_roundtrip() {
+        let db = Database::open_in_memory().unwrap();
+        let defaults = db.get_settings().unwrap();
+        assert!(!defaults.focus_mode_enabled);
+        assert!(!defaults.focus_mode_dnd);
+
+        let saved = db
+            .save_settings(&AppSettings {
+                focus_mode_enabled: true,
+                focus_mode_dnd: false,
+                ..defaults
+            })
+            .unwrap();
+        assert!(saved.focus_mode_enabled);
+        assert!(!saved.focus_mode_dnd);
+        assert_eq!(db.get_settings().unwrap(), saved);
+
+        // Deserializing legacy JSON without focusMode* keys defaults cleanly to false.
+        let legacy: AppSettings = serde_json::from_str(
+            r#"{"themeMode":"light","graceSec":30,"cueMode":"silent","keepScreenOn":false,"lastDurationMin":25}"#,
+        )
+        .unwrap();
+        assert!(!legacy.focus_mode_enabled);
+        assert!(!legacy.focus_mode_dnd);
     }
 }

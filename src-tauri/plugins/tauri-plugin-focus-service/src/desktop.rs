@@ -2,8 +2,9 @@ use serde::de::DeserializeOwned;
 use tauri::{plugin::PluginApi, AppHandle, Runtime};
 
 use crate::{
-    BackInterceptPayload, BackgroundReminderStatus, CuePayload, ForegroundTimerPayload,
-    HapticPayload, PermissionResponse, Result, ScreenOnPayload, SystemBarsPayload,
+    BackInterceptPayload, BackgroundReminderStatus, CuePayload, FocusDndPayload,
+    ForegroundTimerPayload, HapticPayload, ImmersiveModePayload, PermissionResponse, Result,
+    ScreenOnPayload, SystemBarsPayload,
 };
 
 pub fn init<R: Runtime, C: DeserializeOwned>(
@@ -46,6 +47,7 @@ impl<R: Runtime> FocusService<R> {
             supported: false,
             notification_granted: true,
             battery_optimization_ignored: true,
+            dnd_granted: false,
         })
     }
 
@@ -66,6 +68,18 @@ impl<R: Runtime> FocusService<R> {
     }
 
     pub fn set_back_intercept(&self, _payload: BackInterceptPayload) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn set_immersive_mode(&self, _payload: ImmersiveModePayload) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn set_focus_dnd(&self, _payload: FocusDndPayload) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn open_dnd_settings(&self) -> Result<()> {
         Ok(())
     }
 }

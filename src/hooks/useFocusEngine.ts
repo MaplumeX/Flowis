@@ -23,6 +23,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   cueMode: "sound_vibrate",
   keepScreenOn: false,
   lastDurationMin: 25,
+  focusModeEnabled: false,
+  focusModeDnd: false,
 };
 
 function applyThemeToDocument(mode: ThemeMode): "light" | "dark" {
@@ -45,6 +47,9 @@ export function useFocusEngine(customBridge?: FocusBridge) {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+  const [dndGranted, setDndGranted] = useState<boolean>(false);
+  const [immersiveActive, setImmersiveActive] = useState<boolean>(false);
   const [tags, setTags] = useState<Tag[]>([]);
   const [snapshot, setSnapshot] = useState<TimerSnapshot>({
     phase: "idle",
@@ -82,17 +87,26 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     setLoading(true);
     setError(null);
     try {
-      const [loadedSettings, loadedTags, loadedSnap] = await Promise.all([
-        bridgeRef.current.getSettings(),
-        bridgeRef.current.listTags(),
-        bridgeRef.current.getTimerSnapshot(),
-      ]);
+      const [loadedSettings, loadedTags, loadedSnap, reminderStatus] =
+        await Promise.all([
+          bridgeRef.current.getSettings(),
+          bridgeRef.current.listTags(),
+          bridgeRef.current.getTimerSnapshot(),
+          bridgeRef.current.getBackgroundReminderStatus().catch(() => null),
+        ]);
       setSettings(loadedSettings);
+      settingsRef.current = loadedSettings;
+      setDndGranted(Boolean(reminderStatus?.supported && reminderStatus?.dndGranted));
       setTags(loadedTags);
       setSnapshot(loadedSnap);
       setSelectedDurationMin(loadedSettings.lastDurationMin);
       if (loadedSnap.phase !== "idle") {
         setSelectedTagId(loadedSnap.tagId);
+        // Cold relaunch into an active session restores immersive view when Focus Mode is enabled.
+        // See ADR 2026-12-18-immersive-focus-mode-and-dnd.
+        setImmersiveActive(loadedSettings.focusModeEnabled);
+      } else {
+        setImmersiveActive(false);
       }
       const resolved = applyThemeToDocument(loadedSettings.themeMode);
       void bridgeRef.current.setSystemBarsTheme(resolved === "dark").catch(() => {});
@@ -106,6 +120,31 @@ export function useFocusEngine(customBridge?: FocusBridge) {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  useEffect(() => {
+    if (previewState === "loading" || previewState === "error") return;
+    const syncDndStatus = () => {
+      void bridgeRef.current
+        .getBackgroundReminderStatus()
+        .then((status) => {
+          setDndGranted(Boolean(status.supported && status.dndGranted));
+        })
+        .catch(() => {});
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") syncDndStatus();
+    };
+    window.addEventListener("focus", syncDndStatus);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", syncDndStatus);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [previewState]);
 
   useEffect(() => {
     const syncTheme = (mode: ThemeMode) => {
@@ -167,10 +206,17 @@ export function useFocusEngine(customBridge?: FocusBridge) {
         selectedTagId
       );
       setSnapshot(next);
-      setSettings((prev) => ({
-        ...prev,
-        lastDurationMin: selectedDurationMin,
-      }));
+      setSettings((prev) => {
+        const updated = {
+          ...prev,
+          lastDurationMin: selectedDurationMin,
+        };
+        settingsRef.current = updated;
+        return updated;
+      });
+      if (settingsRef.current.focusModeEnabled) {
+        setImmersiveActive(true);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "启动专注失败");
     } finally {
@@ -208,6 +254,7 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     try {
       const res = await bridgeRef.current.finishFocus();
       const nextSnap = await bridgeRef.current.getTimerSnapshot();
+      setImmersiveActive(false);
       setSnapshot(nextSnap);
       setPostFinish({
         session: res.session,
@@ -300,17 +347,51 @@ export function useFocusEngine(customBridge?: FocusBridge) {
 
   const saveSettings = useCallback(async (next: AppSettings) => {
     const saved = await bridgeRef.current.updateSettings(next);
+    settingsRef.current = saved;
     setSettings(saved);
     applyThemeToDocument(saved.themeMode);
   }, []);
 
+  const toggleFocusMode = useCallback(async () => {
+    const next: AppSettings = {
+      ...settingsRef.current,
+      focusModeEnabled: !settingsRef.current.focusModeEnabled,
+    };
+    await saveSettings(next);
+  }, [saveSettings]);
+
+  const toggleKeepScreenOn = useCallback(async () => {
+    const next: AppSettings = {
+      ...settingsRef.current,
+      keepScreenOn: !settingsRef.current.keepScreenOn,
+    };
+    await saveSettings(next);
+  }, [saveSettings]);
+
+  const enterImmersive = useCallback(() => {
+    setImmersiveActive(true);
+  }, []);
+
+  const exitImmersive = useCallback(() => {
+    setImmersiveActive(false);
+  }, []);
+
   const dismissPostFinish = useCallback(() => setPostFinish(null), []);
+
+  const dndActive =
+    snapshot.phase !== "idle" &&
+    settings.focusModeEnabled &&
+    settings.focusModeDnd &&
+    dndGranted;
 
   return {
     bridge: bridgeRef.current,
     loading,
     error,
     settings,
+    dndGranted,
+    dndActive,
+    immersiveActive,
     tags,
     snapshot,
     selectedDurationMin,
@@ -331,6 +412,10 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     reorderTags,
     deleteTag,
     saveSettings,
+    toggleFocusMode,
+    toggleKeepScreenOn,
+    enterImmersive,
+    exitImmersive,
     dismissPostFinish,
   };
 }

@@ -10,6 +10,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   cueMode: "sound_vibrate",
   keepScreenOn: false,
   lastDurationMin: 25,
+  focusModeEnabled: false,
+  focusModeDnd: false,
 };
 
 describe("SettingsView", () => {
@@ -19,6 +21,7 @@ describe("SettingsView", () => {
         supported: false,
         notificationGranted: true,
         batteryOptimizationIgnored: true,
+        dndGranted: false,
       },
     });
 
@@ -42,6 +45,7 @@ describe("SettingsView", () => {
         supported: true,
         notificationGranted: false,
         batteryOptimizationIgnored: false,
+        dndGranted: false,
       },
     });
 
@@ -164,5 +168,75 @@ describe("SettingsView", () => {
       });
     });
     expect(input.value).toBe("3600");
+  });
+
+  it("toggles focus mode and guides Android DND permission before exposing DND switch", async () => {
+    const bridge = createMockBridge({
+      backgroundReminderStatus: {
+        supported: true,
+        notificationGranted: true,
+        batteryOptimizationIgnored: true,
+        dndGranted: false,
+      },
+    });
+    const onSave = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={DEFAULT_SETTINGS}
+        onSave={onSave}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("switch", { name: "专注模式" }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        ...DEFAULT_SETTINGS,
+        focusModeEnabled: true,
+      });
+    });
+
+    const authBtn = await screen.findByRole("button", { name: "去授权" });
+    fireEvent.click(authBtn);
+
+    const dndSwitch = await screen.findByRole("switch", {
+      name: "联动系统免打扰",
+    });
+    fireEvent.click(dndSwitch);
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        ...DEFAULT_SETTINGS,
+        focusModeEnabled: true,
+        focusModeDnd: true,
+      });
+    });
+  });
+
+  it("shows desktop degradation notice for DND when Android background APIs are unsupported", async () => {
+    const bridge = createMockBridge({
+      backgroundReminderStatus: {
+        supported: false,
+        notificationGranted: true,
+        batteryOptimizationIgnored: true,
+        dndGranted: false,
+      },
+    });
+
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={DEFAULT_SETTINGS}
+        onSave={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("仅 Android")).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("button", { name: "去授权" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("switch", { name: "联动系统免打扰" })
+    ).not.toBeInTheDocument();
   });
 });

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TimerSnapshot } from "../../types/focus";
 import { TimerView } from "../TimerView";
 
@@ -106,5 +106,96 @@ describe("TimerView", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "结束" }));
     expect(props.onFinish).toHaveBeenCalledTimes(1);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("renders idle focus mode toggle pill and notifies preference changes", () => {
+    const onToggleFocusMode = vi.fn().mockResolvedValue(undefined);
+    renderTimerView(makeSnapshot({ phase: "idle" }), {
+      focusModeEnabled: true,
+      onToggleFocusMode,
+    });
+
+    const toggle = screen.getByRole("button", { name: /专注模式/ });
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(toggle);
+    expect(onToggleFocusMode).toHaveBeenCalledTimes(1);
+  });
+
+  it("auto-hides immersive controls after 3s while running and reveals them on stage tap", () => {
+    vi.useFakeTimers();
+    const onExitImmersive = vi.fn();
+    const onToggleKeepScreenOn = vi.fn().mockResolvedValue(undefined);
+
+    renderTimerView(
+      makeSnapshot({
+        phase: "focusing",
+        elapsedFocusSec: 120,
+        remainingSec: 1380,
+      }),
+      {
+        immersiveActive: true,
+        dndActive: true,
+        keepScreenOn: true,
+        onExitImmersive,
+        onToggleKeepScreenOn,
+      }
+    );
+
+    const stage = screen.getByTestId("timer-stage");
+    expect(stage).toHaveAttribute("data-immersive-controls", "visible");
+    expect(screen.getByText("免打扰中")).toBeInTheDocument();
+
+    const keepOnBtn = screen.getByRole("button", { name: "切换屏幕常亮" });
+    expect(keepOnBtn).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(keepOnBtn);
+    expect(onToggleKeepScreenOn).toHaveBeenCalledTimes(1);
+
+    // 3s inactivity hides immersive overlays
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(stage).toHaveAttribute("data-immersive-controls", "hidden");
+
+    // Tapping empty stage reveals overlays again
+    fireEvent.click(stage);
+    expect(stage).toHaveAttribute("data-immersive-controls", "visible");
+
+    // Exiting immersive fullscreen does not pause or finish the timer
+    fireEvent.click(screen.getByRole("button", { name: "退出全屏" }));
+    expect(onExitImmersive).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps immersive controls visible while paused and exits on Escape", () => {
+    vi.useFakeTimers();
+    const onExitImmersive = vi.fn();
+
+    renderTimerView(
+      makeSnapshot({
+        phase: "paused",
+        pausedFromPhase: "overtime",
+        elapsedFocusSec: 1620,
+        remainingSec: 0,
+        overtimeSec: 120,
+      }),
+      {
+        immersiveActive: true,
+        onExitImmersive,
+      }
+    );
+
+    const stage = screen.getByTestId("timer-stage");
+    act(() => {
+      vi.advanceTimersByTime(6000);
+    });
+    expect(stage).toHaveAttribute("data-immersive-controls", "visible");
+    expect(screen.getByRole("button", { name: "结束" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "继续专注" })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onExitImmersive).toHaveBeenCalledTimes(1);
   });
 });

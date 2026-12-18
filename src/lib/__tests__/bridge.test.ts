@@ -100,4 +100,39 @@ describe("createMockBridge state machine parity", () => {
     const restored = await bridge.setTagArchived(a.id, false);
     expect(restored.archivedAtMs).toBeNull();
   });
+
+  it("persists focusModeEnabled/focusModeDnd, supports immersive preview, and toggles mock DND access", async () => {
+    const bridge = createMockBridge({
+      backgroundReminderStatus: {
+        supported: true,
+        notificationGranted: true,
+        batteryOptimizationIgnored: true,
+        dndGranted: false,
+      },
+    });
+
+    const initial = await bridge.getSettings();
+    expect(initial.focusModeEnabled).toBe(false);
+    expect(initial.focusModeDnd).toBe(false);
+
+    const updated = await bridge.updateSettings({
+      ...initial,
+      focusModeEnabled: true,
+      focusModeDnd: true,
+    });
+    expect(updated.focusModeEnabled).toBe(true);
+    expect(updated.focusModeDnd).toBe(true);
+
+    const beforeDnd = await bridge.getBackgroundReminderStatus();
+    expect(beforeDnd.dndGranted).toBe(false);
+    await bridge.openDndSettings();
+    const afterDnd = await bridge.getBackgroundReminderStatus();
+    expect(afterDnd.dndGranted).toBe(true);
+
+    const immersiveBridge = createMockBridge({ immersive: true });
+    const immSettings = await immersiveBridge.getSettings();
+    const immSnap = await immersiveBridge.getTimerSnapshot();
+    expect(immSettings.focusModeEnabled).toBe(true);
+    expect(immSnap.phase).toBe("focusing");
+  });
 });

@@ -5,8 +5,9 @@ use tauri::{
 };
 
 use crate::{
-    BackInterceptPayload, BackgroundReminderStatus, CuePayload, ForegroundTimerPayload,
-    HapticPayload, PermissionResponse, Result, ScreenOnPayload, SystemBarsPayload,
+    BackInterceptPayload, BackgroundReminderStatus, CuePayload, FocusDndPayload,
+    ForegroundTimerPayload, HapticPayload, ImmersiveModePayload, PermissionResponse, Result,
+    ScreenOnPayload, SystemBarsPayload,
 };
 
 const PLUGIN_IDENTIFIER: &str = "com.flowis.focusservice";
@@ -94,6 +95,24 @@ impl<R: Runtime> FocusService<R> {
     pub fn set_back_intercept(&self, payload: BackInterceptPayload) -> Result<()> {
         self.0
             .run_mobile_plugin::<()>("setBackIntercept", payload)
+            .map_err(Into::into)
+    }
+
+    pub fn set_immersive_mode(&self, payload: ImmersiveModePayload) -> Result<()> {
+        self.0
+            .run_mobile_plugin::<()>("setImmersiveMode", payload)
+            .map_err(Into::into)
+    }
+
+    pub fn set_focus_dnd(&self, payload: FocusDndPayload) -> Result<()> {
+        self.0
+            .run_mobile_plugin::<()>("setFocusDnd", payload)
+            .map_err(Into::into)
+    }
+
+    pub fn open_dnd_settings(&self) -> Result<()> {
+        self.0
+            .run_mobile_plugin::<()>("openDndSettings", ())
             .map_err(Into::into)
     }
 }

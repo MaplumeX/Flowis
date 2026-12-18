@@ -67,6 +67,7 @@ class FocusForegroundService : Service() {
                 handler.removeCallbacks(ticker)
                 cancelExactAlarm(this)
                 cancelCueNotification(this)
+                FocusDndManager.restoreIfManaged(this)
                 activeStartedAtMs = -1L
                 activeTagName = null
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -158,6 +159,7 @@ class FocusForegroundService : Service() {
     override fun onDestroy() {
         running = false
         handler.removeCallbacks(ticker)
+        FocusDndManager.restoreIfManaged(this)
         if (runningInstance === this) {
             runningInstance = null
         }
@@ -561,12 +563,20 @@ class FocusForegroundService : Service() {
                 val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                     ?: return
+                // Use USAGE_ALARM only while Flowis itself owns DND so the end-of-countdown chime
+                // is not muted by Flowis's own priority filter, without bypassing manual silent mode.
+                // See ADR 2026-12-18-immersive-focus-mode-and-dnd.
+                val audioUsage = if (FocusDndManager.isManagedByFlowis(context)) {
+                    AudioAttributes.USAGE_ALARM
+                } else {
+                    AudioAttributes.USAGE_NOTIFICATION
+                }
                 synchronized(cueLock) {
                     runCatching { activeMediaPlayer?.release() }
                     val player = MediaPlayer().apply {
                         setAudioAttributes(
                             AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                                .setUsage(audioUsage)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                                 .build()
                         )
