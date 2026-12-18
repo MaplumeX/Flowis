@@ -22,7 +22,9 @@ interface HistoryViewProps {
   bridge: FocusBridge;
   tags: Tag[];
   previewStateOverride?: string | null;
+  initialFilter?: string | null;
   onOpenMatters: () => void;
+  onOpenStats?: () => void;
   onGoToTimer: () => void;
 }
 
@@ -43,7 +45,9 @@ export function HistoryView({
   bridge,
   tags,
   previewStateOverride,
+  initialFilter,
   onOpenMatters,
+  onOpenStats,
   onGoToTimer,
 }: HistoryViewProps) {
   const [hashPreviewState, setHashPreviewState] = useState<string | null>(() =>
@@ -62,7 +66,15 @@ export function HistoryView({
       ? previewStateOverride
       : hashPreviewState;
 
-  const [selectedFilter, setSelectedFilter] = useState<string | null>(null);
+  const [selectedFilter, setSelectedFilter] = useState<string | null>(
+    initialFilter ?? null
+  );
+
+  useEffect(() => {
+    if (initialFilter !== undefined) {
+      setSelectedFilter(initialFilter);
+    }
+  }, [initialFilter]);
   const [data, setData] = useState<HistoryPayload>(EMPTY_HISTORY);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -215,7 +227,18 @@ export function HistoryView({
       ) : !error ? (
         <>
           {/* Today & Week Unified Summary Card */}
-          <SummaryCard summary={data.summary} loading={loading} />
+          <SummaryCard
+            summary={data.summary}
+            loading={loading}
+            onOpenStats={
+              onOpenStats
+                ? () => {
+                    hapticTap(bridge);
+                    onOpenStats();
+                  }
+                : undefined
+            }
+          />
 
           {/* Matter Filter Bar (visible once there are sessions or active filters) */}
           {!loading && (

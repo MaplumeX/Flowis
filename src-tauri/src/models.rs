@@ -198,3 +198,77 @@ pub struct HistoryPayload {
     pub sessions: Vec<FocusSession>,
     pub used_tag_ids: Vec<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsQuery {
+    pub range_start_ms: i64,
+    pub range_end_ms: i64,
+    pub bucket_starts_ms: Vec<i64>,
+    pub today_start_ms: i64,
+    pub tz_offset_min: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrendBucket {
+    pub bucket_start_ms: i64,
+    pub planned_focus_sec: u64,
+    pub overtime_sec: u64,
+    pub session_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TagStatItem {
+    pub tag_id: String,
+    pub name: String,
+    pub color_key: String,
+    pub archived: bool,
+    pub total_focus_sec: u64,
+    pub overtime_sec: u64,
+    pub session_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HourlyBucket {
+    pub hour: u8,
+    pub focus_sec: u64,
+    pub session_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusBreakdown {
+    pub completed_count: u64,
+    pub completed_focus_sec: u64,
+    pub overtime_count: u64,
+    pub overtime_focus_sec: u64,
+    pub early_ended_count: u64,
+    pub early_ended_focus_sec: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StreakSummary {
+    pub current_streak_days: u64,
+    pub longest_streak_days: u64,
+    pub total_active_days: u64,
+    pub active_today: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsPayload {
+    pub has_any_sessions: bool,
+    pub total_focus_sec: u64,
+    pub total_overtime_sec: u64,
+    pub session_count: u64,
+    pub active_days_in_range: u64,
+    pub trend_buckets: Vec<TrendBucket>,
+    pub tag_stats: Vec<TagStatItem>,
+    pub hourly_buckets: Vec<HourlyBucket>,
+    pub status_breakdown: StatusBreakdown,
+    pub streak: StreakSummary,
+}

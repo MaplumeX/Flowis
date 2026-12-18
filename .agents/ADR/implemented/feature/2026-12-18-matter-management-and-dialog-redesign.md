@@ -22,7 +22,7 @@ Flowis renames all user-facing terminology from "标签" to "事项" and replace
    - `src/components/MatterPickerDialog.tsx` displays only "无事项" and active (unarchived) matters ordered by `sortOrder ASC, createdAtMs ASC`, with no inline creation form.
    - Header and empty state provide direct navigation to `MattersView`.
 3. **Dedicated full-screen "事项管理" route (`MattersView`, `#matters`)**:
-   - Promoted to a pushed Android Deck route in `src/App.tsx` and directly reachable from Home `TopBar` (`事项` icon+label alongside `记录` icon+label and `设置` icon), as well as from `MatterPickerDialog` and `HistoryView`.
+   - Promoted to a pushed Android Deck route in `src/App.tsx` and directly reachable from Home `TopBar` (`事项` icon+label alongside `记录` icon+label and `设置` icon; later updated to 4 uniform icon-only `44×44px` buttons to accommodate `#stats` on `360px` screens in [the dedicated focus statistics view](2026-12-19-focus-statistics-view.md)), as well as from `MatterPickerDialog` and `HistoryView`.
    - `src/views/MattersView.tsx` provides full CRUD via `CenterDialog` (`src/components/MatterFormDialog.tsx` for create/edit name + 6-color swatch; `src/components/DeleteMatterConfirmDialog.tsx` confirming non-destructive unlink preserving historical focus totals), archive/unarchive with a collapsible `已归档` section, and explicit "排序" mode using `motion/react` `Reorder` + `useDragControls` bound strictly to `touch-action: none` drag handles to isolate vertical scrolling.
    - Archiving the currently idle-selected matter clears idle selection in `useFocusEngine` so the next session does not start with an archived matter, while an active focus session retains its matter undisturbed.
 4. **History filtering with archived-matter preservation**:

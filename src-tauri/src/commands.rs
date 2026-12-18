@@ -7,7 +7,8 @@ use tauri_plugin_focus_service::{
 
 use crate::db::Database;
 use crate::models::{
-    AppSettings, FinishResult, FocusSession, HistoryPayload, Tag, TimerPhase, TimerSnapshot,
+    AppSettings, FinishResult, FocusSession, HistoryPayload, StatsPayload, StatsQuery, Tag,
+    TimerPhase, TimerSnapshot,
 };
 use crate::timer::{now_epoch_ms, FocusEngine};
 
@@ -210,6 +211,11 @@ pub fn get_history(
 ) -> Result<HistoryPayload, String> {
     db.get_history(tag_id.as_deref(), today_start_ms, week_start_ms)
         .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn get_stats(db: State<'_, Database>, query: StatsQuery) -> Result<StatsPayload, String> {
+    db.get_stats(&query).map_err(err_str)
 }
 
 #[tauri::command]

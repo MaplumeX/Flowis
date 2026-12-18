@@ -8,11 +8,16 @@ import {
   type FocusSession,
   type HapticKind,
   type HistoryPayload,
+  type HourlyBucket,
   type SessionStatus,
+  type StatsPayload,
+  type StatsQuery,
   type Tag,
   type TagColorKey,
+  type TagStatItem,
   type TimerPhase,
   type TimerSnapshot,
+  type TrendBucket,
 } from "../types/focus";
 
 export interface FocusBridge {
@@ -34,6 +39,7 @@ export interface FocusBridge {
     todayStartMs: number,
     weekStartMs: number
   ): Promise<HistoryPayload>;
+  getStats(query: StatsQuery): Promise<StatsPayload>;
   deleteSession(sessionId: string): Promise<void>;
   getSettings(): Promise<AppSettings>;
   updateSettings(settings: AppSettings): Promise<AppSettings>;
@@ -84,6 +90,7 @@ function createTauriBridge(): FocusBridge {
     deleteTag: (id) => invoke("delete_tag", { id }),
     getHistory: (tagId, todayStartMs, weekStartMs) =>
       invoke("get_history", { tagId, todayStartMs, weekStartMs }),
+    getStats: (query) => invoke("get_stats", { query }),
     deleteSession: (sessionId) => invoke("delete_session", { sessionId }),
     getSettings: () => invoke("get_settings"),
     updateSettings: (settings) => invoke("update_settings", { settings }),
@@ -117,6 +124,7 @@ interface MockActive {
 export function createMockBridge(options?: {
   empty?: boolean;
   immersive?: boolean;
+  richHistory?: boolean;
   now?: () => number;
   backgroundReminderStatus?: BackgroundReminderStatus;
 }): FocusBridge {
@@ -167,11 +175,127 @@ export function createMockBridge(options?: {
           archivedAtMs: null,
           sortOrder: 2,
         },
+        ...(options?.richHistory
+          ? [
+              {
+                id: "tag-archive-demo",
+                name: "年度复盘整理",
+                colorKey: "plum" as TagColorKey,
+                createdAtMs: baseNow - 86_400_000 * 20,
+                archivedAtMs: baseNow - 86_400_000 * 3,
+                sortOrder: 3,
+              },
+            ]
+          : []),
       ];
+
+  const todayMidnightMs = new Date(
+    new Date(baseNow).getFullYear(),
+    new Date(baseNow).getMonth(),
+    new Date(baseNow).getDate()
+  ).getTime();
 
   let sessions: FocusSession[] = options?.empty
     ? []
-    : [
+    : options?.richHistory
+      ? [
+          {
+            id: "sess-1",
+            tagId: "tag-writing",
+            tagName: "产品写作",
+            tagColorKey: "amber",
+            startedAtMs: todayMidnightMs + 9 * 3_600_000,
+            endedAtMs: todayMidnightMs + 9 * 3_600_000 + 2_280_000,
+            plannedSec: 1500,
+            actualFocusSec: 2280,
+            overtimeSec: 780,
+            pausedSec: 0,
+            status: "overtime",
+          },
+          {
+            id: "sess-2",
+            tagId: null,
+            tagName: null,
+            tagColorKey: null,
+            startedAtMs: todayMidnightMs + 14 * 3_600_000,
+            endedAtMs: todayMidnightMs + 14 * 3_600_000 + 1_500_000,
+            plannedSec: 1500,
+            actualFocusSec: 1500,
+            overtimeSec: 0,
+            pausedSec: 45,
+            status: "completed",
+          },
+          {
+            id: "sess-3",
+            tagId: "tag-reading",
+            tagName: "深度阅读",
+            tagColorKey: "sage",
+            startedAtMs: todayMidnightMs - 86_400_000 + 20 * 3_600_000,
+            endedAtMs: todayMidnightMs - 86_400_000 + 20 * 3_600_000 + 3_120_000,
+            plannedSec: 2700,
+            actualFocusSec: 3120,
+            overtimeSec: 420,
+            pausedSec: 0,
+            status: "overtime",
+          },
+          {
+            id: "sess-4",
+            tagId: "tag-code",
+            tagName: "代码架构",
+            tagColorKey: "slate",
+            startedAtMs: todayMidnightMs - 2 * 86_400_000 + 10 * 3_600_000,
+            endedAtMs:
+              todayMidnightMs - 2 * 86_400_000 + 10 * 3_600_000 + 2_700_000,
+            plannedSec: 2700,
+            actualFocusSec: 2700,
+            overtimeSec: 0,
+            pausedSec: 0,
+            status: "completed",
+          },
+          {
+            id: "sess-5",
+            tagId: "tag-writing",
+            tagName: "产品写作",
+            tagColorKey: "amber",
+            startedAtMs: todayMidnightMs - 3 * 86_400_000 + 16 * 3_600_000,
+            endedAtMs:
+              todayMidnightMs - 3 * 86_400_000 + 16 * 3_600_000 + 1_140_000,
+            plannedSec: 1500,
+            actualFocusSec: 1140,
+            overtimeSec: 0,
+            pausedSec: 120,
+            status: "early_ended",
+          },
+          {
+            id: "sess-6",
+            tagId: "tag-archive-demo",
+            tagName: "年度复盘整理",
+            tagColorKey: "plum",
+            startedAtMs: todayMidnightMs - 4 * 86_400_000 + 11 * 3_600_000,
+            endedAtMs:
+              todayMidnightMs - 4 * 86_400_000 + 11 * 3_600_000 + 2_100_000,
+            plannedSec: 1800,
+            actualFocusSec: 2100,
+            overtimeSec: 300,
+            pausedSec: 0,
+            status: "overtime",
+          },
+          {
+            id: "sess-7",
+            tagId: "tag-reading",
+            tagName: "深度阅读",
+            tagColorKey: "sage",
+            startedAtMs: todayMidnightMs - 8 * 86_400_000 + 21 * 3_600_000,
+            endedAtMs:
+              todayMidnightMs - 8 * 86_400_000 + 21 * 3_600_000 + 1_800_000,
+            plannedSec: 1800,
+            actualFocusSec: 1800,
+            overtimeSec: 0,
+            pausedSec: 0,
+            status: "completed",
+          },
+        ]
+      : [
         {
           id: "sess-1",
           tagId: "tag-writing",
@@ -494,6 +618,141 @@ export function createMockBridge(options?: {
         usedTagIds,
       };
     },
+    async getStats(query) {
+      const DAY_MS = 86_400_000;
+      const HOUR_MS = 3_600_000;
+      const hydrated = sessions.map(hydrateSession);
+
+      const activeDaySet = new Set<number>();
+      for (const s of hydrated) {
+        activeDaySet.add(Math.floor((s.startedAtMs - query.todayStartMs) / DAY_MS));
+      }
+      const sortedDays = Array.from(activeDaySet).sort((a, b) => a - b);
+      let longestStreakDays = 0;
+      let run = 0;
+      let prev: number | null = null;
+      for (const d of sortedDays) {
+        run = prev !== null && d === prev + 1 ? run + 1 : 1;
+        if (run > longestStreakDays) longestStreakDays = run;
+        prev = d;
+      }
+      const activeToday = activeDaySet.has(0);
+      let currentStreakDays = 0;
+      let cursor = activeToday ? 0 : activeDaySet.has(-1) ? -1 : null;
+      while (cursor !== null && activeDaySet.has(cursor)) {
+        currentStreakDays += 1;
+        cursor -= 1;
+      }
+
+      const trendBuckets: TrendBucket[] = query.bucketStartsMs.map((start) => ({
+        bucketStartMs: start,
+        plannedFocusSec: 0,
+        overtimeSec: 0,
+        sessionCount: 0,
+      }));
+      const hourlyBuckets: HourlyBucket[] = Array.from(
+        { length: 24 },
+        (_, hour) => ({ hour, focusSec: 0, sessionCount: 0 })
+      );
+      const statusBreakdown = {
+        completedCount: 0,
+        completedFocusSec: 0,
+        overtimeCount: 0,
+        overtimeFocusSec: 0,
+        earlyEndedCount: 0,
+        earlyEndedFocusSec: 0,
+      };
+      const tagMap = new Map<string, TagStatItem>();
+      const rangeDays = new Set<number>();
+      const tzOffsetMs = query.tzOffsetMin * 60_000;
+      let totalFocusSec = 0;
+      let totalOvertimeSec = 0;
+      let sessionCount = 0;
+
+      for (const s of hydrated) {
+        if (s.startedAtMs < query.rangeStartMs || s.startedAtMs >= query.rangeEndMs) {
+          continue;
+        }
+        totalFocusSec += s.actualFocusSec;
+        totalOvertimeSec += s.overtimeSec;
+        sessionCount += 1;
+        rangeDays.add(Math.floor((s.startedAtMs - query.todayStartMs) / DAY_MS));
+
+        let bucketIdx = -1;
+        for (let i = 0; i < query.bucketStartsMs.length; i += 1) {
+          if (query.bucketStartsMs[i] <= s.startedAtMs) bucketIdx = i;
+          else break;
+        }
+        if (bucketIdx >= 0) {
+          trendBuckets[bucketIdx].plannedFocusSec += Math.max(
+            0,
+            s.actualFocusSec - s.overtimeSec
+          );
+          trendBuckets[bucketIdx].overtimeSec += s.overtimeSec;
+          trendBuckets[bucketIdx].sessionCount += 1;
+        }
+
+        const localMs = s.startedAtMs + tzOffsetMs;
+        const hourIdx = ((Math.floor(localMs / HOUR_MS) % 24) + 24) % 24;
+        hourlyBuckets[hourIdx].focusSec += s.actualFocusSec;
+        hourlyBuckets[hourIdx].sessionCount += 1;
+
+        if (s.status === "completed") {
+          statusBreakdown.completedCount += 1;
+          statusBreakdown.completedFocusSec += s.actualFocusSec;
+        } else if (s.status === "overtime") {
+          statusBreakdown.overtimeCount += 1;
+          statusBreakdown.overtimeFocusSec += s.actualFocusSec;
+        } else {
+          statusBreakdown.earlyEndedCount += 1;
+          statusBreakdown.earlyEndedFocusSec += s.actualFocusSec;
+        }
+
+        const key = s.tagId ?? "__untagged__";
+        let item = tagMap.get(key);
+        if (!item) {
+          const matchedTag = s.tagId ? tags.find((t) => t.id === s.tagId) : null;
+          item = {
+            tagId: key,
+            name: key === "__untagged__" ? "无事项" : s.tagName ?? "无事项",
+            colorKey: key === "__untagged__" ? "stone" : s.tagColorKey ?? "stone",
+            archived: Boolean(matchedTag?.archivedAtMs),
+            totalFocusSec: 0,
+            overtimeSec: 0,
+            sessionCount: 0,
+          };
+          tagMap.set(key, item);
+        }
+        item.totalFocusSec += s.actualFocusSec;
+        item.overtimeSec += s.overtimeSec;
+        item.sessionCount += 1;
+      }
+
+      const tagStats = Array.from(tagMap.values()).sort(
+        (a, b) =>
+          b.totalFocusSec - a.totalFocusSec ||
+          b.sessionCount - a.sessionCount ||
+          a.name.localeCompare(b.name)
+      );
+
+      return {
+        hasAnySessions: hydrated.length > 0,
+        totalFocusSec,
+        totalOvertimeSec,
+        sessionCount,
+        activeDaysInRange: rangeDays.size,
+        trendBuckets,
+        tagStats,
+        hourlyBuckets,
+        statusBreakdown,
+        streak: {
+          currentStreakDays,
+          longestStreakDays,
+          totalActiveDays: activeDaySet.size,
+          activeToday,
+        },
+      };
+    },
     async deleteSession(sessionId) {
       sessions = sessions.filter((s) => s.id !== sessionId);
     },
@@ -537,6 +796,7 @@ export function getFocusBridge(): FocusBridge {
       cachedBridge = createMockBridge({
         empty: override === "empty",
         immersive: override === "immersive",
+        richHistory: override !== "empty",
       });
     }
   }

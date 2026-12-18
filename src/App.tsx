@@ -13,6 +13,7 @@ import {
 import { HistoryView } from "./views/HistoryView";
 import { MattersView } from "./views/MattersView";
 import { SettingsView } from "./views/SettingsView";
+import { StatsView } from "./views/StatsView";
 import { TimerView } from "./views/TimerView";
 
 function readInitialRoute(): AppRoute {
@@ -20,6 +21,7 @@ function readInitialRoute(): AppRoute {
   const hashBase = window.location.hash.split("?")[0];
   if (hashBase === "#matters") return "matters";
   if (hashBase === "#history") return "history";
+  if (hashBase === "#stats") return "stats";
   if (hashBase === "#settings") return "settings";
   return "timer";
 }
@@ -48,6 +50,9 @@ function syncHashForRoute(route: AppRoute) {
 export default function App() {
   const engine = useFocusEngine();
   const [stack, setStack] = useState<AppRoute[]>(buildInitialStack);
+  const [historyInitialFilter, setHistoryInitialFilter] = useState<
+    string | null
+  >(null);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -90,6 +95,14 @@ export default function App() {
     });
   }, [engine.bridge]);
 
+  const openHistoryWithFilter = useCallback(
+    (tagId: string | null) => {
+      setHistoryInitialFilter(tagId);
+      pushRoute("history");
+    },
+    [pushRoute]
+  );
+
   const isActiveFocus = engine.snapshot.phase !== "idle";
   const topIndex = stack.length - 1;
   const pushedRoutes = stack.slice(1);
@@ -131,7 +144,8 @@ export default function App() {
               activeFocus={isActiveFocus}
               onEnterImmersive={engine.enterImmersive}
               onNavigateMatters={() => pushRoute("matters")}
-              onNavigateHistory={() => pushRoute("history")}
+              onNavigateHistory={() => openHistoryWithFilter(null)}
+              onNavigateStats={() => pushRoute("stats")}
               onNavigateSettings={() => pushRoute("settings")}
             />
           )}
@@ -223,7 +237,17 @@ export default function App() {
                     <HistoryView
                       bridge={engine.bridge}
                       tags={engine.tags}
+                      initialFilter={historyInitialFilter}
                       onOpenMatters={() => pushRoute("matters")}
+                      onOpenStats={() => pushRoute("stats")}
+                      onGoToTimer={() => pushRoute("timer")}
+                    />
+                  ) : route === "stats" ? (
+                    <StatsView
+                      bridge={engine.bridge}
+                      onSelectMatterHistory={(tagId) =>
+                        openHistoryWithFilter(tagId)
+                      }
                       onGoToTimer={() => pushRoute("timer")}
                     />
                   ) : (

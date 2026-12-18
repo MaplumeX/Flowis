@@ -1,3 +1,4 @@
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -7,7 +8,8 @@ use uuid::Uuid;
 
 use crate::models::{
     ActiveSessionRecord, AppSettings, CueMode, FocusSession, HistoryPayload, HistorySummary,
-    SessionStatus, Tag, ThemeMode,
+    HourlyBucket, SessionStatus, StatsPayload, StatsQuery, StatusBreakdown, StreakSummary, Tag,
+    TagStatItem, ThemeMode, TrendBucket,
 };
 
 #[derive(Debug, Error)]
@@ -651,6 +653,216 @@ impl Database {
         })
     }
 
+    pub fn get_stats(&self, query: &StatsQuery) -> Result<StatsPayload, DbError> {
+        if query.range_end_ms <= query.range_start_ms {
+            return Err(DbError::Invalid("统计时间范围无效".to_string()));
+        }
+        if query.bucket_starts_ms.is_empty() {
+            return Err(DbError::Invalid("统计分桶不能为空".to_string()));
+        }
+
+        const DAY_MS: i64 = 86_400_000;
+        const HOUR_MS: i64 = 3_600_000;
+
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+
+        // Compute global lenient streak without LIMIT 200 so long histories stay accurate.
+        // See ADR 2026-12-19-focus-statistics-view.
+        let mut all_days_stmt = conn.prepare("SELECT started_at_ms FROM focus_sessions")?;
+        let all_timestamps = all_days_stmt.query_map([], |row| row.get::<_, i64>(0))?;
+        let mut active_days = BTreeSet::new();
+        for ts in all_timestamps {
+            let started_ms = ts?;
+            let day_offset = (started_ms - query.today_start_ms).div_euclid(DAY_MS);
+            active_days.insert(day_offset);
+        }
+        drop(all_days_stmt);
+
+        let has_any_sessions = !active_days.is_empty();
+        let active_today = active_days.contains(&0);
+        let mut longest_streak_days: u64 = 0;
+        let mut running_streak: u64 = 0;
+        let mut prev_day: Option<i64> = None;
+        for &day in &active_days {
+            if prev_day == Some(day - 1) {
+                running_streak += 1;
+            } else {
+                running_streak = 1;
+            }
+            if running_streak > longest_streak_days {
+                longest_streak_days = running_streak;
+            }
+            prev_day = Some(day);
+        }
+
+        let mut current_streak_days: u64 = 0;
+        let start_day = if active_today {
+            Some(0)
+        } else if active_days.contains(&-1) {
+            Some(-1)
+        } else {
+            None
+        };
+        if let Some(mut cursor) = start_day {
+            while active_days.contains(&cursor) {
+                current_streak_days += 1;
+                cursor -= 1;
+            }
+        }
+
+        let streak = StreakSummary {
+            current_streak_days,
+            longest_streak_days,
+            total_active_days: active_days.len() as u64,
+            active_today,
+        };
+
+        let mut trend_buckets: Vec<TrendBucket> = query
+            .bucket_starts_ms
+            .iter()
+            .map(|&start| TrendBucket {
+                bucket_start_ms: start,
+                planned_focus_sec: 0,
+                overtime_sec: 0,
+                session_count: 0,
+            })
+            .collect();
+
+        let mut hourly_buckets: Vec<HourlyBucket> = (0..24)
+            .map(|hour| HourlyBucket {
+                hour,
+                focus_sec: 0,
+                session_count: 0,
+            })
+            .collect();
+
+        let mut status_breakdown = StatusBreakdown {
+            completed_count: 0,
+            completed_focus_sec: 0,
+            overtime_count: 0,
+            overtime_focus_sec: 0,
+            early_ended_count: 0,
+            early_ended_focus_sec: 0,
+        };
+
+        let mut total_focus_sec: u64 = 0;
+        let mut total_overtime_sec: u64 = 0;
+        let mut session_count: u64 = 0;
+        let mut range_days = BTreeSet::new();
+        let mut tag_map: HashMap<String, TagStatItem> = HashMap::new();
+        let tz_offset_ms = i64::from(query.tz_offset_min) * 60_000;
+
+        let mut stmt = conn.prepare(
+            "SELECT s.tag_id, t.name, t.color_key, t.archived_at_ms,
+                    s.started_at_ms, s.actual_focus_sec, s.overtime_sec, s.status
+             FROM focus_sessions s
+             LEFT JOIN tags t ON s.tag_id = t.id
+             WHERE s.started_at_ms >= ?1 AND s.started_at_ms < ?2
+             ORDER BY s.started_at_ms ASC",
+        )?;
+
+        let rows = stmt.query_map(params![query.range_start_ms, query.range_end_ms], |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?.max(0) as u64,
+                row.get::<_, i64>(6)?.max(0) as u64,
+                row.get::<_, String>(7)?,
+            ))
+        })?;
+
+        for row in rows {
+            let (tag_id, tag_name, tag_color, archived_at, started_ms, focus_sec, ot_sec, status) =
+                row?;
+            let planned_part = focus_sec.saturating_sub(ot_sec);
+
+            total_focus_sec += focus_sec;
+            total_overtime_sec += ot_sec;
+            session_count += 1;
+            range_days.insert((started_ms - query.today_start_ms).div_euclid(DAY_MS));
+
+            let pos = query.bucket_starts_ms.partition_point(|&b| b <= started_ms);
+            if pos > 0 {
+                let bucket = &mut trend_buckets[pos - 1];
+                bucket.planned_focus_sec += planned_part;
+                bucket.overtime_sec += ot_sec;
+                bucket.session_count += 1;
+            }
+
+            let local_ms = started_ms.saturating_add(tz_offset_ms);
+            let hour_idx = local_ms.div_euclid(HOUR_MS).rem_euclid(24) as usize;
+            hourly_buckets[hour_idx].focus_sec += focus_sec;
+            hourly_buckets[hour_idx].session_count += 1;
+
+            match SessionStatus::from_db(&status) {
+                SessionStatus::Completed => {
+                    status_breakdown.completed_count += 1;
+                    status_breakdown.completed_focus_sec += focus_sec;
+                }
+                SessionStatus::Overtime => {
+                    status_breakdown.overtime_count += 1;
+                    status_breakdown.overtime_focus_sec += focus_sec;
+                }
+                SessionStatus::EarlyEnded => {
+                    status_breakdown.early_ended_count += 1;
+                    status_breakdown.early_ended_focus_sec += focus_sec;
+                }
+            }
+
+            let key = tag_id.unwrap_or_else(|| "__untagged__".to_string());
+            let entry = tag_map.entry(key.clone()).or_insert_with(|| {
+                if key == "__untagged__" {
+                    TagStatItem {
+                        tag_id: key,
+                        name: "无事项".to_string(),
+                        color_key: "stone".to_string(),
+                        archived: false,
+                        total_focus_sec: 0,
+                        overtime_sec: 0,
+                        session_count: 0,
+                    }
+                } else {
+                    TagStatItem {
+                        tag_id: key,
+                        name: tag_name.unwrap_or_else(|| "无事项".to_string()),
+                        color_key: tag_color.unwrap_or_else(|| "stone".to_string()),
+                        archived: archived_at.is_some(),
+                        total_focus_sec: 0,
+                        overtime_sec: 0,
+                        session_count: 0,
+                    }
+                }
+            });
+            entry.total_focus_sec += focus_sec;
+            entry.overtime_sec += ot_sec;
+            entry.session_count += 1;
+        }
+
+        let mut tag_stats: Vec<TagStatItem> = tag_map.into_values().collect();
+        tag_stats.sort_by(|a, b| {
+            b.total_focus_sec
+                .cmp(&a.total_focus_sec)
+                .then_with(|| b.session_count.cmp(&a.session_count))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+
+        Ok(StatsPayload {
+            has_any_sessions,
+            total_focus_sec,
+            total_overtime_sec,
+            session_count,
+            active_days_in_range: range_days.len() as u64,
+            trend_buckets,
+            tag_stats,
+            hourly_buckets,
+            status_breakdown,
+            streak,
+        })
+    }
+
     fn map_session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FocusSession> {
         let status_str: String = row.get(10)?;
         Ok(FocusSession {
@@ -666,5 +878,227 @@ impl Database {
             paused_sec: row.get::<_, i64>(9)?.max(0) as u64,
             status: SessionStatus::from_db(&status_str),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY_MS: i64 = 86_400_000;
+    const HOUR_MS: i64 = 3_600_000;
+
+    fn make_session(
+        id: &str,
+        tag_id: Option<&str>,
+        started_at_ms: i64,
+        actual_focus_sec: u64,
+        overtime_sec: u64,
+        status: SessionStatus,
+    ) -> FocusSession {
+        FocusSession {
+            id: id.to_string(),
+            tag_id: tag_id.map(str::to_string),
+            tag_name: None,
+            tag_color_key: None,
+            started_at_ms,
+            ended_at_ms: started_at_ms + (actual_focus_sec as i64) * 1000,
+            planned_sec: actual_focus_sec.saturating_sub(overtime_sec),
+            actual_focus_sec,
+            overtime_sec,
+            paused_sec: 0,
+            status,
+        }
+    }
+
+    #[test]
+    fn stats_empty_database_returns_zeroed_payload() {
+        let db = Database::open_in_memory().unwrap();
+        let today = 1_766_102_400_000; // 2025-12-19 00:00:00Z
+        let payload = db
+            .get_stats(&StatsQuery {
+                range_start_ms: today - 4 * DAY_MS,
+                range_end_ms: today + 3 * DAY_MS,
+                bucket_starts_ms: (0..7).map(|i| today - 4 * DAY_MS + i * DAY_MS).collect(),
+                today_start_ms: today,
+                tz_offset_min: 0,
+            })
+            .unwrap();
+
+        assert!(!payload.has_any_sessions);
+        assert_eq!(payload.total_focus_sec, 0);
+        assert_eq!(payload.session_count, 0);
+        assert_eq!(payload.trend_buckets.len(), 7);
+        assert_eq!(payload.hourly_buckets.len(), 24);
+        assert!(payload.tag_stats.is_empty());
+        assert_eq!(payload.streak.current_streak_days, 0);
+        assert_eq!(payload.streak.longest_streak_days, 0);
+        assert!(!payload.streak.active_today);
+    }
+
+    #[test]
+    fn stats_aggregates_over_200_sessions_without_cap() {
+        let db = Database::open_in_memory().unwrap();
+        let today = 1_766_102_400_000; // 2025-12-19 00:00:00Z
+        for i in 0..230 {
+            db.insert_session(&make_session(
+                &format!("s-{i}"),
+                None,
+                today + (i % 6) * HOUR_MS,
+                1500,
+                0,
+                SessionStatus::Completed,
+            ))
+            .unwrap();
+        }
+        let payload = db
+            .get_stats(&StatsQuery {
+                range_start_ms: today,
+                range_end_ms: today + DAY_MS,
+                bucket_starts_ms: vec![today],
+                today_start_ms: today,
+                tz_offset_min: 0,
+            })
+            .unwrap();
+
+        assert!(payload.has_any_sessions);
+        assert_eq!(payload.session_count, 230);
+        assert_eq!(payload.total_focus_sec, 230 * 1500);
+        assert_eq!(payload.tag_stats.len(), 1);
+        assert_eq!(payload.tag_stats[0].tag_id, "__untagged__");
+        assert_eq!(payload.tag_stats[0].name, "无事项");
+    }
+
+    #[test]
+    fn stats_lenient_streak_preserves_yesterday_and_tracks_longest() {
+        let db = Database::open_in_memory().unwrap();
+        // UTC+8 midnight reference
+        let today_local = 1_766_073_600_000; // 2025-12-19 00:00:00+08:00
+                                             // Historical 4-day streak 10..=13 days ago
+        for d in 10..=13 {
+            db.insert_session(&make_session(
+                &format!("old-{d}"),
+                None,
+                today_local - d * DAY_MS + 9 * HOUR_MS,
+                1200,
+                0,
+                SessionStatus::Completed,
+            ))
+            .unwrap();
+        }
+        // Recent 2-day streak ending yesterday (-1, -2), nothing today yet
+        for d in 1..=2 {
+            db.insert_session(&make_session(
+                &format!("recent-{d}"),
+                None,
+                today_local - d * DAY_MS + 10 * HOUR_MS,
+                1500,
+                0,
+                SessionStatus::Completed,
+            ))
+            .unwrap();
+        }
+        let payload = db
+            .get_stats(&StatsQuery {
+                range_start_ms: today_local,
+                range_end_ms: today_local + DAY_MS,
+                bucket_starts_ms: vec![today_local],
+                today_start_ms: today_local,
+                tz_offset_min: 480,
+            })
+            .unwrap();
+
+        assert!(payload.has_any_sessions);
+        assert_eq!(payload.session_count, 0); // period-empty today
+        assert_eq!(payload.streak.current_streak_days, 2);
+        assert_eq!(payload.streak.longest_streak_days, 4);
+        assert_eq!(payload.streak.total_active_days, 6);
+        assert!(!payload.streak.active_today);
+    }
+
+    #[test]
+    fn stats_buckets_trends_hours_status_archived_and_deleted_tags() {
+        let db = Database::open_in_memory().unwrap();
+        let active_tag = db.create_tag("写作", Some("amber"), 1_000).unwrap();
+        let archived_tag = db.create_tag("旧项目", Some("slate"), 2_000).unwrap();
+        db.set_tag_archived(&archived_tag.id, true, 3_000).unwrap();
+        let deleted_tag = db.create_tag("已删", Some("sage"), 4_000).unwrap();
+
+        let today_local = 1_766_073_600_000; // 2025-12-19 00:00:00+08:00
+        let week_start = today_local - 2 * DAY_MS;
+
+        // Day 0 of week, 09:00 local: overtime session on active tag
+        db.insert_session(&make_session(
+            "s1",
+            Some(&active_tag.id),
+            week_start + 9 * HOUR_MS,
+            2100,
+            600,
+            SessionStatus::Overtime,
+        ))
+        .unwrap();
+        // Day 1 of week, 14:00 local: completed session on archived tag
+        db.insert_session(&make_session(
+            "s2",
+            Some(&archived_tag.id),
+            week_start + DAY_MS + 14 * HOUR_MS,
+            1500,
+            0,
+            SessionStatus::Completed,
+        ))
+        .unwrap();
+        // Day 2 (today), 23:00 local: early_ended session on tag later deleted -> becomes __untagged__
+        db.insert_session(&make_session(
+            "s3",
+            Some(&deleted_tag.id),
+            today_local + 23 * HOUR_MS,
+            900,
+            0,
+            SessionStatus::EarlyEnded,
+        ))
+        .unwrap();
+        db.delete_tag(&deleted_tag.id).unwrap();
+
+        let payload = db
+            .get_stats(&StatsQuery {
+                range_start_ms: week_start,
+                range_end_ms: week_start + 3 * DAY_MS,
+                bucket_starts_ms: vec![week_start, week_start + DAY_MS, today_local],
+                today_start_ms: today_local,
+                tz_offset_min: 480,
+            })
+            .unwrap();
+
+        assert_eq!(payload.total_focus_sec, 4500);
+        assert_eq!(payload.total_overtime_sec, 600);
+        assert_eq!(payload.session_count, 3);
+        assert_eq!(payload.active_days_in_range, 3);
+
+        // Trend stacked split: planned + overtime == actual
+        assert_eq!(payload.trend_buckets[0].planned_focus_sec, 1500);
+        assert_eq!(payload.trend_buckets[0].overtime_sec, 600);
+        assert_eq!(payload.trend_buckets[1].planned_focus_sec, 1500);
+        assert_eq!(payload.trend_buckets[2].planned_focus_sec, 900);
+
+        // Local hour buckets (UTC+8)
+        assert_eq!(payload.hourly_buckets[9].focus_sec, 2100);
+        assert_eq!(payload.hourly_buckets[14].focus_sec, 1500);
+        assert_eq!(payload.hourly_buckets[23].focus_sec, 900);
+
+        // Status counts
+        assert_eq!(payload.status_breakdown.overtime_count, 1);
+        assert_eq!(payload.status_breakdown.completed_count, 1);
+        assert_eq!(payload.status_breakdown.early_ended_count, 1);
+
+        // Tag stats sorted by focus_sec DESC
+        assert_eq!(payload.tag_stats.len(), 3);
+        assert_eq!(payload.tag_stats[0].name, "写作");
+        assert!(!payload.tag_stats[0].archived);
+        assert_eq!(payload.tag_stats[1].name, "旧项目");
+        assert!(payload.tag_stats[1].archived);
+        assert_eq!(payload.tag_stats[2].tag_id, "__untagged__");
+        assert_eq!(payload.tag_stats[2].total_focus_sec, 900);
+        assert_eq!(payload.streak.current_streak_days, 3);
+        assert!(payload.streak.active_today);
     }
 }

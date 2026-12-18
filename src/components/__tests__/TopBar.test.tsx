@@ -1,0 +1,51 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { TopBar } from "../TopBar";
+
+describe("TopBar", () => {
+  it("renders four uniform icon-only navigation buttons on the home screen", () => {
+    const onNavigateMatters = vi.fn();
+    const onNavigateHistory = vi.fn();
+    const onNavigateStats = vi.fn();
+    const onNavigateSettings = vi.fn();
+
+    render(
+      <TopBar
+        view="timer"
+        onNavigateMatters={onNavigateMatters}
+        onNavigateHistory={onNavigateHistory}
+        onNavigateStats={onNavigateStats}
+        onNavigateSettings={onNavigateSettings}
+      />
+    );
+
+    const matters = screen.getByRole("button", { name: "管理专注事项" });
+    const history = screen.getByRole("button", { name: "查看专注记录" });
+    const stats = screen.getByRole("button", { name: "查看专注统计" });
+    const settings = screen.getByRole("button", { name: "打开设置" });
+
+    for (const btn of [matters, history, stats, settings]) {
+      expect(btn.className).toContain("h-11");
+      expect(btn.className).toContain("w-11");
+    }
+
+    fireEvent.click(matters);
+    fireEvent.click(history);
+    fireEvent.click(stats);
+    fireEvent.click(settings);
+
+    expect(onNavigateMatters).toHaveBeenCalledTimes(1);
+    expect(onNavigateHistory).toHaveBeenCalledTimes(1);
+    expect(onNavigateStats).toHaveBeenCalledTimes(1);
+    expect(onNavigateSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders pushed stats header with back action", () => {
+    const onBack = vi.fn();
+    render(<TopBar view="stats" onBack={onBack} />);
+
+    expect(screen.getByRole("heading", { name: "专注统计" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+});
