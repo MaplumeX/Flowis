@@ -43,8 +43,8 @@ Semantic mapping (components consume semantic tokens only; dark mode swaps `[dat
 - **Motion & Anti-slop**: Animate `transform` and `opacity` only (`150–300ms`, never `transition: all`); disable translation/scaling under `prefers-reduced-motion: reduce`. Single-sided crescent card borders, frosted glass on flat pages, gradient text, and identical 3-card stat rows are prohibited.
 - **State completeness**: Every interactive surface implements `default`, `empty`, `loading` (dimension-matched skeletons), `error` (actionable recovery), and `edge` (CJK/long tag truncation with `title` reveal, `>= 100m` `H:MM:SS` formatting) states. Android `themes.xml` and `values-night/themes.xml` mirror `#F9F8F6` and `#181613` window backgrounds to avoid startup flash.
 
-### Companion architecture record
-Core timing engine, SQLite persistence, and Android foreground service architecture are governed by [the Flowis core engine decision](../architecture/2026-12-18-flowis-core-and-overtime-engine.md).
+### Companion architecture & interaction records
+Core timing engine, SQLite persistence, and Android foreground service architecture are governed by [the Flowis core engine decision](../architecture/2026-12-18-flowis-core-and-overtime-engine.md). Android-native bottom sheets (`--radius-sheet: 28px`), `SettingsView` route promotion, `motion/react` Shared Axis transitions, and native shell ergonomics (back stack, haptics, system bar sync) incrementally extend this record in [the Android-native interaction and motion decision](2026-12-18-android-native-interaction-and-motion.md).
 
 ## Alternatives considered
 

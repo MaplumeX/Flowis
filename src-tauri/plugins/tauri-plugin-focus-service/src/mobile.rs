@@ -5,8 +5,8 @@ use tauri::{
 };
 
 use crate::{
-    BackgroundReminderStatus, CuePayload, ForegroundTimerPayload, PermissionResponse, Result,
-    ScreenOnPayload,
+    BackInterceptPayload, BackgroundReminderStatus, CuePayload, ForegroundTimerPayload,
+    HapticPayload, PermissionResponse, Result, ScreenOnPayload, SystemBarsPayload,
 };
 
 const PLUGIN_IDENTIFIER: &str = "com.flowis.focusservice";
@@ -76,6 +76,24 @@ impl<R: Runtime> FocusService<R> {
     pub fn open_notification_settings(&self) -> Result<()> {
         self.0
             .run_mobile_plugin::<()>("openNotificationSettings", ())
+            .map_err(Into::into)
+    }
+
+    pub fn perform_haptic(&self, payload: HapticPayload) -> Result<()> {
+        self.0
+            .run_mobile_plugin::<()>("performHaptic", payload)
+            .map_err(Into::into)
+    }
+
+    pub fn set_system_bars_theme(&self, payload: SystemBarsPayload) -> Result<()> {
+        self.0
+            .run_mobile_plugin::<()>("setSystemBarsTheme", payload)
+            .map_err(Into::into)
+    }
+
+    pub fn set_back_intercept(&self, payload: BackInterceptPayload) -> Result<()> {
+        self.0
+            .run_mobile_plugin::<()>("setBackIntercept", payload)
             .map_err(Into::into)
     }
 }

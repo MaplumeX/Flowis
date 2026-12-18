@@ -1,5 +1,8 @@
-import { useEffect } from "react";
+import { motion } from "motion/react";
+import { BottomSheet } from "./BottomSheet";
 import { formatDurationZh } from "../lib/format";
+import { hapticConfirm, hapticHeavy, hapticTap } from "../lib/haptics";
+import { SNAPPY_TAP } from "../lib/motion";
 
 interface FinishConfirmSheetProps {
   open: boolean;
@@ -16,34 +19,16 @@ export function FinishConfirmSheet({
   onConfirm,
   onCancel,
 }: FinishConfirmSheetProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onCancel]);
-
-  if (!open) return null;
-
   const isShortDiscard = elapsedFocusSec < 60;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="finish-confirm-title"
+    <BottomSheet
+      open={open}
+      onClose={onCancel}
+      dismissDisabled={busy}
+      ariaLabelledBy="finish-confirm-title"
     >
-      <div
-        className="fixed inset-0"
-        style={{ backgroundColor: "var(--surface-scrim)" }}
-        onClick={onCancel}
-        aria-hidden="true"
-      />
-
-      <div className="sheet-panel relative z-10 w-full max-w-[440px] rounded-b-none px-6 pt-6 pb-[max(24px,env(safe-area-inset-bottom))] sm:rounded-b-lg">
+      <div className="pt-1">
         <h2
           id="finish-confirm-title"
           className="text-lg font-semibold text-text"
@@ -56,29 +41,41 @@ export function FinishConfirmSheet({
             : `当前已专注 ${formatDurationZh(elapsedFocusSec)}，提前结束仍会为你保存这段记录。`}
         </p>
 
-        <div className="mt-6 flex items-center justify-end gap-3">
-          <button
+        <div className="mt-6 grid grid-cols-2 gap-3">
+          <motion.button
             type="button"
             disabled={busy}
-            onClick={onCancel}
-            className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-border-strong px-5 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+            whileTap={SNAPPY_TAP}
+            onClick={() => {
+              hapticTap();
+              onCancel();
+            }}
+            className="inline-flex min-h-[48px] items-center justify-center rounded-full border border-border-strong bg-surface-raised px-5 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
           >
             继续专注
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
             disabled={busy}
-            onClick={onConfirm}
-            className={`inline-flex min-h-[44px] items-center justify-center rounded-full px-5 text-sm font-semibold transition-colors duration-150 disabled:opacity-50 ${
+            whileTap={SNAPPY_TAP}
+            onClick={() => {
+              if (isShortDiscard) {
+                hapticHeavy();
+              } else {
+                hapticConfirm();
+              }
+              onConfirm();
+            }}
+            className={`inline-flex min-h-[48px] items-center justify-center rounded-full px-5 text-sm font-semibold transition-colors duration-150 disabled:opacity-50 ${
               isShortDiscard
                 ? "bg-danger-cta text-danger-cta-fg"
                 : "bg-accent text-accent-fg hover:bg-accent-hover"
             }`}
           >
             {isShortDiscard ? "放弃本次" : "结束并保存"}
-          </button>
+          </motion.button>
         </div>
       </div>
-    </div>
+    </BottomSheet>
   );
 }

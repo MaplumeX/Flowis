@@ -40,6 +40,9 @@ pub fn run() {
             commands::get_background_reminder_status,
             commands::request_ignore_battery_optimization,
             commands::open_notification_settings,
+            commands::perform_haptic,
+            commands::set_system_bars_theme,
+            commands::set_back_intercept,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Flowis application");

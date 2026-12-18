@@ -1,0 +1,401 @@
+import { useCallback, useEffect, useId, useState } from "react";
+import { LayoutGroup, motion } from "motion/react";
+import { AlertCircle, Check, ChevronRight } from "lucide-react";
+import { hapticTap } from "../lib/haptics";
+import { CONTROL_SPRING, INDICATOR_SPRING, SNAPPY_TAP } from "../lib/motion";
+import type { FocusBridge } from "../lib/tauriBridge";
+import type {
+  AppSettings,
+  BackgroundReminderStatus,
+  CueMode,
+  ThemeMode,
+} from "../types/focus";
+
+interface SettingsViewProps {
+  bridge: FocusBridge;
+  settings: AppSettings;
+  loading?: boolean;
+  error?: string | null;
+  onSave: (next: AppSettings) => Promise<void>;
+  onReload?: () => Promise<void>;
+}
+
+const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
+  { value: "system", label: "跟随系统" },
+  { value: "light", label: "浅色" },
+  { value: "dark", label: "深色" },
+];
+
+const GRACE_OPTIONS: { value: AppSettings["graceSec"]; label: string }[] = [
+  { value: 0, label: "0 秒" },
+  { value: 15, label: "15 秒" },
+  { value: 30, label: "30 秒" },
+  { value: 60, label: "60 秒" },
+];
+
+const CUE_OPTIONS: { value: CueMode; label: string }[] = [
+  { value: "sound_vibrate", label: "声音 + 震动" },
+  { value: "vibrate", label: "仅震动" },
+  { value: "silent", label: "静音" },
+];
+
+interface SegmentedControlProps<T extends string | number> {
+  groupId: string;
+  options: { value: T; label: string }[];
+  value: T;
+  disabled?: boolean;
+  tabular?: boolean;
+  columnsClass: string;
+  onChange: (value: T) => void;
+}
+
+function SegmentedControl<T extends string | number>({
+  groupId,
+  options,
+  value,
+  disabled = false,
+  tabular = false,
+  columnsClass,
+  onChange,
+}: SegmentedControlProps<T>) {
+  const scopeId = useId();
+  return (
+    <LayoutGroup id={`${groupId}-${scopeId}`}>
+      <div
+        className={`mt-3 grid ${columnsClass} gap-1 rounded-md bg-surface-sunken p-1`}
+      >
+        {options.map((opt) => {
+          const active = value === opt.value;
+          return (
+            <motion.button
+              key={String(opt.value)}
+              type="button"
+              disabled={disabled}
+              aria-pressed={active}
+              whileTap={SNAPPY_TAP}
+              onClick={() => onChange(opt.value)}
+              className={`relative min-h-[42px] rounded-md px-2 text-xs transition-colors duration-150 ${
+                tabular ? "tabular-digits" : ""
+              } ${
+                active
+                  ? "font-semibold text-text"
+                  : "font-medium text-text-secondary hover:text-text"
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layout="position"
+                  layoutId="segment-active-thumb"
+                  transition={INDICATOR_SPRING}
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-md bg-surface-raised"
+                  style={{ boxShadow: "var(--shadow-sm)" }}
+                />
+              )}
+              <span className="relative z-10">{opt.label}</span>
+            </motion.button>
+          );
+        })}
+      </div>
+    </LayoutGroup>
+  );
+}
+
+// Promoted from SettingsSheet to a full-screen Android secondary destination with grouped
+// elevated cards and spring-animated controls.
+// See ADR 2026-12-18-android-native-interaction-and-motion.
+export function SettingsView({
+  bridge,
+  settings,
+  loading = false,
+  error = null,
+  onSave,
+  onReload,
+}: SettingsViewProps) {
+  const [saving, setSaving] = useState(false);
+  const [reminderStatus, setReminderStatus] =
+    useState<BackgroundReminderStatus | null>(null);
+
+  const refreshReminderStatus = useCallback(async () => {
+    try {
+      const next = await bridge.getBackgroundReminderStatus();
+      setReminderStatus(next);
+    } catch {
+      // Non-fatal on platforms without background status APIs.
+    }
+  }, [bridge]);
+
+  useEffect(() => {
+    void refreshReminderStatus();
+    const onResume = () => {
+      if (document.visibilityState === "visible") {
+        void refreshReminderStatus();
+      }
+    };
+    const onFocus = () => void refreshReminderStatus();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onResume);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onResume);
+    };
+  }, [refreshReminderStatus]);
+
+  const updateField = async <K extends keyof AppSettings>(
+    key: K,
+    value: AppSettings[K]
+  ) => {
+    if (settings[key] === value) return;
+    hapticTap(bridge);
+    setSaving(true);
+    try {
+      await onSave({ ...settings, [key]: value });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div
+        className="flex flex-1 flex-col gap-5 pt-4 pb-8"
+        aria-busy="true"
+        aria-label="加载应用设置"
+      >
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="surface-card flex flex-col gap-3 p-4">
+            <div className="h-4 w-24 animate-pulse rounded-md bg-surface-sunken" />
+            <div className="h-11 w-full animate-pulse rounded-md bg-surface-sunken" />
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-1 flex-col gap-6 pt-4 pb-8">
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-md border border-danger-border bg-danger-subtle px-4 py-3.5 text-sm text-danger-fg"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={2} />
+            <span className="font-medium leading-snug">{error}</span>
+          </div>
+          {onReload && (
+            <motion.button
+              type="button"
+              whileTap={SNAPPY_TAP}
+              onClick={() => void onReload()}
+              className="inline-flex min-h-[36px] shrink-0 items-center rounded-full px-3 text-xs font-semibold text-danger-fg transition-colors duration-150 hover:bg-surface-raised/60"
+            >
+              重新加载
+            </motion.button>
+          )}
+        </div>
+      )}
+
+      {/* Group 1: Appearance */}
+      <section aria-label="外观设置">
+        <h2 className="mb-2 px-1 text-xs font-semibold tracking-wide text-text-muted">
+          外观
+        </h2>
+        <div className="surface-card p-4">
+          <fieldset className="border-0 p-0">
+            <legend className="text-sm font-medium text-text">外观主题</legend>
+            <SegmentedControl
+              groupId="theme"
+              options={THEME_OPTIONS}
+              value={settings.themeMode}
+              disabled={saving}
+              columnsClass="grid-cols-3"
+              onChange={(val) => void updateField("themeMode", val)}
+            />
+          </fieldset>
+        </div>
+      </section>
+
+      {/* Group 2: Focus & Overtime Flow */}
+      <section aria-label="专注与心流设置">
+        <h2 className="mb-2 px-1 text-xs font-semibold tracking-wide text-text-muted">
+          专注与心流
+        </h2>
+        <div className="surface-card flex flex-col divide-y divide-border">
+          <div className="p-4">
+            <fieldset className="border-0 p-0">
+              <legend className="text-sm font-medium text-text">
+                到点缓冲窗口
+              </legend>
+              <p className="mt-1 text-xs text-text-muted">
+                倒计时归零后，此窗口内点结束记为按时完成；未操作则自动进入心流正向计时。
+              </p>
+              <SegmentedControl
+                groupId="grace"
+                options={GRACE_OPTIONS}
+                value={settings.graceSec}
+                disabled={saving}
+                tabular
+                columnsClass="grid-cols-4"
+                onChange={(val) => void updateField("graceSec", val)}
+              />
+            </fieldset>
+          </div>
+
+          <div className="p-4">
+            <fieldset className="border-0 p-0">
+              <legend className="text-sm font-medium text-text">
+                到点轻提醒方式
+              </legend>
+              <SegmentedControl
+                groupId="cue"
+                options={CUE_OPTIONS}
+                value={settings.cueMode}
+                disabled={saving}
+                columnsClass="grid-cols-3"
+                onChange={(val) => void updateField("cueMode", val)}
+              />
+            </fieldset>
+          </div>
+        </div>
+      </section>
+
+      {/* Group 3: Display & Android Background Reliability */}
+      <section aria-label="显示与后台运行">
+        <h2 className="mb-2 px-1 text-xs font-semibold tracking-wide text-text-muted">
+          显示与后台运行
+        </h2>
+        <div className="surface-card flex flex-col divide-y divide-border">
+          {/* Keep screen on */}
+          <div className="flex items-center justify-between gap-4 p-4">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-text">专注时保持屏幕常亮</p>
+              <p className="mt-0.5 text-xs text-text-muted">
+                默认允许熄屏省电并由后台服务保活，开启后适合立在桌边查看时间。
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.keepScreenOn}
+              aria-label="专注时保持屏幕常亮"
+              disabled={saving}
+              onClick={() =>
+                void updateField("keepScreenOn", !settings.keepScreenOn)
+              }
+              className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors duration-200 ${
+                settings.keepScreenOn ? "bg-accent" : "bg-border-strong"
+              }`}
+            >
+              <motion.span
+                initial={false}
+                animate={{ x: settings.keepScreenOn ? 24 : 0 }}
+                transition={CONTROL_SPRING}
+                className="h-6 w-6 rounded-full transition-colors duration-200"
+                style={{
+                  backgroundColor: settings.keepScreenOn
+                    ? "var(--accent-fg)"
+                    : "var(--switch-thumb-off)",
+                  boxShadow: "var(--shadow-sm)",
+                }}
+              />
+            </button>
+          </div>
+
+          {/* Android background & notification reliability */}
+          {reminderStatus?.supported && (
+            <div className="p-4">
+              <p className="text-sm font-medium text-text">熄屏与后台提醒保障</p>
+              <p className="mt-1 text-xs text-text-muted">
+                允许后台无限制运行与系统通知，避免锁屏后系统冻结计时或拦截到点提醒。
+              </p>
+
+              <div className="mt-3 divide-y divide-border rounded-md bg-surface-sunken">
+                <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-text">
+                      后台无限制运行
+                    </p>
+                    <p className="mt-0.5 text-xs text-text-muted">
+                      {reminderStatus.batteryOptimizationIgnored
+                        ? "已加入电池白名单，熄屏不易被冻结"
+                        : "忽略电池优化以确保熄屏准时提醒"}
+                    </p>
+                  </div>
+                  {reminderStatus.batteryOptimizationIgnored ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-text-secondary">
+                      <Check
+                        className="h-3.5 w-3.5 text-success-fg"
+                        strokeWidth={2}
+                      />
+                      已允许
+                    </span>
+                  ) : (
+                    <motion.button
+                      type="button"
+                      whileTap={SNAPPY_TAP}
+                      onClick={() => {
+                        hapticTap(bridge);
+                        void bridge
+                          .requestIgnoreBatteryOptimization()
+                          .then(() => refreshReminderStatus());
+                      }}
+                      className="inline-flex min-h-[36px] shrink-0 items-center gap-0.5 rounded-full bg-accent px-3.5 text-xs font-medium text-accent-fg transition-opacity duration-150 hover:opacity-90"
+                    >
+                      去开启
+                      <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </motion.button>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-text">系统通知权限</p>
+                    <p className="mt-0.5 text-xs text-text-muted">
+                      {reminderStatus.notificationGranted
+                        ? "已开启，可在系统设置检查锁屏与横幅显示"
+                        : "开启后才能显示计时状态栏与到点通知"}
+                    </p>
+                  </div>
+                  <motion.button
+                    type="button"
+                    whileTap={SNAPPY_TAP}
+                    onClick={() => {
+                      hapticTap(bridge);
+                      void bridge
+                        .openNotificationSettings()
+                        .then(() => refreshReminderStatus());
+                    }}
+                    className={
+                      reminderStatus.notificationGranted
+                        ? "inline-flex min-h-[36px] shrink-0 items-center gap-0.5 rounded-full px-3 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-text"
+                        : "inline-flex min-h-[36px] shrink-0 items-center gap-0.5 rounded-full bg-accent px-3.5 text-xs font-medium text-accent-fg transition-opacity duration-150 hover:opacity-90"
+                    }
+                  >
+                    {reminderStatus.notificationGranted ? (
+                      <>
+                        <Check
+                          className="h-3.5 w-3.5 text-success-fg"
+                          strokeWidth={2}
+                        />
+                        管理
+                      </>
+                    ) : (
+                      <>
+                        去开启
+                        <ChevronRight
+                          className="h-3.5 w-3.5"
+                          strokeWidth={1.75}
+                        />
+                      </>
+                    )}
+                  </motion.button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

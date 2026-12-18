@@ -41,8 +41,8 @@ Flowis uses **Tauri v2 + React 19 + TypeScript + Vite + Tailwind CSS v4** with a
 - On Android, Kotlin `FocusForegroundService` (`FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS`, `VIBRATE`) displays a minimal persistent notification showing remaining countdown or `心流 +MM:SS` and fires the single gentle cue reliably under Doze / OEM background restrictions.
 - On desktop targets (Linux/Windows), the plugin compiles cleanly with a lightweight no-op adapter (`src/desktop.rs`) so core Rust and frontend code stay cross-platform without conditional clutter.
 
-### Companion design record
-Visual tokens, corner radii, contrast ratios, and component contracts are governed by [the Flowis design system](../design/2026-12-18-flowis-design-system.md).
+### Companion design records
+Visual tokens, corner radii, contrast ratios, and component contracts are governed by [the Flowis design system](../design/2026-12-18-flowis-design-system.md). Android-native UI shell commands added to `tauri-plugin-focus-service` (`perform_haptic`, `set_system_bars_theme`, `set_back_intercept`), navigation stack transitions, and draggable sheet interactions are governed by [the Android-native interaction and motion decision](../design/2026-12-18-android-native-interaction-and-motion.md).
 
 ## Alternatives considered
 

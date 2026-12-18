@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createMockBridge } from "../../lib/tauriBridge";
 import type { AppSettings } from "../../types/focus";
-import { SettingsSheet } from "../SettingsSheet";
+import { SettingsView } from "../SettingsView";
 
 const DEFAULT_SETTINGS: AppSettings = {
   themeMode: "system",
@@ -12,7 +12,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   lastDurationMin: 25,
 };
 
-describe("SettingsSheet", () => {
+describe("SettingsView", () => {
   it("hides Android background reminder guidance when unsupported", async () => {
     const bridge = createMockBridge({
       backgroundReminderStatus: {
@@ -23,12 +23,10 @@ describe("SettingsSheet", () => {
     });
 
     render(
-      <SettingsSheet
-        open
+      <SettingsView
         bridge={bridge}
         settings={DEFAULT_SETTINGS}
         onSave={vi.fn()}
-        onClose={vi.fn()}
       />
     );
 
@@ -48,12 +46,10 @@ describe("SettingsSheet", () => {
     });
 
     render(
-      <SettingsSheet
-        open
+      <SettingsView
         bridge={bridge}
         settings={DEFAULT_SETTINGS}
         onSave={vi.fn()}
-        onClose={vi.fn()}
       />
     );
 
@@ -64,16 +60,45 @@ describe("SettingsSheet", () => {
     const buttons = screen.getAllByRole("button", { name: "去开启" });
     expect(buttons).toHaveLength(2);
 
-    // Click battery optimization setup
     fireEvent.click(buttons[0]);
     await waitFor(() => {
       expect(screen.getByText("已允许")).toBeInTheDocument();
     });
 
-    // Click notification setup
     fireEvent.click(screen.getByRole("button", { name: "去开启" }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "管理" })).toBeInTheDocument();
+    });
+  });
+
+  it("updates settings when selecting segmented control or toggling switch", async () => {
+    const bridge = createMockBridge();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={DEFAULT_SETTINGS}
+        onSave={onSave}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "深色" }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        ...DEFAULT_SETTINGS,
+        themeMode: "dark",
+      });
+    });
+
+    fireEvent.click(
+      screen.getByRole("switch", { name: "专注时保持屏幕常亮" })
+    );
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        ...DEFAULT_SETTINGS,
+        keepScreenOn: true,
+      });
     });
   });
 });

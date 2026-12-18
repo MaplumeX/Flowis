@@ -25,6 +25,7 @@ export interface FocusSession {
 
 export type ThemeMode = "system" | "light" | "dark";
 export type CueMode = "sound_vibrate" | "vibrate" | "silent";
+export type HapticKind = "tick" | "tap" | "confirm" | "heavy";
 
 export interface AppSettings {
   themeMode: ThemeMode;

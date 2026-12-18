@@ -4,6 +4,7 @@ import type {
   BackgroundReminderStatus,
   FinishResult,
   FocusSession,
+  HapticKind,
   HistoryPayload,
   SessionStatus,
   Tag,
@@ -35,6 +36,9 @@ export interface FocusBridge {
   getBackgroundReminderStatus(): Promise<BackgroundReminderStatus>;
   requestIgnoreBatteryOptimization(): Promise<void>;
   openNotificationSettings(): Promise<void>;
+  performHaptic(kind: HapticKind): Promise<void>;
+  setSystemBarsTheme(isDark: boolean): Promise<void>;
+  setBackIntercept(enabled: boolean): Promise<void>;
 }
 
 export function isTauriRuntime(): boolean {
@@ -78,6 +82,9 @@ function createTauriBridge(): FocusBridge {
     requestIgnoreBatteryOptimization: () =>
       invoke("request_ignore_battery_optimization"),
     openNotificationSettings: () => invoke("open_notification_settings"),
+    performHaptic: (kind) => invoke("perform_haptic", { kind }),
+    setSystemBarsTheme: (isDark) => invoke("set_system_bars_theme", { isDark }),
+    setBackIntercept: (enabled) => invoke("set_back_intercept", { enabled }),
   };
 }
 
@@ -438,6 +445,9 @@ export function createMockBridge(options?: {
     async openNotificationSettings() {
       reminderStatus.notificationGranted = true;
     },
+    async performHaptic() {},
+    async setSystemBarsTheme() {},
+    async setBackIntercept() {},
   };
 }
 

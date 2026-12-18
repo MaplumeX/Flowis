@@ -1,4 +1,7 @@
+import { motion } from "motion/react";
 import { ChevronDown, Tag as TagIcon } from "lucide-react";
+import { hapticTap } from "../lib/haptics";
+import { SNAPPY_TAP } from "../lib/motion";
 import { TAG_COLOR_VAR, type Tag } from "../types/focus";
 
 interface TagPillProps {
@@ -15,9 +18,13 @@ export function TagPill({
   subtle = false,
 }: TagPillProps) {
   return (
-    <button
+    <motion.button
       type="button"
-      onClick={onClick}
+      whileTap={SNAPPY_TAP}
+      onClick={() => {
+        hapticTap();
+        onClick();
+      }}
       disabled={disabled}
       title={tag ? tag.name : "选择或新建标签（可选）"}
       className={`inline-flex min-h-[44px] max-w-[240px] items-center gap-2 rounded-full px-4 text-sm font-medium transition-colors duration-150 ${
@@ -45,6 +52,6 @@ export function TagPill({
         strokeWidth={1.75}
         aria-hidden="true"
       />
-    </button>
+    </motion.button>
   );
 }

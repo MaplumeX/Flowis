@@ -1,6 +1,6 @@
 <lint-module
     format="1"
-    dir="/home/maplume/.t3/worktrees/Flowis/t3-543906dd-9180faf1b6f55202/src-tauri/plugins/tauri-plugin-focus-service/android"
+    dir="/home/maplume/.t3/worktrees/Flowis/t3-22b27ade-21473e1141b22526/src-tauri/plugins/tauri-plugin-focus-service/android"
     name=":tauri-plugin-focus-service"
     type="LIBRARY"
     maven="android:tauri-plugin-focus-service:unspecified"

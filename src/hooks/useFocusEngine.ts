@@ -24,14 +24,17 @@ const DEFAULT_SETTINGS: AppSettings = {
   lastDurationMin: 25,
 };
 
-function applyThemeToDocument(mode: ThemeMode) {
-  if (typeof document === "undefined") return;
+function applyThemeToDocument(mode: ThemeMode): "light" | "dark" {
   const prefersDark =
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const resolved = mode === "system" ? (prefersDark ? "dark" : "light") : mode;
-  document.documentElement.dataset.theme = resolved;
+  const resolved: "light" | "dark" =
+    mode === "system" ? (prefersDark ? "dark" : "light") : mode;
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.theme = resolved;
+  }
+  return resolved;
 }
 
 export function useFocusEngine(customBridge?: FocusBridge) {
@@ -90,7 +93,8 @@ export function useFocusEngine(customBridge?: FocusBridge) {
       if (loadedSnap.phase !== "idle") {
         setSelectedTagId(loadedSnap.tagId);
       }
-      applyThemeToDocument(loadedSettings.themeMode);
+      const resolved = applyThemeToDocument(loadedSettings.themeMode);
+      void bridgeRef.current.setSystemBarsTheme(resolved === "dark").catch(() => {});
     } catch (e) {
       setError(e instanceof Error ? e.message : "暂时无法读取本地专注数据");
     } finally {
@@ -103,7 +107,11 @@ export function useFocusEngine(customBridge?: FocusBridge) {
   }, [loadAll]);
 
   useEffect(() => {
-    applyThemeToDocument(settings.themeMode);
+    const syncTheme = (mode: ThemeMode) => {
+      const resolved = applyThemeToDocument(mode);
+      void bridgeRef.current.setSystemBarsTheme(resolved === "dark").catch(() => {});
+    };
+    syncTheme(settings.themeMode);
     if (
       settings.themeMode !== "system" ||
       typeof window === "undefined" ||
@@ -112,7 +120,7 @@ export function useFocusEngine(customBridge?: FocusBridge) {
       return;
     }
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const listener = () => applyThemeToDocument("system");
+    const listener = () => syncTheme("system");
     mq.addEventListener("change", listener);
     return () => mq.removeEventListener("change", listener);
   }, [settings.themeMode]);

@@ -65,6 +65,24 @@ pub struct BackgroundReminderStatus {
     pub battery_optimization_ignored: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HapticPayload {
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemBarsPayload {
+    pub is_dark: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackInterceptPayload {
+    pub enabled: bool,
+}
+
 /// Platform-agnostic bridge for ongoing focus notifications and screen wake-lock.
 /// Keeping the platform seam narrow ensures Android foreground services never leak
 /// into core timing math or block future Windows builds.
