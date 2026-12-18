@@ -104,4 +104,33 @@ describe("HistoryView", () => {
       screen.getByRole("button", { name: "重新加载" })
     ).toBeInTheDocument();
   });
+
+  it("supports initialFilter drill-down and opens stats via SummaryCard shortcut", async () => {
+    const bridge = createMockBridge({ richHistory: true });
+    const tags = await bridge.listTags();
+    const onOpenStats = vi.fn();
+
+    render(
+      <HistoryView
+        bridge={bridge}
+        tags={tags}
+        initialFilter="tag-archive-demo"
+        previewStateOverride={null}
+        onOpenMatters={vi.fn()}
+        onOpenStats={onOpenStats}
+        onGoToTimer={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "年度复盘整理" })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      );
+    });
+    expect(screen.getAllByLabelText("删除这条专注记录")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /统计/ }));
+    expect(onOpenStats).toHaveBeenCalledTimes(1);
+  });
 });

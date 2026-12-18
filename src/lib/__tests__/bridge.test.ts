@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildStatsPeriod } from "../stats";
 import { createMockBridge } from "../tauriBridge";
 
 describe("createMockBridge state machine parity", () => {
@@ -134,5 +135,28 @@ describe("createMockBridge state machine parity", () => {
     const immSnap = await immersiveBridge.getTimerSnapshot();
     expect(immSettings.focusModeEnabled).toBe(true);
     expect(immSnap.phase).toBe("focusing");
+  });
+
+  it("computes rich mock stats with stacked buckets, archived tags, statuses, and streak", async () => {
+    const fixedNow = new Date(2026, 11, 19, 15, 0, 0).getTime(); // Saturday
+    const bridge = createMockBridge({
+      richHistory: true,
+      now: () => fixedNow,
+    });
+    const spec = buildStatsPeriod("week", 0, new Date(fixedNow));
+    const stats = await bridge.getStats(spec.query);
+
+    expect(stats.hasAnySessions).toBe(true);
+    expect(stats.sessionCount).toBe(6);
+    expect(stats.totalOvertimeSec).toBe(1500);
+    expect(stats.statusBreakdown.overtimeCount).toBe(3);
+    expect(stats.statusBreakdown.completedCount).toBe(2);
+    expect(stats.statusBreakdown.earlyEndedCount).toBe(1);
+    expect(stats.tagStats.some((t) => t.tagId === "__untagged__")).toBe(true);
+    expect(stats.tagStats.some((t) => t.archived)).toBe(true);
+    expect(stats.streak.currentStreakDays).toBe(5);
+    expect(stats.streak.activeToday).toBe(true);
+    expect(stats.hourlyBuckets).toHaveLength(24);
+    expect(stats.trendBuckets).toHaveLength(7);
   });
 });

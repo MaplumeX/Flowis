@@ -92,6 +92,68 @@ export interface HistoryPayload {
   usedTagIds: string[];
 }
 
+export type StatsPeriod = "week" | "month" | "year";
+
+export interface StatsQuery {
+  rangeStartMs: number;
+  rangeEndMs: number;
+  bucketStartsMs: number[];
+  todayStartMs: number;
+  tzOffsetMin: number;
+}
+
+export interface TrendBucket {
+  bucketStartMs: number;
+  plannedFocusSec: number;
+  overtimeSec: number;
+  sessionCount: number;
+}
+
+export interface TagStatItem {
+  tagId: string;
+  name: string;
+  colorKey: TagColorKey;
+  archived: boolean;
+  totalFocusSec: number;
+  overtimeSec: number;
+  sessionCount: number;
+}
+
+export interface HourlyBucket {
+  hour: number;
+  focusSec: number;
+  sessionCount: number;
+}
+
+export interface StatusBreakdown {
+  completedCount: number;
+  completedFocusSec: number;
+  overtimeCount: number;
+  overtimeFocusSec: number;
+  earlyEndedCount: number;
+  earlyEndedFocusSec: number;
+}
+
+export interface StreakSummary {
+  currentStreakDays: number;
+  longestStreakDays: number;
+  totalActiveDays: number;
+  activeToday: boolean;
+}
+
+export interface StatsPayload {
+  hasAnySessions: boolean;
+  totalFocusSec: number;
+  totalOvertimeSec: number;
+  sessionCount: number;
+  activeDaysInRange: number;
+  trendBuckets: TrendBucket[];
+  tagStats: TagStatItem[];
+  hourlyBuckets: HourlyBucket[];
+  statusBreakdown: StatusBreakdown;
+  streak: StreakSummary;
+}
+
 export const TAG_COLOR_KEYS: readonly TagColorKey[] = [
   "stone",
   "amber",

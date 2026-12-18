@@ -1,8 +1,15 @@
 import { motion } from "motion/react";
-import { ArrowLeft, Bookmark, History, Maximize2, Settings } from "lucide-react";
+import {
+  ArrowLeft,
+  BarChart3,
+  Bookmark,
+  History,
+  Maximize2,
+  Settings,
+} from "lucide-react";
 import { SNAPPY_TAP } from "../lib/motion";
 
-export type AppRoute = "timer" | "matters" | "history" | "settings";
+export type AppRoute = "timer" | "matters" | "history" | "stats" | "settings";
 
 interface TopBarProps {
   view: AppRoute;
@@ -12,6 +19,7 @@ interface TopBarProps {
   onBack?: () => void;
   onNavigateMatters?: () => void;
   onNavigateHistory?: () => void;
+  onNavigateStats?: () => void;
   onNavigateSettings?: () => void;
 }
 
@@ -23,15 +31,18 @@ export function TopBar({
   onBack,
   onNavigateMatters,
   onNavigateHistory,
+  onNavigateStats,
   onNavigateSettings,
 }: TopBarProps) {
   if (view !== "timer") {
     const pageTitle =
       view === "history"
         ? "专注记录"
-        : view === "matters"
-          ? "事项管理"
-          : "设置";
+        : view === "stats"
+          ? "专注统计"
+          : view === "matters"
+            ? "事项管理"
+            : "设置";
     return (
       <header className="relative z-20 flex h-12 shrink-0 items-center justify-between bg-surface px-5">
         <div className="flex items-center gap-1">
@@ -92,32 +103,47 @@ export function TopBar({
         )}
 
         <div
-          className="flex items-center gap-1 transition-[opacity,transform] duration-250"
+          className="flex items-center gap-0.5 transition-[opacity,transform] duration-250"
           style={{
             opacity: receded ? 0.35 : 1,
             transform: receded ? "translateY(-2px)" : "translateY(0)",
           }}
         >
+          {/*
+           * Four right-side destinations stay uniform 44x44 icon buttons because labeled pills
+           * crowd or overflow 360px narrow Android viewports. See ADR 2026-12-19-focus-statistics-view.
+           */}
           <motion.button
             type="button"
             whileTap={SNAPPY_TAP}
             onClick={onNavigateMatters}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
             aria-label="管理专注事项"
+            title="事项"
           >
-            <Bookmark className="h-[16px] w-[16px]" strokeWidth={1.75} />
-            <span>事项</span>
+            <Bookmark className="h-[18px] w-[18px]" strokeWidth={1.75} />
           </motion.button>
 
           <motion.button
             type="button"
             whileTap={SNAPPY_TAP}
             onClick={onNavigateHistory}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
             aria-label="查看专注记录"
+            title="记录"
           >
-            <History className="h-[16px] w-[16px]" strokeWidth={1.75} />
-            <span>记录</span>
+            <History className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          </motion.button>
+
+          <motion.button
+            type="button"
+            whileTap={SNAPPY_TAP}
+            onClick={onNavigateStats}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+            aria-label="查看专注统计"
+            title="统计"
+          >
+            <BarChart3 className="h-[18px] w-[18px]" strokeWidth={1.75} />
           </motion.button>
 
           <motion.button
@@ -126,6 +152,7 @@ export function TopBar({
             onClick={onNavigateSettings}
             className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
             aria-label="打开设置"
+            title="设置"
           >
             <Settings className="h-[19px] w-[19px]" strokeWidth={1.75} />
           </motion.button>
