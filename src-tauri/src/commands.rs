@@ -1,0 +1,224 @@
+use tauri::{AppHandle, Runtime, State};
+use tauri_plugin_focus_service::{
+    BackgroundReminderStatus, CuePayload, FocusServiceExt, ForegroundTimerPayload, ScreenOnPayload,
+};
+
+use crate::db::Database;
+use crate::models::{
+    AppSettings, FinishResult, FocusSession, HistoryPayload, Tag, TimerSnapshot,
+};
+use crate::timer::{now_epoch_ms, FocusEngine};
+
+fn err_str(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn sync_foreground_service<R: Runtime>(app: &AppHandle<R>, db: &Database, is_start: bool) {
+    let Ok(settings) = db.get_settings() else {
+        return;
+    };
+    let Ok(active_opt) = db.load_active_session() else {
+        return;
+    };
+    let Some(active) = active_opt else {
+        let _ = app.focus_service().stop_foreground_timer();
+        let _ = app
+            .focus_service()
+            .set_keep_screen_on(ScreenOnPayload { enabled: false });
+        return;
+    };
+
+    let tag_name = active.tag_id.as_deref().and_then(|tid| {
+        db.list_tags()
+            .ok()
+            .and_then(|tags| tags.into_iter().find(|t| t.id == tid).map(|t| t.name))
+    });
+
+    let payload = ForegroundTimerPayload {
+        started_at_ms: active.started_at_ms,
+        planned_sec: active.planned_sec,
+        grace_sec: active.grace_sec,
+        paused_total_ms: active.paused_total_ms,
+        paused_at_ms: active.paused_at_ms,
+        tag_name,
+        cue_mode: settings.cue_mode.as_str().to_string(),
+        cue_fired: active.cue_fired,
+    };
+
+    if is_start {
+        let _ = app.focus_service().ensure_notification_permission();
+        let _ = app.focus_service().start_foreground_timer(payload);
+    } else {
+        let _ = app.focus_service().update_foreground_timer(payload);
+    }
+    let _ = app.focus_service().set_keep_screen_on(ScreenOnPayload {
+        enabled: settings.keep_screen_on && active.paused_at_ms.is_none(),
+    });
+}
+
+#[tauri::command]
+pub fn get_timer_snapshot<R: Runtime>(
+    app: AppHandle<R>,
+    db: State<'_, Database>,
+) -> Result<TimerSnapshot, String> {
+    let snap = FocusEngine::snapshot(&db, now_epoch_ms()).map_err(err_str)?;
+    if snap.cue_just_triggered {
+        if let Ok(settings) = db.get_settings() {
+            let _ = app.focus_service().trigger_cue(CuePayload {
+                cue_mode: settings.cue_mode.as_str().to_string(),
+            });
+        }
+    }
+    Ok(snap)
+}
+
+#[tauri::command]
+pub fn start_focus<R: Runtime>(
+    app: AppHandle<R>,
+    db: State<'_, Database>,
+    planned_min: u32,
+    tag_id: Option<String>,
+) -> Result<TimerSnapshot, String> {
+    let snap = FocusEngine::start(&db, planned_min, tag_id, now_epoch_ms()).map_err(err_str)?;
+    sync_foreground_service(&app, &db, true);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub fn pause_focus<R: Runtime>(
+    app: AppHandle<R>,
+    db: State<'_, Database>,
+) -> Result<TimerSnapshot, String> {
+    let snap = FocusEngine::pause(&db, now_epoch_ms()).map_err(err_str)?;
+    sync_foreground_service(&app, &db, false);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub fn resume_focus<R: Runtime>(
+    app: AppHandle<R>,
+    db: State<'_, Database>,
+) -> Result<TimerSnapshot, String> {
+    let snap = FocusEngine::resume(&db, now_epoch_ms()).map_err(err_str)?;
+    sync_foreground_service(&app, &db, false);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub fn finish_focus<R: Runtime>(
+    app: AppHandle<R>,
+    db: State<'_, Database>,
+) -> Result<FinishResult, String> {
+    let res = FocusEngine::finish(&db, now_epoch_ms()).map_err(err_str)?;
+    let _ = app.focus_service().stop_foreground_timer();
+    let _ = app
+        .focus_service()
+        .set_keep_screen_on(ScreenOnPayload { enabled: false });
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn update_active_tag<R: Runtime>(
+    app: AppHandle<R>,
+    db: State<'_, Database>,
+    tag_id: Option<String>,
+) -> Result<TimerSnapshot, String> {
+    let snap = FocusEngine::update_active_tag(&db, tag_id, now_epoch_ms()).map_err(err_str)?;
+    sync_foreground_service(&app, &db, false);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub fn update_session_tag(
+    db: State<'_, Database>,
+    session_id: String,
+    tag_id: Option<String>,
+) -> Result<FocusSession, String> {
+    db.update_session_tag(&session_id, tag_id.as_deref())
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn list_tags(db: State<'_, Database>) -> Result<Vec<Tag>, String> {
+    db.list_tags().map_err(err_str)
+}
+
+#[tauri::command]
+pub fn create_tag(
+    db: State<'_, Database>,
+    name: String,
+    color_key: Option<String>,
+) -> Result<Tag, String> {
+    db.create_tag(&name, color_key.as_deref(), now_epoch_ms())
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn update_tag(
+    db: State<'_, Database>,
+    id: String,
+    name: String,
+    color_key: String,
+) -> Result<Tag, String> {
+    db.update_tag(&id, &name, &color_key).map_err(err_str)
+}
+
+#[tauri::command]
+pub fn delete_tag(db: State<'_, Database>, id: String) -> Result<(), String> {
+    db.delete_tag(&id).map_err(err_str)
+}
+
+#[tauri::command]
+pub fn get_history(
+    db: State<'_, Database>,
+    tag_id: Option<String>,
+    today_start_ms: i64,
+    week_start_ms: i64,
+) -> Result<HistoryPayload, String> {
+    db.get_history(tag_id.as_deref(), today_start_ms, week_start_ms)
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn delete_session(db: State<'_, Database>, session_id: String) -> Result<(), String> {
+    db.delete_session(&session_id).map_err(err_str)
+}
+
+#[tauri::command]
+pub fn get_settings(db: State<'_, Database>) -> Result<AppSettings, String> {
+    db.get_settings().map_err(err_str)
+}
+
+#[tauri::command]
+pub fn update_settings<R: Runtime>(
+    app: AppHandle<R>,
+    db: State<'_, Database>,
+    settings: AppSettings,
+) -> Result<AppSettings, String> {
+    let saved = db.save_settings(&settings).map_err(err_str)?;
+    sync_foreground_service(&app, &db, false);
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn get_background_reminder_status<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<BackgroundReminderStatus, String> {
+    app.focus_service()
+        .get_background_reminder_status()
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn request_ignore_battery_optimization<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    app.focus_service()
+        .request_ignore_battery_optimization()
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn open_notification_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    app.focus_service()
+        .open_notification_settings()
+        .map_err(err_str)
+}

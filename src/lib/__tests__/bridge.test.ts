@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import { createMockBridge } from "../tauriBridge";
+
+describe("createMockBridge state machine parity", () => {
+  it("supports tagless start, grace completion, overtime flow, and post-finish tag assignment", async () => {
+    let clock = 1_700_000_000_000;
+    const bridge = createMockBridge({ empty: true, now: () => clock });
+
+    // Start 25m without tag
+    const started = await bridge.startFocus(25, null);
+    expect(started.phase).toBe("focusing");
+    expect(started.remainingSec).toBe(1500);
+    expect(started.tagId).toBeNull();
+
+    // Advance into grace window (25m + 10s)
+    clock += 1510 * 1000;
+    const grace = await bridge.getTimerSnapshot();
+    expect(grace.phase).toBe("grace_overtime");
+    expect(grace.cueJustTriggered).toBe(true);
+
+    // Advance past grace window (25m + 90s) -> overtime includes full 90s
+    clock += 80 * 1000;
+    const overtime = await bridge.getTimerSnapshot();
+    expect(overtime.phase).toBe("overtime");
+    expect(overtime.overtimeSec).toBe(90);
+    expect(overtime.cueJustTriggered).toBe(false);
+
+    // Finish and verify overtime session saved
+    const finished = await bridge.finishFocus();
+    expect(finished.saved).toBe(true);
+    expect(finished.session?.status).toBe("overtime");
+    expect(finished.session?.overtimeSec).toBe(90);
+    expect(finished.session?.actualFocusSec).toBe(1590);
+
+    // Create tag and assign retroactively
+    const tag = await bridge.createTag("心流写作", "amber");
+    const updated = await bridge.updateSessionTag(finished.session!.id, tag.id);
+    expect(updated.tagName).toBe("心流写作");
+
+    // Deleting tag keeps historical session intact
+    await bridge.deleteTag(tag.id);
+    const history = await bridge.getHistory(null, 0, 0);
+    expect(history.sessions).toHaveLength(1);
+    expect(history.sessions[0].tagId).toBeNull();
+    expect(history.sessions[0].actualFocusSec).toBe(1590);
+  });
+
+  it("discards sessions ended early before 60 seconds and excludes paused time", async () => {
+    let clock = 1_700_000_000_000;
+    const bridge = createMockBridge({ empty: true, now: () => clock });
+
+    await bridge.startFocus(10, null);
+    clock += 20 * 1000;
+    await bridge.pauseFocus();
+    clock += 300 * 1000; // 5m paused should not count toward focus
+    await bridge.resumeFocus();
+    clock += 15 * 1000; // total effective focus = 35s
+
+    const snap = await bridge.getTimerSnapshot();
+    expect(snap.elapsedFocusSec).toBe(35);
+
+    const res = await bridge.finishFocus();
+    expect(res.saved).toBe(false);
+    expect(res.discardedShort).toBe(true);
+  });
+});

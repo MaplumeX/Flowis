@@ -1,0 +1,6 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Night theme aligned with Flowis warm charcoal dark surface. -->
+    <style name="Theme.flowis" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">#181613</item>
+    </style>
+</resources>

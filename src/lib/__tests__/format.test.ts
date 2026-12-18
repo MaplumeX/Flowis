@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import {
+  formatCompactDuration,
+  formatDurationZh,
+  formatTimerDigits,
+  getLocalDayAndWeekBounds,
+  groupSessionsByDate,
+} from "../format";
+import type { FocusSession } from "../../types/focus";
+
+describe("format utilities", () => {
+  it("formats MM:SS up to 99:59 and switches to H:MM:SS at >= 100 minutes", () => {
+    expect(formatTimerDigits(0)).toBe("00:00");
+    expect(formatTimerDigits(65)).toBe("01:05");
+    expect(formatTimerDigits(25 * 60)).toBe("25:00");
+    expect(formatTimerDigits(99 * 60 + 59)).toBe("99:59");
+    expect(formatTimerDigits(100 * 60)).toBe("1:40:00");
+    expect(formatTimerDigits(120 * 60)).toBe("2:00:00");
+  });
+
+  it("formats compact and Chinese durations cleanly", () => {
+    expect(formatCompactDuration(0)).toBe("0m");
+    expect(formatCompactDuration(42)).toBe("42s");
+    expect(formatCompactDuration(1500)).toBe("25m");
+    expect(formatCompactDuration(5400)).toBe("1h 30m");
+
+    expect(formatDurationZh(45)).toBe("45 秒");
+    expect(formatDurationZh(1500)).toBe("25 分钟");
+    expect(formatDurationZh(3600)).toBe("1 小时");
+    expect(formatDurationZh(5400)).toBe("1 小时 30 分钟");
+  });
+
+  it("computes local Monday-based week bounds and groups sessions by date", () => {
+    const wednesday = new Date(2026, 11, 16, 14, 30, 0); // Wed Dec 16 2026
+    const { todayStartMs, weekStartMs } = getLocalDayAndWeekBounds(wednesday);
+    expect(new Date(todayStartMs).getDate()).toBe(16);
+    expect(new Date(weekStartMs).getDay()).toBe(1); // Monday
+    expect(new Date(weekStartMs).getDate()).toBe(14);
+
+    const makeSession = (id: string, startedAtMs: number, sec: number): FocusSession => ({
+      id,
+      tagId: null,
+      tagName: null,
+      tagColorKey: null,
+      startedAtMs,
+      endedAtMs: startedAtMs + sec * 1000,
+      plannedSec: sec,
+      actualFocusSec: sec,
+      overtimeSec: 0,
+      pausedSec: 0,
+      status: "completed",
+    });
+
+    const groups = groupSessionsByDate(
+      [
+        makeSession("a", new Date(2026, 11, 16, 10, 0).getTime(), 1500),
+        makeSession("b", new Date(2026, 11, 15, 20, 0).getTime(), 1800),
+        makeSession("c", new Date(2026, 11, 10, 9, 0).getTime(), 1200),
+      ],
+      wednesday
+    );
+
+    expect(groups).toHaveLength(3);
+    expect(groups[0].label).toBe("今天");
+    expect(groups[1].label).toBe("昨天");
+    expect(groups[2].label).toContain("12月10日");
+  });
+});

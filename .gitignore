@@ -1,0 +1,16 @@
+node_modules/
+dist/
+shots/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/local.properties
+src-tauri/gen/android/.idea/
+*.apk
+*.aab
+*.keystore

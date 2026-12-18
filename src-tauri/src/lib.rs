@@ -1,0 +1,46 @@
+pub mod commands;
+pub mod db;
+pub mod models;
+pub mod timer;
+
+use tauri::Manager;
+
+use crate::db::Database;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_focus_service::init())
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .expect("failed to resolve app data dir");
+            let db_path = data_dir.join("flowis.db");
+            let database = Database::open(&db_path).expect("failed to initialize flowis sqlite db");
+            app.manage(database);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_timer_snapshot,
+            commands::start_focus,
+            commands::pause_focus,
+            commands::resume_focus,
+            commands::finish_focus,
+            commands::update_active_tag,
+            commands::update_session_tag,
+            commands::list_tags,
+            commands::create_tag,
+            commands::update_tag,
+            commands::delete_tag,
+            commands::get_history,
+            commands::delete_session,
+            commands::get_settings,
+            commands::update_settings,
+            commands::get_background_reminder_status,
+            commands::request_ignore_battery_optimization,
+            commands::open_notification_settings,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Flowis application");
+}
