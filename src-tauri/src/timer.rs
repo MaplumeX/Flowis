@@ -394,4 +394,39 @@ mod tests {
         assert_eq!(recovered.phase, TimerPhase::Overtime);
         assert_eq!(recovered.overtime_sec, 200);
     }
+
+    #[test]
+    fn custom_grace_window_persists_and_clamps() {
+        let db = Database::open_in_memory().unwrap();
+
+        // Default is 30 seconds
+        assert_eq!(db.get_settings().unwrap().grace_sec, 30);
+
+        // Arbitrary user-entered grace window (e.g. 45s) persists and governs transitions
+        let saved = db
+            .save_settings(&AppSettings {
+                grace_sec: 45,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(saved.grace_sec, 45);
+        assert_eq!(db.get_settings().unwrap().grace_sec, 45);
+
+        FocusEngine::start(&db, 1, None, T0).unwrap();
+        let in_grace = FocusEngine::snapshot(&db, T0 + 100_000).unwrap();
+        assert_eq!(in_grace.phase, TimerPhase::GraceOvertime);
+        let in_overtime = FocusEngine::snapshot(&db, T0 + 105_000).unwrap();
+        assert_eq!(in_overtime.phase, TimerPhase::Overtime);
+        assert_eq!(in_overtime.overtime_sec, 45);
+
+        // Values above MAX_GRACE_SEC clamp cleanly
+        let clamped = db
+            .save_settings(&AppSettings {
+                grace_sec: 9999,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(clamped.grace_sec, crate::db::MAX_GRACE_SEC);
+        assert_eq!(db.get_settings().unwrap().grace_sec, crate::db::MAX_GRACE_SEC);
+    }
 }

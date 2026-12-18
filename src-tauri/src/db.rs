@@ -27,6 +27,7 @@ pub struct Database {
 }
 
 const VALID_TAG_COLORS: [&str; 6] = ["stone", "amber", "sage", "slate", "clay", "plum"];
+pub const MAX_GRACE_SEC: u64 = 3600;
 
 impl Database {
     pub fn open(path: &Path) -> Result<Self, DbError> {
@@ -116,9 +117,7 @@ impl Database {
                 "theme_mode" => settings.theme_mode = ThemeMode::from_db(&v),
                 "grace_sec" => {
                     if let Ok(sec) = v.parse::<u64>() {
-                        if matches!(sec, 0 | 15 | 30 | 60) {
-                            settings.grace_sec = sec;
-                        }
+                        settings.grace_sec = sec.min(MAX_GRACE_SEC);
                     }
                 }
                 "cue_mode" => settings.cue_mode = CueMode::from_db(&v),
@@ -137,10 +136,7 @@ impl Database {
     pub fn save_settings(&self, settings: &AppSettings) -> Result<AppSettings, DbError> {
         let normalized = AppSettings {
             theme_mode: settings.theme_mode.clone(),
-            grace_sec: match settings.grace_sec {
-                0 | 15 | 30 | 60 => settings.grace_sec,
-                _ => 30,
-            },
+            grace_sec: settings.grace_sec.min(MAX_GRACE_SEC),
             cue_mode: settings.cue_mode.clone(),
             keep_screen_on: settings.keep_screen_on,
             last_duration_min: settings.last_duration_min.clamp(1, 120),

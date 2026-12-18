@@ -6,19 +6,20 @@ import {
   type FocusBridge,
 } from "../lib/tauriBridge";
 import { playGentleCue } from "../lib/sound";
-import type {
-  AppSettings,
-  FinishResult,
-  FocusSession,
-  Tag,
-  TagColorKey,
-  ThemeMode,
-  TimerSnapshot,
+import {
+  DEFAULT_GRACE_SEC,
+  type AppSettings,
+  type FinishResult,
+  type FocusSession,
+  type Tag,
+  type TagColorKey,
+  type ThemeMode,
+  type TimerSnapshot,
 } from "../types/focus";
 
 const DEFAULT_SETTINGS: AppSettings = {
   themeMode: "system",
-  graceSec: 30,
+  graceSec: DEFAULT_GRACE_SEC,
   cueMode: "sound_vibrate",
   keepScreenOn: false,
   lastDurationMin: 25,
@@ -51,7 +52,7 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     tagId: null,
     startedAtMs: null,
     plannedSec: 1500,
-    graceSec: 30,
+    graceSec: DEFAULT_GRACE_SEC,
     elapsedFocusSec: 0,
     remainingSec: 1500,
     overtimeSec: 0,
