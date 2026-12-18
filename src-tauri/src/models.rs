@@ -113,6 +113,10 @@ pub struct AppSettings {
     pub cue_mode: CueMode,
     pub keep_screen_on: bool,
     pub last_duration_min: u32,
+    #[serde(default)]
+    pub focus_mode_enabled: bool,
+    #[serde(default)]
+    pub focus_mode_dnd: bool,
 }
 
 impl Default for AppSettings {
@@ -123,6 +127,8 @@ impl Default for AppSettings {
             cue_mode: CueMode::SoundVibrate,
             keep_screen_on: false,
             last_duration_min: 25,
+            focus_mode_enabled: false,
+            focus_mode_dnd: false,
         }
     }
 }

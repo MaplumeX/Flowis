@@ -90,15 +90,32 @@ export default function App() {
     });
   }, [engine.bridge]);
 
-  useAndroidBack(stack.length > 1, popRoute, engine.bridge);
-
   const isActiveFocus = engine.snapshot.phase !== "idle";
   const topIndex = stack.length - 1;
   const pushedRoutes = stack.slice(1);
+  const showImmersive =
+    engine.immersiveActive && topIndex === 0 && isActiveFocus;
+
+  useAndroidBack(stack.length > 1, popRoute, engine.bridge);
+  // Register immersive exit above root so Android Back leaves fullscreen before exiting Flowis.
+  // See ADR 2026-12-18-immersive-focus-mode-and-dnd.
+  useAndroidBack(showImmersive, engine.exitImmersive, engine.bridge);
+
+  useEffect(() => {
+    void engine.bridge.setImmersiveMode(showImmersive).catch(() => {});
+    return () => {
+      if (showImmersive) {
+        void engine.bridge.setImmersiveMode(false).catch(() => {});
+      }
+    };
+  }, [engine.bridge, showImmersive]);
 
   return (
     <MotionConfig reducedMotion="user">
-      <main className="app-viewport">
+      <main
+        className="app-viewport"
+        data-immersive={showImmersive ? "true" : undefined}
+      >
         {/* Root Timer screen stays mounted underneath for zero-flash, zero-ghosting parallax */}
         <motion.div
           variants={DECK_ROOT_SCREEN_VARIANTS}
@@ -107,13 +124,17 @@ export default function App() {
           aria-hidden={topIndex > 0}
           className={`app-screen z-0 ${topIndex > 0 ? "pointer-events-none" : ""}`}
         >
-          <TopBar
-            view="timer"
-            receded={isActiveFocus}
-            onNavigateMatters={() => pushRoute("matters")}
-            onNavigateHistory={() => pushRoute("history")}
-            onNavigateSettings={() => pushRoute("settings")}
-          />
+          {!showImmersive && (
+            <TopBar
+              view="timer"
+              receded={isActiveFocus}
+              activeFocus={isActiveFocus}
+              onEnterImmersive={engine.enterImmersive}
+              onNavigateMatters={() => pushRoute("matters")}
+              onNavigateHistory={() => pushRoute("history")}
+              onNavigateSettings={() => pushRoute("settings")}
+            />
+          )}
           <div className="app-screen-body">
             <TimerView
               loading={engine.loading}
@@ -124,6 +145,10 @@ export default function App() {
               selectedTagId={engine.selectedTagId}
               busyAction={engine.busyAction}
               postFinish={engine.postFinish}
+              focusModeEnabled={engine.settings.focusModeEnabled}
+              keepScreenOn={engine.settings.keepScreenOn}
+              immersiveActive={showImmersive}
+              dndActive={engine.dndActive}
               onChangeDuration={engine.setSelectedDurationMin}
               onStart={engine.start}
               onPause={engine.pause}
@@ -131,6 +156,9 @@ export default function App() {
               onFinish={engine.finish}
               onSelectTag={engine.selectTag}
               onAssignPostFinishTag={engine.assignPostFinishTag}
+              onToggleFocusMode={engine.toggleFocusMode}
+              onToggleKeepScreenOn={engine.toggleKeepScreenOn}
+              onExitImmersive={engine.exitImmersive}
               onOpenMatters={() => pushRoute("matters")}
               onReload={engine.reload}
               onDismissPostFinish={engine.dismissPostFinish}

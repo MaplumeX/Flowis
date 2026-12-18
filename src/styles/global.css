@@ -110,6 +110,41 @@ input {
   background-color: var(--surface);
 }
 
+/*
+ * Landscape immersive focus mode expands past the 480px mobile column to form a centered
+ * full-viewport desk clock while portrait and standard screens keep the 480px bound.
+ * See ADR 2026-12-18-immersive-focus-mode-and-dnd.
+ */
+@media (orientation: landscape) {
+  .app-viewport[data-immersive="true"] {
+    max-width: 100%;
+  }
+
+  .app-viewport[data-immersive="true"] .app-screen-body {
+    padding-inline: max(28px, env(safe-area-inset-left))
+      max(28px, env(safe-area-inset-right));
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+}
+
+.immersive-digits {
+  font-size: clamp(64px, 19vw, 88px);
+}
+
+.immersive-digits-wide {
+  font-size: clamp(50px, 14vw, 76px);
+}
+
+@media (orientation: landscape) {
+  .app-viewport[data-immersive="true"] .immersive-digits {
+    font-size: clamp(72px, 24vh, 144px);
+  }
+
+  .app-viewport[data-immersive="true"] .immersive-digits-wide {
+    font-size: clamp(56px, 19vh, 116px);
+  }
+}
+
 .app-screen {
   position: absolute;
   inset: 0;

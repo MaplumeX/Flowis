@@ -18,6 +18,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
@@ -64,6 +66,16 @@ class BackInterceptArgs {
     var enabled: Boolean = false
 }
 
+@InvokeArg
+class ImmersiveModeArgs {
+    var enabled: Boolean = false
+}
+
+@InvokeArg
+class FocusDndArgs {
+    var enabled: Boolean = false
+}
+
 @TauriPlugin(
     permissions = [
         Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications")
@@ -75,6 +87,7 @@ class FocusServicePlugin(private val activity: Activity) : Plugin(activity) {
     // while delegating overlay/secondary-route dismissal to the WebView stack.
     // See ADR 2026-12-18-android-native-interaction-and-motion.
     private var attachedWebView: WebView? = null
+    private var lastIsDarkBars: Boolean = false
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             attachedWebView?.post {
@@ -189,6 +202,7 @@ class FocusServicePlugin(private val activity: Activity) : Plugin(activity) {
             put("supported", true)
             put("notificationGranted", isNotificationEnabled())
             put("batteryOptimizationIgnored", batteryIgnored)
+            put("dndGranted", FocusDndManager.isPolicyAccessGranted(activity))
         }
         invoke.resolve(res)
     }
@@ -266,6 +280,7 @@ class FocusServicePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun setSystemBarsTheme(invoke: Invoke) {
         val args = invoke.parseArgs(SystemBarsArgs::class.java)
+        lastIsDarkBars = args.isDark
         activity.runOnUiThread {
             val controller = WindowCompat.getInsetsController(
                 activity.window,
@@ -282,6 +297,54 @@ class FocusServicePlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(BackInterceptArgs::class.java)
         activity.runOnUiThread {
             backCallback.isEnabled = args.enabled
+        }
+        invoke.resolve()
+    }
+
+    // Transient-swipe immersive bars keep the focus stage distraction-free while re-applying
+    // light/dark bar icon appearance when exiting so theme contrast never drifts.
+    // See ADR 2026-12-18-immersive-focus-mode-and-dnd.
+    @Command
+    fun setImmersiveMode(invoke: Invoke) {
+        val args = invoke.parseArgs(ImmersiveModeArgs::class.java)
+        activity.runOnUiThread {
+            val controller = WindowCompat.getInsetsController(
+                activity.window,
+                activity.window.decorView
+            )
+            if (args.enabled) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+                controller.isAppearanceLightStatusBars = !lastIsDarkBars
+                controller.isAppearanceLightNavigationBars = !lastIsDarkBars
+            }
+        }
+        invoke.resolve()
+    }
+
+    @Command
+    fun setFocusDnd(invoke: Invoke) {
+        val args = invoke.parseArgs(FocusDndArgs::class.java)
+        FocusDndManager.applyFocusDnd(activity.applicationContext, args.enabled)
+        invoke.resolve()
+    }
+
+    @Command
+    fun openDndSettings(invoke: Invoke) {
+        activity.runOnUiThread {
+            val dndIntent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+            val fallbackDetails = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${activity.packageName}")
+            )
+            runCatching {
+                activity.startActivity(dndIntent)
+            }.onFailure {
+                runCatching { activity.startActivity(fallbackDetails) }
+            }
         }
         invoke.resolve()
     }

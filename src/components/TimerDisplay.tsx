@@ -8,12 +8,16 @@ interface TimerDisplayProps {
   snapshot: TimerSnapshot;
   selectedDurationMin: number;
   loading: boolean;
+  immersive?: boolean;
+  controlsVisible?: boolean;
 }
 
 export function TimerDisplay({
   snapshot,
   selectedDurationMin,
   loading,
+  immersive = false,
+  controlsVisible = true,
 }: TimerDisplayProps) {
   if (loading) {
     return (
@@ -69,10 +73,17 @@ export function TimerDisplay({
           ? "focusing"
           : "idle";
 
+  const isWideDigits = digitsText.length > 5;
+  const hideRestingBadge =
+    immersive && !controlsVisible && !isPaused && !isOvertime && !isGrace;
+
   return (
     <div className="flex flex-col items-center justify-center select-none">
       {/* Fixed-height status badge slot prevents vertical layout shift across phase transitions */}
-      <div className="flex h-8 items-center justify-center">
+      <div
+        className="flex h-8 items-center justify-center transition-opacity duration-250"
+        style={{ opacity: hideRestingBadge ? 0 : 1 }}
+      >
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={badgeKey}
@@ -122,8 +133,18 @@ export function TimerDisplay({
       <div
         className={`tabular-digits mt-3 font-semibold leading-none tracking-tight transition-colors duration-300 ${
           isOvertime ? "text-flow-digits" : "text-text"
+        } ${
+          immersive
+            ? isWideDigits
+              ? "immersive-digits-wide"
+              : "immersive-digits"
+            : ""
         }`}
-        style={{ fontSize: "clamp(56px, 16vw, 72px)" }}
+        style={
+          immersive
+            ? undefined
+            : { fontSize: "clamp(56px, 16vw, 72px)" }
+        }
         role="timer"
         aria-live="off"
       >
@@ -131,7 +152,7 @@ export function TimerDisplay({
       </div>
 
       {/* Subtle hairline progress bar while active (GPU scaleX only, zero layout animation) */}
-      <div className="mt-5 flex h-5 flex-col items-center justify-center">
+      <div className="mt-5 flex h-6 flex-col items-center justify-center">
         <AnimatePresence mode="wait" initial={false}>
           {!isIdle ? (
             <motion.div
@@ -142,7 +163,11 @@ export function TimerDisplay({
               transition={{ duration: 0.2, ease: EMPHASIZED_DECEL }}
               className="flex flex-col items-center gap-2"
             >
-              <div className="h-[3px] w-44 overflow-hidden rounded-full bg-surface-sunken">
+              <div
+                className={`h-[3px] overflow-hidden rounded-full bg-surface-sunken ${
+                  immersive ? "w-52" : "w-44"
+                }`}
+              >
                 <div
                   className={`h-full w-full origin-left rounded-full transition-transform duration-300 ${
                     isOvertime || isGrace ? "bg-flow-cta" : "bg-accent"
@@ -152,7 +177,11 @@ export function TimerDisplay({
                   }}
                 />
               </div>
-              <p className="tabular-digits text-xs text-text-muted">
+              <p
+                className="tabular-digits text-xs text-text-muted transition-opacity duration-250"
+                style={{ opacity: immersive && !controlsVisible ? 0 : 1 }}
+                aria-hidden={immersive && !controlsVisible}
+              >
                 {isOvertime
                   ? `本次累计专注 ${formatCompactDuration(snapshot.elapsedFocusSec)}`
                   : isGrace

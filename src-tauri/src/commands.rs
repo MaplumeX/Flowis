@@ -1,12 +1,13 @@
 use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_focus_service::{
-    BackInterceptPayload, BackgroundReminderStatus, CuePayload, FocusServiceExt,
-    ForegroundTimerPayload, HapticPayload, ScreenOnPayload, SystemBarsPayload,
+    BackInterceptPayload, BackgroundReminderStatus, CuePayload, FocusDndPayload, FocusServiceExt,
+    ForegroundTimerPayload, HapticPayload, ImmersiveModePayload, ScreenOnPayload,
+    SystemBarsPayload,
 };
 
 use crate::db::Database;
 use crate::models::{
-    AppSettings, FinishResult, FocusSession, HistoryPayload, Tag, TimerSnapshot,
+    AppSettings, FinishResult, FocusSession, HistoryPayload, Tag, TimerPhase, TimerSnapshot,
 };
 use crate::timer::{now_epoch_ms, FocusEngine};
 
@@ -26,6 +27,9 @@ fn sync_foreground_service<R: Runtime>(app: &AppHandle<R>, db: &Database, is_sta
         let _ = app
             .focus_service()
             .set_keep_screen_on(ScreenOnPayload { enabled: false });
+        let _ = app
+            .focus_service()
+            .set_focus_dnd(FocusDndPayload { enabled: false });
         return;
     };
 
@@ -55,6 +59,11 @@ fn sync_foreground_service<R: Runtime>(app: &AppHandle<R>, db: &Database, is_sta
     let _ = app.focus_service().set_keep_screen_on(ScreenOnPayload {
         enabled: settings.keep_screen_on && active.paused_at_ms.is_none(),
     });
+    // Keep session-scoped DND active across pausing and overtime flow until finish or settings toggle-off.
+    // See ADR 2026-12-18-immersive-focus-mode-and-dnd.
+    let _ = app.focus_service().set_focus_dnd(FocusDndPayload {
+        enabled: settings.focus_mode_enabled && settings.focus_mode_dnd,
+    });
 }
 
 #[tauri::command]
@@ -63,6 +72,11 @@ pub fn get_timer_snapshot<R: Runtime>(
     db: State<'_, Database>,
 ) -> Result<TimerSnapshot, String> {
     let snap = FocusEngine::snapshot(&db, now_epoch_ms()).map_err(err_str)?;
+    if snap.phase == TimerPhase::Idle {
+        let _ = app
+            .focus_service()
+            .set_focus_dnd(FocusDndPayload { enabled: false });
+    }
     if snap.cue_just_triggered {
         if let Ok(settings) = db.get_settings() {
             let _ = app.focus_service().trigger_cue(CuePayload {
@@ -115,6 +129,9 @@ pub fn finish_focus<R: Runtime>(
     let _ = app
         .focus_service()
         .set_keep_screen_on(ScreenOnPayload { enabled: false });
+    let _ = app
+        .focus_service()
+        .set_focus_dnd(FocusDndPayload { enabled: false });
     Ok(res)
 }
 
@@ -258,4 +275,16 @@ pub fn set_back_intercept<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Resul
     app.focus_service()
         .set_back_intercept(BackInterceptPayload { enabled })
         .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn set_immersive_mode<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Result<(), String> {
+    app.focus_service()
+        .set_immersive_mode(ImmersiveModePayload { enabled })
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn open_dnd_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    app.focus_service().open_dnd_settings().map_err(err_str)
 }
