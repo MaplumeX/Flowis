@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -14,6 +15,41 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// Enforce formal release signing when REQUIRE_RELEASE_SIGNING=true so CI never publishes a debug-signed APK
+// that would break overwrite upgrades and wipe local SQLite focus history.
+// See ADR 2026-12-18-android-release-and-ci-testing-pipeline.
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+
+fun resolveSigningValue(envName: String, propName: String): String? =
+    providers.environmentVariable(envName).orNull?.takeIf { it.isNotBlank() }
+        ?: keystoreProperties.getProperty(propName)?.takeIf { it.isNotBlank() }
+
+val requireReleaseSigning =
+    providers.environmentVariable("REQUIRE_RELEASE_SIGNING").orNull.equals("true", ignoreCase = true) ||
+        providers.gradleProperty("requireReleaseSigning").orNull.equals("true", ignoreCase = true)
+
+val releaseStorePath = resolveSigningValue("FLOWIS_KEYSTORE_PATH", "storeFile")
+val releaseStorePassword = resolveSigningValue("FLOWIS_KEYSTORE_PASSWORD", "storePassword")
+val releaseKeyAlias = resolveSigningValue("FLOWIS_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = resolveSigningValue("FLOWIS_KEY_PASSWORD", "keyPassword")
+
+val releaseStoreFile = releaseStorePath?.let { path ->
+    val rawFile = File(path)
+    if (rawFile.isAbsolute) rawFile else rootProject.file(path)
+}
+
+val hasReleaseSigning =
+    releaseStoreFile != null &&
+        releaseStoreFile.exists() &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+
 android {
     compileSdk = 37
     namespace = "com.flowis.app"
@@ -25,6 +61,16 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
@@ -33,8 +79,27 @@ android {
             isMinifyEnabled = false
         }
         getByName("release") {
-            // Local sideloading fallback: sign release APK with debug keystore until a release keystore is configured.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else if (requireReleaseSigning) {
+                val missing = buildList {
+                    if (releaseStorePath.isNullOrBlank()) add("FLOWIS_KEYSTORE_PATH / storeFile")
+                    else if (releaseStoreFile == null || !releaseStoreFile.exists()) add("keystore file not found at $releaseStoreFile")
+                    if (releaseStorePassword.isNullOrBlank()) add("FLOWIS_KEYSTORE_PASSWORD / storePassword")
+                    if (releaseKeyAlias.isNullOrBlank()) add("FLOWIS_KEY_ALIAS / keyAlias")
+                    if (releaseKeyPassword.isNullOrBlank()) add("FLOWIS_KEY_PASSWORD / keyPassword")
+                }
+                throw GradleException(
+                    "Release signing is required (REQUIRE_RELEASE_SIGNING=true), but configuration is incomplete: " +
+                        missing.joinToString(", ")
+                )
+            } else {
+                logger.warn(
+                    "[Flowis] Release keystore not configured; falling back to DEBUG signing for local build. " +
+                        "Do NOT distribute this APK. Set FLOWIS_KEYSTORE_* env vars or src-tauri/gen/android/keystore.properties."
+                )
+                signingConfigs.getByName("debug")
+            }
             optimization {
                enable = true
             }

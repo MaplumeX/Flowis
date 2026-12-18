@@ -25,19 +25,29 @@ pnpm install
 # 纯浏览器 UI 预览（内置与 Rust 状态机同构的内存模拟层）
 pnpm dev
 
-# 前端类型检查、单元测试与构建
-pnpm tsc --noEmit
+# 完整本地门禁（版本一致性 + 类型检查 + 前端/脚本单测 + 构建 + Rust fmt/clippy/test）
+pnpm check
+
+# 分项检查
+pnpm version:check
+pnpm typecheck
 pnpm test
 pnpm build
+pnpm check:rust
 
-# Rust 单元测试（状态机、边界条件与 SQLite 持久化）
-cargo test --manifest-path src-tauri/Cargo.toml
+# 同步升级版本号（package.json / Cargo.toml / Cargo.lock / tauri.conf.json）
+pnpm version:bump patch
 
-# 构建单架构（arm64-v8a）精简 Release APK（推荐真机安装，约 10 MB）
+# 构建单架构（arm64-v8a）精简 Release APK（推荐真机安装）
+# 注：未配置正式 keystore 时本地会自动回退 debug 签名并打印警告；正式签名与云端发版见 docs/release.md
 JAVA_HOME="$HOME/.local/jdk" \
 ANDROID_HOME="$HOME/Android/Sdk" \
 NDK_HOME="$HOME/Android/Sdk/ndk/27.3.13750724" \
-pnpm tauri android build --apk --target aarch64
+pnpm android:build:release
 ```
 
 生成的单架构安装包位于 `src-tauri/gen/android/app/build/outputs/apk/universal/release/`（构建时仅包含 `arm64-v8a`）。如需多架构发布包，去掉 `--target aarch64` 或加上 `--split-per-abi`。
+
+## 测试与发版流程
+
+完整的 CI 门禁说明、Android 正式 Keystore 配置、GitHub Releases 自动发版步骤与真机验收清单见 [docs/release.md](docs/release.md)。

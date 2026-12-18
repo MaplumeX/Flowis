@@ -121,7 +121,10 @@ impl Database {
         drop(stmt);
 
         if !col_names.iter().any(|c| c == "archived_at_ms") {
-            conn.execute("ALTER TABLE tags ADD COLUMN archived_at_ms INTEGER NULL", [])?;
+            conn.execute(
+                "ALTER TABLE tags ADD COLUMN archived_at_ms INTEGER NULL",
+                [],
+            )?;
         }
         if !col_names.iter().any(|c| c == "sort_order") {
             conn.execute(
@@ -208,7 +211,10 @@ impl Database {
                 }
                 .to_string(),
             ),
-            ("last_duration_min", normalized.last_duration_min.to_string()),
+            (
+                "last_duration_min",
+                normalized.last_duration_min.to_string(),
+            ),
             (
                 "focus_mode_enabled",
                 if normalized.focus_mode_enabled {
@@ -329,12 +335,7 @@ impl Database {
         }
     }
 
-    pub fn update_tag(
-        &self,
-        id: &str,
-        name: &str,
-        color_key: &str,
-    ) -> Result<Tag, DbError> {
+    pub fn update_tag(&self, id: &str, name: &str, color_key: &str) -> Result<Tag, DbError> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return Err(DbError::Invalid("事项名称不能为空".to_string()));
@@ -371,12 +372,7 @@ impl Database {
         Ok(tag)
     }
 
-    pub fn set_tag_archived(
-        &self,
-        id: &str,
-        archived: bool,
-        now_ms: i64,
-    ) -> Result<Tag, DbError> {
+    pub fn set_tag_archived(&self, id: &str, archived: bool, now_ms: i64) -> Result<Tag, DbError> {
         let archived_at = if archived { Some(now_ms) } else { None };
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let changed = conn.execute(
@@ -549,7 +545,10 @@ impl Database {
 
     pub fn delete_session(&self, session_id: &str) -> Result<(), DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
-        let changed = conn.execute("DELETE FROM focus_sessions WHERE id = ?1", params![session_id])?;
+        let changed = conn.execute(
+            "DELETE FROM focus_sessions WHERE id = ?1",
+            params![session_id],
+        )?;
         if changed == 0 {
             return Err(DbError::NotFound("专注记录不存在".to_string()));
         }
@@ -639,9 +638,8 @@ impl Database {
             }
         }
 
-        let mut used_stmt = conn.prepare(
-            "SELECT DISTINCT tag_id FROM focus_sessions WHERE tag_id IS NOT NULL",
-        )?;
+        let mut used_stmt =
+            conn.prepare("SELECT DISTINCT tag_id FROM focus_sessions WHERE tag_id IS NOT NULL")?;
         let used_tag_ids: Vec<String> = used_stmt
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
