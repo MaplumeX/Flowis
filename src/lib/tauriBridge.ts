@@ -26,6 +26,8 @@ export interface FocusBridge {
   listTags(): Promise<Tag[]>;
   createTag(name: string, colorKey?: TagColorKey): Promise<Tag>;
   updateTag(id: string, name: string, colorKey: TagColorKey): Promise<Tag>;
+  setTagArchived(id: string, archived: boolean): Promise<Tag>;
+  reorderTags(ids: string[]): Promise<Tag[]>;
   deleteTag(id: string): Promise<void>;
   getHistory(
     tagId: string | null,
@@ -74,6 +76,9 @@ function createTauriBridge(): FocusBridge {
     createTag: (name, colorKey) => invoke("create_tag", { name, colorKey }),
     updateTag: (id, name, colorKey) =>
       invoke("update_tag", { id, name, colorKey }),
+    setTagArchived: (id, archived) =>
+      invoke("set_tag_archived", { id, archived }),
+    reorderTags: (ids) => invoke("reorder_tags", { ids }),
     deleteTag: (id) => invoke("delete_tag", { id }),
     getHistory: (tagId, todayStartMs, weekStartMs) =>
       invoke("get_history", { tagId, todayStartMs, weekStartMs }),
@@ -135,18 +140,24 @@ export function createMockBridge(options?: {
           name: "深度阅读",
           colorKey: "sage",
           createdAtMs: baseNow - 86_400_000 * 5,
+          archivedAtMs: null,
+          sortOrder: 0,
         },
         {
           id: "tag-writing",
           name: "产品写作",
           colorKey: "amber",
           createdAtMs: baseNow - 86_400_000 * 4,
+          archivedAtMs: null,
+          sortOrder: 1,
         },
         {
           id: "tag-code",
           name: "代码架构",
           colorKey: "slate",
           createdAtMs: baseNow - 86_400_000 * 2,
+          archivedAtMs: null,
+          sortOrder: 2,
         },
       ];
 
@@ -360,40 +371,68 @@ export function createMockBridge(options?: {
       return updated;
     },
     async listTags() {
-      return [...tags];
+      return [...tags].sort(
+        (a, b) => a.sortOrder - b.sortOrder || a.createdAtMs - b.createdAtMs
+      );
     },
     async createTag(name, colorKey = "stone") {
       const trimmed = name.trim();
-      if (!trimmed) throw new Error("标签名称不能为空");
-      if (trimmed.length > 24) throw new Error("标签名称不能超过 24 个字符");
+      if (!trimmed) throw new Error("事项名称不能为空");
+      if (trimmed.length > 24) throw new Error("事项名称不能超过 24 个字符");
       if (tags.some((t) => t.name.toLowerCase() === trimmed.toLowerCase())) {
-        throw new Error("已存在同名标签");
+        throw new Error("已存在同名事项");
       }
+      const nextSort =
+        tags.reduce((max, t) => Math.max(max, t.sortOrder), -1) + 1;
       const tag: Tag = {
         id: `tag-${++seq}`,
         name: trimmed,
         colorKey,
         createdAtMs: nowFn(),
+        archivedAtMs: null,
+        sortOrder: nextSort,
       };
       tags = [...tags, tag];
       return tag;
     },
     async updateTag(id, name, colorKey) {
       const trimmed = name.trim();
-      if (!trimmed) throw new Error("标签名称不能为空");
+      if (!trimmed) throw new Error("事项名称不能为空");
+      if (trimmed.length > 24) throw new Error("事项名称不能超过 24 个字符");
       if (
         tags.some(
           (t) => t.id !== id && t.name.toLowerCase() === trimmed.toLowerCase()
         )
       ) {
-        throw new Error("已存在同名标签");
+        throw new Error("已存在同名事项");
       }
       const idx = tags.findIndex((t) => t.id === id);
-      if (idx === -1) throw new Error("标签不存在");
+      if (idx === -1) throw new Error("事项不存在");
       const updated: Tag = { ...tags[idx], name: trimmed, colorKey };
       tags = [...tags.slice(0, idx), updated, ...tags.slice(idx + 1)];
       sessions = sessions.map((s) => (s.tagId === id ? hydrateSession(s) : s));
       return updated;
+    },
+    async setTagArchived(id, archived) {
+      const idx = tags.findIndex((t) => t.id === id);
+      if (idx === -1) throw new Error("事项不存在");
+      const updated: Tag = {
+        ...tags[idx],
+        archivedAtMs: archived ? nowFn() : null,
+      };
+      tags = [...tags.slice(0, idx), updated, ...tags.slice(idx + 1)];
+      return updated;
+    },
+    async reorderTags(ids) {
+      const orderMap = new Map(ids.map((id, i) => [id, i]));
+      tags = tags
+        .map((t) =>
+          orderMap.has(t.id) ? { ...t, sortOrder: orderMap.get(t.id)! } : t
+        )
+        .sort(
+          (a, b) => a.sortOrder - b.sortOrder || a.createdAtMs - b.createdAtMs
+        );
+      return [...tags];
     },
     async deleteTag(id) {
       tags = tags.filter((t) => t.id !== id);
@@ -416,6 +455,13 @@ export function createMockBridge(options?: {
           : tagId === "__untagged__"
             ? hydrated.filter((s) => s.tagId === null)
             : hydrated.filter((s) => s.tagId === tagId);
+      const usedTagIds = Array.from(
+        new Set(
+          hydrated
+            .map((s) => s.tagId)
+            .filter((id): id is string => id !== null)
+        )
+      );
       return {
         summary: {
           todayFocusSec: todayRows.reduce((a, b) => a + b.actualFocusSec, 0),
@@ -426,6 +472,7 @@ export function createMockBridge(options?: {
           weekSessions: weekRows.length,
         },
         sessions: filtered,
+        usedTagIds,
       };
     },
     async deleteSession(sessionId) {

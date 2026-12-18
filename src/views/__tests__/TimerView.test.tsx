@@ -41,7 +41,7 @@ function renderTimerView(
     onFinish: vi.fn().mockResolvedValue(undefined),
     onSelectTag: vi.fn().mockResolvedValue(undefined),
     onAssignPostFinishTag: vi.fn().mockResolvedValue(undefined),
-    onCreateTag: vi.fn(),
+    onOpenMatters: vi.fn(),
     onReload: vi.fn().mockResolvedValue(undefined),
     onDismissPostFinish: vi.fn(),
     ...overrides,

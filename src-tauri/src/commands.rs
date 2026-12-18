@@ -165,6 +165,21 @@ pub fn update_tag(
 }
 
 #[tauri::command]
+pub fn set_tag_archived(
+    db: State<'_, Database>,
+    id: String,
+    archived: bool,
+) -> Result<Tag, String> {
+    db.set_tag_archived(&id, archived, now_epoch_ms())
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn reorder_tags(db: State<'_, Database>, ids: Vec<String>) -> Result<Vec<Tag>, String> {
+    db.reorder_tags(&ids).map_err(err_str)
+}
+
+#[tauri::command]
 pub fn delete_tag(db: State<'_, Database>, id: String) -> Result<(), String> {
     db.delete_tag(&id).map_err(err_str)
 }

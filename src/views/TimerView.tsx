@@ -3,8 +3,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { AlertCircle, Flag, Pause, Play } from "lucide-react";
 import { DurationRuler } from "../components/DurationRuler";
 import { FinishConfirmSheet } from "../components/FinishConfirmSheet";
+import { MatterPickerDialog } from "../components/MatterPickerDialog";
 import { PostFinishToast } from "../components/PostFinishToast";
-import { TagPickerSheet } from "../components/TagPickerSheet";
 import { TagPill } from "../components/TagPill";
 import { TimerDisplay } from "../components/TimerDisplay";
 import { hapticConfirm, hapticTap } from "../lib/haptics";
@@ -12,7 +12,6 @@ import { SNAPPY_TAP, STAGE_SWAP_VARIANTS, TOAST_VARIANTS } from "../lib/motion";
 import type {
   FocusSession,
   Tag,
-  TagColorKey,
   TimerSnapshot,
 } from "../types/focus";
 
@@ -38,7 +37,7 @@ interface TimerViewProps {
     sessionId: string,
     tagId: string | null
   ) => Promise<void>;
-  onCreateTag: (name: string, colorKey: TagColorKey) => Promise<Tag>;
+  onOpenMatters: () => void;
   onReload: () => Promise<void>;
   onDismissPostFinish: () => void;
 }
@@ -59,7 +58,7 @@ export function TimerView({
   onFinish,
   onSelectTag,
   onAssignPostFinishTag,
-  onCreateTag,
+  onOpenMatters,
   onReload,
   onDismissPostFinish,
 }: TimerViewProps) {
@@ -239,7 +238,7 @@ export function TimerView({
                     ? "保持专注节奏，准备好了可先暂停再结束"
                     : isGrace
                       ? "未操作将在缓冲结束后自动切入心流正向计时"
-                      : "可随时点击上方标签补充或更换分类"}
+                      : "可随时点击上方事项补充或更换分类"}
               </motion.div>
             )}
           </AnimatePresence>
@@ -332,16 +331,16 @@ export function TimerView({
         </AnimatePresence>
       </div>
 
-      {/* Tag Picker Sheet */}
-      <TagPickerSheet
+      {/* Pure Matter Selection Dialog (no drawer, no inline creation) */}
+      <MatterPickerDialog
         open={tagSheetMode !== null}
         title={
-          tagSheetMode === "post_finish" ? "为刚才的专注补选标签" : "专注标签"
+          tagSheetMode === "post_finish" ? "为刚才的专注补选事项" : "选择事项"
         }
         tags={tags}
         selectedTagId={pickerSelectedId}
         onSelect={handleTagSelect}
-        onCreateTag={onCreateTag}
+        onOpenManage={onOpenMatters}
         onClose={() => setTagSheetMode(null)}
       />
 

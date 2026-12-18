@@ -65,7 +65,9 @@ impl Database {
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 color_key TEXT NOT NULL DEFAULT 'stone',
-                created_at_ms INTEGER NOT NULL
+                created_at_ms INTEGER NOT NULL,
+                archived_at_ms INTEGER NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS focus_sessions (
@@ -82,6 +84,9 @@ impl Database {
 
             CREATE INDEX IF NOT EXISTS idx_focus_sessions_started
                 ON focus_sessions(started_at_ms DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_focus_sessions_tag
+                ON focus_sessions(tag_id);
 
             CREATE TABLE IF NOT EXISTS active_session (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -101,7 +106,51 @@ impl Database {
             );
             ",
         )?;
+
+        // Additive columns preserve existing local tags/sessions across upgrades without table rebuilds.
+        // See ADR 2026-12-18-matter-management-and-dialog-redesign.
+        Self::migrate_tags_columns(&conn)?;
         Ok(())
+    }
+
+    fn migrate_tags_columns(conn: &Connection) -> Result<(), DbError> {
+        let mut stmt = conn.prepare("PRAGMA table_info(tags)")?;
+        let col_names: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        if !col_names.iter().any(|c| c == "archived_at_ms") {
+            conn.execute("ALTER TABLE tags ADD COLUMN archived_at_ms INTEGER NULL", [])?;
+        }
+        if !col_names.iter().any(|c| c == "sort_order") {
+            conn.execute(
+                "ALTER TABLE tags ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+            let mut id_stmt =
+                conn.prepare("SELECT id FROM tags ORDER BY created_at_ms ASC, id ASC")?;
+            let existing_ids: Vec<String> = id_stmt
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(id_stmt);
+            for (idx, id) in existing_ids.iter().enumerate() {
+                conn.execute(
+                    "UPDATE tags SET sort_order = ?1 WHERE id = ?2",
+                    params![idx as i64, id],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn from_connection_for_test(conn: Connection) -> Result<Self, DbError> {
+        let db = Self {
+            conn: Mutex::new(conn),
+        };
+        db.init_schema()?;
+        Ok(db)
     }
 
     pub fn get_settings(&self) -> Result<AppSettings, DbError> {
@@ -181,21 +230,27 @@ impl Database {
     pub fn list_tags(&self) -> Result<Vec<Tag>, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let mut stmt = conn.prepare(
-            "SELECT id, name, color_key, created_at_ms FROM tags ORDER BY created_at_ms ASC",
+            "SELECT id, name, color_key, created_at_ms, archived_at_ms, sort_order
+             FROM tags
+             ORDER BY sort_order ASC, created_at_ms ASC",
         )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(Tag {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                color_key: row.get(2)?,
-                created_at_ms: row.get(3)?,
-            })
-        })?;
+        let rows = stmt.query_map([], Self::map_tag_row)?;
         let mut tags = Vec::new();
         for row in rows {
             tags.push(row?);
         }
         Ok(tags)
+    }
+
+    fn map_tag_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Tag> {
+        Ok(Tag {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            color_key: row.get(2)?,
+            created_at_ms: row.get(3)?,
+            archived_at_ms: row.get(4)?,
+            sort_order: row.get(5)?,
+        })
     }
 
     pub fn create_tag(
@@ -206,32 +261,47 @@ impl Database {
     ) -> Result<Tag, DbError> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
-            return Err(DbError::Invalid("标签名称不能为空".to_string()));
+            return Err(DbError::Invalid("事项名称不能为空".to_string()));
         }
         if trimmed.chars().count() > 24 {
-            return Err(DbError::Invalid("标签名称不能超过 24 个字符".to_string()));
+            return Err(DbError::Invalid("事项名称不能超过 24 个字符".to_string()));
         }
         let color = color_key
             .filter(|c| VALID_TAG_COLORS.contains(c))
             .unwrap_or("stone")
             .to_string();
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let next_sort: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM tags",
+            [],
+            |row| row.get(0),
+        )?;
         let tag = Tag {
             id: Uuid::new_v4().to_string(),
             name: trimmed.to_string(),
             color_key: color,
             created_at_ms: now_ms,
+            archived_at_ms: None,
+            sort_order: next_sort,
         };
-        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let res = conn.execute(
-            "INSERT INTO tags (id, name, color_key, created_at_ms) VALUES (?1, ?2, ?3, ?4)",
-            params![tag.id, tag.name, tag.color_key, tag.created_at_ms],
+            "INSERT INTO tags (id, name, color_key, created_at_ms, archived_at_ms, sort_order)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                tag.id,
+                tag.name,
+                tag.color_key,
+                tag.created_at_ms,
+                tag.archived_at_ms,
+                tag.sort_order
+            ],
         );
         match res {
             Ok(_) => Ok(tag),
             Err(rusqlite::Error::SqliteFailure(err, _))
                 if err.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
             {
-                Err(DbError::Invalid("已存在同名标签".to_string()))
+                Err(DbError::Invalid("已存在同名事项".to_string()))
             }
             Err(e) => Err(DbError::Sql(e)),
         }
@@ -245,10 +315,10 @@ impl Database {
     ) -> Result<Tag, DbError> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
-            return Err(DbError::Invalid("标签名称不能为空".to_string()));
+            return Err(DbError::Invalid("事项名称不能为空".to_string()));
         }
         if trimmed.chars().count() > 24 {
-            return Err(DbError::Invalid("标签名称不能超过 24 个字符".to_string()));
+            return Err(DbError::Invalid("事项名称不能超过 24 个字符".to_string()));
         }
         let color = if VALID_TAG_COLORS.contains(&color_key) {
             color_key
@@ -261,35 +331,67 @@ impl Database {
             params![trimmed, color, id],
         );
         match updated {
-            Ok(0) => return Err(DbError::NotFound("标签不存在".to_string())),
+            Ok(0) => return Err(DbError::NotFound("事项不存在".to_string())),
             Ok(_) => {}
             Err(rusqlite::Error::SqliteFailure(err, _))
                 if err.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
             {
-                return Err(DbError::Invalid("已存在同名标签".to_string()))
+                return Err(DbError::Invalid("已存在同名事项".to_string()))
             }
             Err(e) => return Err(DbError::Sql(e)),
         }
         let tag = conn.query_row(
-            "SELECT id, name, color_key, created_at_ms FROM tags WHERE id = ?1",
+            "SELECT id, name, color_key, created_at_ms, archived_at_ms, sort_order
+             FROM tags WHERE id = ?1",
             params![id],
-            |row| {
-                Ok(Tag {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    color_key: row.get(2)?,
-                    created_at_ms: row.get(3)?,
-                })
-            },
+            Self::map_tag_row,
         )?;
         Ok(tag)
+    }
+
+    pub fn set_tag_archived(
+        &self,
+        id: &str,
+        archived: bool,
+        now_ms: i64,
+    ) -> Result<Tag, DbError> {
+        let archived_at = if archived { Some(now_ms) } else { None };
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let changed = conn.execute(
+            "UPDATE tags SET archived_at_ms = ?1 WHERE id = ?2",
+            params![archived_at, id],
+        )?;
+        if changed == 0 {
+            return Err(DbError::NotFound("事项不存在".to_string()));
+        }
+        let tag = conn.query_row(
+            "SELECT id, name, color_key, created_at_ms, archived_at_ms, sort_order
+             FROM tags WHERE id = ?1",
+            params![id],
+            Self::map_tag_row,
+        )?;
+        Ok(tag)
+    }
+
+    pub fn reorder_tags(&self, ids: &[String]) -> Result<Vec<Tag>, DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+        for (idx, id) in ids.iter().enumerate() {
+            tx.execute(
+                "UPDATE tags SET sort_order = ?1 WHERE id = ?2",
+                params![idx as i64, id],
+            )?;
+        }
+        tx.commit()?;
+        drop(conn);
+        self.list_tags()
     }
 
     pub fn delete_tag(&self, id: &str) -> Result<(), DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let count = conn.execute("DELETE FROM tags WHERE id = ?1", params![id])?;
         if count == 0 {
-            return Err(DbError::NotFound("标签不存在".to_string()));
+            return Err(DbError::NotFound("事项不存在".to_string()));
         }
         Ok(())
     }
@@ -408,7 +510,7 @@ impl Database {
                 |r| r.get(0),
             )?;
             if !exists {
-                return Err(DbError::NotFound("标签不存在".to_string()));
+                return Err(DbError::NotFound("事项不存在".to_string()));
             }
         }
         let changed = conn.execute(
@@ -515,7 +617,18 @@ impl Database {
             }
         }
 
-        Ok(HistoryPayload { summary, sessions })
+        let mut used_stmt = conn.prepare(
+            "SELECT DISTINCT tag_id FROM focus_sessions WHERE tag_id IS NOT NULL",
+        )?;
+        let used_tag_ids: Vec<String> = used_stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(HistoryPayload {
+            summary,
+            sessions,
+            used_tag_ids,
+        })
     }
 
     fn map_session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FocusSession> {

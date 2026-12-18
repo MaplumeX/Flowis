@@ -1,13 +1,14 @@
 import { motion } from "motion/react";
-import { ArrowLeft, History, Settings } from "lucide-react";
+import { ArrowLeft, Bookmark, History, Settings } from "lucide-react";
 import { SNAPPY_TAP } from "../lib/motion";
 
-export type AppRoute = "timer" | "history" | "settings";
+export type AppRoute = "timer" | "matters" | "history" | "settings";
 
 interface TopBarProps {
   view: AppRoute;
   receded?: boolean;
   onBack?: () => void;
+  onNavigateMatters?: () => void;
   onNavigateHistory?: () => void;
   onNavigateSettings?: () => void;
 }
@@ -16,11 +17,17 @@ export function TopBar({
   view,
   receded = false,
   onBack,
+  onNavigateMatters,
   onNavigateHistory,
   onNavigateSettings,
 }: TopBarProps) {
   if (view !== "timer") {
-    const pageTitle = view === "history" ? "专注记录" : "设置";
+    const pageTitle =
+      view === "history"
+        ? "专注记录"
+        : view === "matters"
+          ? "事项管理"
+          : "设置";
     return (
       <header className="relative z-20 flex h-12 shrink-0 items-center justify-between bg-surface px-5">
         <div className="flex items-center gap-1">
@@ -67,7 +74,7 @@ export function TopBar({
       </div>
 
       <div
-        className="flex items-center gap-1.5 transition-[opacity,transform] duration-250"
+        className="flex items-center gap-1 transition-[opacity,transform] duration-250"
         style={{
           opacity: receded ? 0.35 : 1,
           transform: receded ? "translateY(-2px)" : "translateY(0)",
@@ -76,11 +83,22 @@ export function TopBar({
         <motion.button
           type="button"
           whileTap={SNAPPY_TAP}
+          onClick={onNavigateMatters}
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+          aria-label="管理专注事项"
+        >
+          <Bookmark className="h-[16px] w-[16px]" strokeWidth={1.75} />
+          <span>事项</span>
+        </motion.button>
+
+        <motion.button
+          type="button"
+          whileTap={SNAPPY_TAP}
           onClick={onNavigateHistory}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
           aria-label="查看专注记录"
         >
-          <History className="h-[17px] w-[17px]" strokeWidth={1.75} />
+          <History className="h-[16px] w-[16px]" strokeWidth={1.75} />
           <span>记录</span>
         </motion.button>
 

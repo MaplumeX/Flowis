@@ -42,7 +42,7 @@ Flowis uses **Tauri v2 + React 19 + TypeScript + Vite + Tailwind CSS v4** with a
 - On desktop targets (Linux/Windows), the plugin compiles cleanly with a lightweight no-op adapter (`src/desktop.rs`) so core Rust and frontend code stay cross-platform without conditional clutter.
 
 ### Companion design records
-Visual tokens, corner radii, contrast ratios, and component contracts are governed by [the Flowis design system](../design/2026-12-18-flowis-design-system.md). Android-native UI shell commands added to `tauri-plugin-focus-service` (`perform_haptic`, `set_system_bars_theme`, `set_back_intercept`), navigation stack transitions, and draggable sheet interactions are governed by [the Android-native interaction and motion decision](../design/2026-12-18-android-native-interaction-and-motion.md).
+Visual tokens, corner radii, contrast ratios, and component contracts are governed by [the Flowis design system](../design/2026-12-18-flowis-design-system.md). Android-native UI shell commands added to `tauri-plugin-focus-service` (`perform_haptic`, `set_system_bars_theme`, `set_back_intercept`), navigation stack transitions, and draggable sheet interactions are governed by [the Android-native interaction and motion decision](../design/2026-12-18-android-native-interaction-and-motion.md). User-facing "事项" terminology, additive `tags` columns (`archived_at_ms`, `sort_order`), pure selection dialogs, and dedicated matter management are governed by [the matter management and dialog redesign](../feature/2026-12-18-matter-management-and-dialog-redesign.md).
 
 ## Alternatives considered
 

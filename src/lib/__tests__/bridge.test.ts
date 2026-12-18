@@ -63,4 +63,41 @@ describe("createMockBridge state machine parity", () => {
     expect(res.saved).toBe(false);
     expect(res.discardedShort).toBe(true);
   });
+
+  it("supports archiving, restoring, reordering matters, and tracking usedTagIds", async () => {
+    let clock = 1_700_000_000_000;
+    const bridge = createMockBridge({ empty: true, now: () => clock });
+
+    const a = await bridge.createTag("阅读", "sage");
+    clock += 1000;
+    const b = await bridge.createTag("写作", "amber");
+    clock += 1000;
+    const c = await bridge.createTag("架构", "slate");
+
+    // Duplicate check uses "事项" copy
+    await expect(bridge.createTag("阅读", "stone")).rejects.toThrow(
+      "已存在同名事项"
+    );
+
+    // Reorder active matters
+    const reordered = await bridge.reorderTags([c.id, a.id, b.id]);
+    expect(reordered.map((t) => t.id)).toEqual([c.id, a.id, b.id]);
+
+    // Record a session under `a`, then archive `a`
+    await bridge.startFocus(10, a.id);
+    clock += 600 * 1000;
+    await bridge.finishFocus();
+
+    const archived = await bridge.setTagArchived(a.id, true);
+    expect(archived.archivedAtMs).not.toBeNull();
+
+    // Even when filtering by `b`, `usedTagIds` still includes archived `a`
+    const history = await bridge.getHistory(b.id, 0, 0);
+    expect(history.sessions).toHaveLength(0);
+    expect(history.usedTagIds).toEqual([a.id]);
+
+    // Restoring clears archivedAtMs
+    const restored = await bridge.setTagArchived(a.id, false);
+    expect(restored.archivedAtMs).toBeNull();
+  });
 });

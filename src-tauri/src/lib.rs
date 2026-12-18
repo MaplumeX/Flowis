@@ -32,6 +32,8 @@ pub fn run() {
             commands::list_tags,
             commands::create_tag,
             commands::update_tag,
+            commands::set_tag_archived,
+            commands::reorder_tags,
             commands::delete_tag,
             commands::get_history,
             commands::delete_session,
