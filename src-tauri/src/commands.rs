@@ -5,9 +5,7 @@ use tauri_plugin_focus_service::{
 };
 
 use crate::db::Database;
-use crate::models::{
-    AppSettings, FinishResult, FocusSession, HistoryPayload, Tag, TimerSnapshot,
-};
+use crate::models::{AppSettings, FinishResult, FocusSession, HistoryPayload, Tag, TimerSnapshot};
 use crate::timer::{now_epoch_ms, FocusEngine};
 
 fn err_str(e: impl std::fmt::Display) -> String {

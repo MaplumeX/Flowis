@@ -497,6 +497,9 @@ mod tests {
             })
             .unwrap();
         assert_eq!(clamped.grace_sec, crate::db::MAX_GRACE_SEC);
-        assert_eq!(db.get_settings().unwrap().grace_sec, crate::db::MAX_GRACE_SEC);
+        assert_eq!(
+            db.get_settings().unwrap().grace_sec,
+            crate::db::MAX_GRACE_SEC
+        );
     }
 }
