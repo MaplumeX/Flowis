@@ -1,16 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
-import type {
-  AppSettings,
-  BackgroundReminderStatus,
-  FinishResult,
-  FocusSession,
-  HapticKind,
-  HistoryPayload,
-  SessionStatus,
-  Tag,
-  TagColorKey,
-  TimerPhase,
-  TimerSnapshot,
+import {
+  DEFAULT_GRACE_SEC,
+  MAX_GRACE_SEC,
+  type AppSettings,
+  type BackgroundReminderStatus,
+  type FinishResult,
+  type FocusSession,
+  type HapticKind,
+  type HistoryPayload,
+  type SessionStatus,
+  type Tag,
+  type TagColorKey,
+  type TimerPhase,
+  type TimerSnapshot,
 } from "../types/focus";
 
 export interface FocusBridge {
@@ -124,7 +126,7 @@ export function createMockBridge(options?: {
 
   let settings: AppSettings = {
     themeMode: "system",
-    graceSec: 30,
+    graceSec: DEFAULT_GRACE_SEC,
     cueMode: "sound_vibrate",
     keepScreenOn: false,
     lastDurationMin: 25,
@@ -480,7 +482,10 @@ export function createMockBridge(options?: {
       return { ...settings };
     },
     async updateSettings(next) {
-      settings = { ...next };
+      const normalizedGrace = Number.isFinite(next.graceSec)
+        ? Math.max(0, Math.min(MAX_GRACE_SEC, Math.round(next.graceSec)))
+        : DEFAULT_GRACE_SEC;
+      settings = { ...next, graceSec: normalizedGrace };
       return { ...settings };
     },
     async getBackgroundReminderStatus() {

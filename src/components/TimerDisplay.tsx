@@ -58,7 +58,9 @@ export function TimerDisplay({
   const badgeKey = isPaused
     ? isOvertime
       ? "paused-overtime"
-      : "paused"
+      : isGrace
+        ? "paused-grace"
+        : "paused"
     : isOvertime
       ? "overtime"
       : isGrace
@@ -83,7 +85,13 @@ export function TimerDisplay({
             {isPaused ? (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-sunken px-3 py-1 text-xs font-medium text-text-secondary">
                 <Pause className="h-3.5 w-3.5" strokeWidth={2} />
-                <span>{isOvertime ? "心流已暂停" : "已暂停"}</span>
+                <span>
+                  {isOvertime
+                    ? "心流已暂停"
+                    : isGrace
+                      ? "已达目标 · 已暂停"
+                      : "已暂停"}
+                </span>
               </span>
             ) : isOvertime ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-flow-border bg-flow-subtle px-3 py-1 text-xs font-medium text-flow-fg">
@@ -95,7 +103,7 @@ export function TimerDisplay({
             ) : isGrace ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-flow-border bg-flow-subtle px-3 py-1 text-xs font-medium text-flow-fg">
                 <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={2} />
-                <span>已达目标 · 随时可结束，否则继续心流</span>
+                <span>已达目标 · 暂停可按时结束，否则继续心流</span>
               </span>
             ) : !isIdle ? (
               <span className="text-xs font-medium tracking-wide text-text-muted">

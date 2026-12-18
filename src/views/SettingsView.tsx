@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { LayoutGroup, motion } from "motion/react";
 import { AlertCircle, Check, ChevronRight } from "lucide-react";
 import { hapticTap } from "../lib/haptics";
 import { CONTROL_SPRING, INDICATOR_SPRING, SNAPPY_TAP } from "../lib/motion";
 import type { FocusBridge } from "../lib/tauriBridge";
-import type {
-  AppSettings,
-  BackgroundReminderStatus,
-  CueMode,
-  ThemeMode,
+import {
+  DEFAULT_GRACE_SEC,
+  MAX_GRACE_SEC,
+  type AppSettings,
+  type BackgroundReminderStatus,
+  type CueMode,
+  type ThemeMode,
 } from "../types/focus";
 
 interface SettingsViewProps {
@@ -24,13 +26,6 @@ const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
   { value: "system", label: "跟随系统" },
   { value: "light", label: "浅色" },
   { value: "dark", label: "深色" },
-];
-
-const GRACE_OPTIONS: { value: AppSettings["graceSec"]; label: string }[] = [
-  { value: 0, label: "0 秒" },
-  { value: 15, label: "15 秒" },
-  { value: 30, label: "30 秒" },
-  { value: 60, label: "60 秒" },
 ];
 
 const CUE_OPTIONS: { value: CueMode; label: string }[] = [
@@ -113,8 +108,49 @@ export function SettingsView({
   onReload,
 }: SettingsViewProps) {
   const [saving, setSaving] = useState(false);
+  const [graceDraft, setGraceDraft] = useState(() => String(settings.graceSec));
+  const [graceError, setGraceError] = useState<string | null>(null);
   const [reminderStatus, setReminderStatus] =
     useState<BackgroundReminderStatus | null>(null);
+
+  const graceInputId = useId();
+  const graceHintId = useId();
+  const graceErrorId = useId();
+
+  const latestSettingsRef = useRef(settings);
+  const graceDraftRef = useRef(graceDraft);
+  const onSaveRef = useRef(onSave);
+
+  useEffect(() => {
+    latestSettingsRef.current = settings;
+  }, [settings]);
+
+  useEffect(() => {
+    const synced = String(settings.graceSec);
+    setGraceDraft(synced);
+    graceDraftRef.current = synced;
+    setGraceError(null);
+  }, [settings.graceSec]);
+
+  useEffect(() => {
+    onSaveRef.current = onSave;
+  }, [onSave]);
+
+  // Flush any pending valid numeric grace edit if the screen pops via Android Back before blur.
+  useEffect(() => {
+    return () => {
+      const trimmed = graceDraftRef.current.trim();
+      if (!trimmed) return;
+      const parsed = Number.parseInt(trimmed, 10);
+      if (Number.isNaN(parsed)) return;
+      const clamped = Math.max(0, Math.min(MAX_GRACE_SEC, parsed));
+      if (clamped !== latestSettingsRef.current.graceSec) {
+        const next = { ...latestSettingsRef.current, graceSec: clamped };
+        latestSettingsRef.current = next;
+        void onSaveRef.current(next);
+      }
+    };
+  }, []);
 
   const refreshReminderStatus = useCallback(async () => {
     try {
@@ -145,14 +181,52 @@ export function SettingsView({
     key: K,
     value: AppSettings[K]
   ) => {
-    if (settings[key] === value) return;
+    if (latestSettingsRef.current[key] === value) return;
+    const next = { ...latestSettingsRef.current, [key]: value };
+    latestSettingsRef.current = next;
     hapticTap(bridge);
     setSaving(true);
     try {
-      await onSave({ ...settings, [key]: value });
+      await onSave(next);
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleGraceChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const digits = e.target.value.replace(/\D/g, "");
+    setGraceDraft(digits);
+    graceDraftRef.current = digits;
+    if (digits !== "" && Number.parseInt(digits, 10) > MAX_GRACE_SEC) {
+      setGraceError(`最多支持 ${MAX_GRACE_SEC} 秒，确认后将自动调整`);
+    } else if (graceError) {
+      setGraceError(null);
+    }
+  };
+
+  const commitGrace = (raw?: string) => {
+    const trimmed = (raw ?? graceDraftRef.current).trim();
+    if (!trimmed) {
+      const restored = String(latestSettingsRef.current.graceSec);
+      setGraceDraft(restored);
+      graceDraftRef.current = restored;
+      setGraceError(null);
+      return;
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    if (Number.isNaN(parsed)) {
+      const restored = String(latestSettingsRef.current.graceSec);
+      setGraceDraft(restored);
+      graceDraftRef.current = restored;
+      setGraceError(null);
+      return;
+    }
+    const clamped = Math.max(0, Math.min(MAX_GRACE_SEC, parsed));
+    const normalizedText = String(clamped);
+    setGraceDraft(normalizedText);
+    graceDraftRef.current = normalizedText;
+    setGraceError(null);
+    void updateField("graceSec", clamped);
   };
 
   if (loading) {
@@ -223,23 +297,65 @@ export function SettingsView({
         </h2>
         <div className="surface-card flex flex-col divide-y divide-border">
           <div className="p-4">
-            <fieldset className="border-0 p-0">
-              <legend className="text-sm font-medium text-text">
-                到点缓冲窗口
-              </legend>
-              <p className="mt-1 text-xs text-text-muted">
-                倒计时归零后，此窗口内点结束记为按时完成；未操作则自动进入心流正向计时。
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <label
+                  htmlFor={graceInputId}
+                  className="block text-sm font-medium text-text"
+                >
+                  到点缓冲窗口
+                </label>
+                <p id={graceHintId} className="mt-1 text-xs text-text-muted">
+                  倒计时归零后，此窗口内结束记为按时完成；默认 {DEFAULT_GRACE_SEC} 秒，设为 0 则直接进入心流。
+                </p>
+              </div>
+              <div
+                className={`flex h-11 w-[104px] shrink-0 items-center rounded-md border bg-surface px-3 transition-colors duration-150 focus-within:border-text has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-text ${
+                  graceError ? "border-danger-border" : "border-border-strong"
+                }`}
+                style={{ boxShadow: "var(--shadow-inset)" }}
+              >
+                <input
+                  id={graceInputId}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  aria-label="到点缓冲窗口（秒）"
+                  aria-describedby={
+                    graceError ? `${graceHintId} ${graceErrorId}` : graceHintId
+                  }
+                  aria-invalid={graceError ? "true" : "false"}
+                  value={graceDraft}
+                  placeholder={String(DEFAULT_GRACE_SEC)}
+                  maxLength={5}
+                  onChange={handleGraceChange}
+                  onBlur={() => commitGrace()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitGrace();
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  className="tabular-digits w-full min-w-0 bg-transparent text-right text-sm font-semibold text-text focus-visible:outline-none placeholder:font-normal placeholder:text-text-muted"
+                />
+                <span
+                  aria-hidden="true"
+                  className="ml-1.5 shrink-0 select-none text-xs font-medium text-text-muted"
+                >
+                  秒
+                </span>
+              </div>
+            </div>
+            {graceError && (
+              <p
+                id={graceErrorId}
+                role="alert"
+                className="mt-2 text-xs font-medium text-danger-fg"
+              >
+                {graceError}
               </p>
-              <SegmentedControl
-                groupId="grace"
-                options={GRACE_OPTIONS}
-                value={settings.graceSec}
-                disabled={saving}
-                tabular
-                columnsClass="grid-cols-4"
-                onChange={(val) => void updateField("graceSec", val)}
-              />
-            </fieldset>
+            )}
           </div>
 
           <div className="p-4">
