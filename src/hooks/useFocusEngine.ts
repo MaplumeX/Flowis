@@ -1,0 +1,307 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  getFocusBridge,
+  getPreviewStateOverride,
+  isTauriRuntime,
+  type FocusBridge,
+} from "../lib/tauriBridge";
+import { playGentleCue } from "../lib/sound";
+import type {
+  AppSettings,
+  FinishResult,
+  FocusSession,
+  Tag,
+  TagColorKey,
+  ThemeMode,
+  TimerSnapshot,
+} from "../types/focus";
+
+const DEFAULT_SETTINGS: AppSettings = {
+  themeMode: "system",
+  graceSec: 30,
+  cueMode: "sound_vibrate",
+  keepScreenOn: false,
+  lastDurationMin: 25,
+};
+
+function applyThemeToDocument(mode: ThemeMode) {
+  if (typeof document === "undefined") return;
+  const prefersDark =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const resolved = mode === "system" ? (prefersDark ? "dark" : "light") : mode;
+  document.documentElement.dataset.theme = resolved;
+}
+
+export function useFocusEngine(customBridge?: FocusBridge) {
+  const bridgeRef = useRef<FocusBridge>(customBridge ?? getFocusBridge());
+  const previewState = customBridge ? null : getPreviewStateOverride();
+
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [tags, setTags] = useState<Tag[]>([]);
+  const [snapshot, setSnapshot] = useState<TimerSnapshot>({
+    phase: "idle",
+    sessionId: null,
+    tagId: null,
+    startedAtMs: null,
+    plannedSec: 1500,
+    graceSec: 30,
+    elapsedFocusSec: 0,
+    remainingSec: 1500,
+    overtimeSec: 0,
+    pausedSec: 0,
+    pausedFromPhase: null,
+    cueJustTriggered: false,
+  });
+  const [selectedDurationMin, setSelectedDurationMin] = useState<number>(25);
+  const [selectedTagId, setSelectedTagId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<boolean>(false);
+  const [postFinish, setPostFinish] = useState<{
+    session: FocusSession | null;
+    discardedShort: boolean;
+  } | null>(null);
+
+  const loadAll = useCallback(async () => {
+    if (previewState === "loading") {
+      setLoading(true);
+      setError(null);
+      return;
+    }
+    if (previewState === "error") {
+      setLoading(false);
+      setError("暂时无法读取本地专注数据，请重试。");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const [loadedSettings, loadedTags, loadedSnap] = await Promise.all([
+        bridgeRef.current.getSettings(),
+        bridgeRef.current.listTags(),
+        bridgeRef.current.getTimerSnapshot(),
+      ]);
+      setSettings(loadedSettings);
+      setTags(loadedTags);
+      setSnapshot(loadedSnap);
+      setSelectedDurationMin(loadedSettings.lastDurationMin);
+      if (loadedSnap.phase !== "idle") {
+        setSelectedTagId(loadedSnap.tagId);
+      }
+      applyThemeToDocument(loadedSettings.themeMode);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "暂时无法读取本地专注数据");
+    } finally {
+      setLoading(false);
+    }
+  }, [previewState]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    applyThemeToDocument(settings.themeMode);
+    if (
+      settings.themeMode !== "system" ||
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const listener = () => applyThemeToDocument("system");
+    mq.addEventListener("change", listener);
+    return () => mq.removeEventListener("change", listener);
+  }, [settings.themeMode]);
+
+  const refreshSnapshot = useCallback(async () => {
+    if (previewState === "loading" || previewState === "error") return;
+    try {
+      const next = await bridgeRef.current.getTimerSnapshot();
+      setSnapshot(next);
+      if (next.cueJustTriggered && !isTauriRuntime()) {
+        playGentleCue(settings.cueMode);
+      }
+    } catch {
+      // Non-fatal tick read failure; next tick or explicit action recovers.
+    }
+  }, [previewState, settings.cueMode]);
+
+  // Poll authoritative Rust snapshot while a session is active, and immediately on resume visibility.
+  useEffect(() => {
+    if (snapshot.phase === "idle") return;
+    const id = window.setInterval(() => {
+      void refreshSnapshot();
+    }, 500);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void refreshSnapshot();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [snapshot.phase, refreshSnapshot]);
+
+  const start = useCallback(async () => {
+    setBusyAction(true);
+    setError(null);
+    setPostFinish(null);
+    try {
+      const next = await bridgeRef.current.startFocus(
+        selectedDurationMin,
+        selectedTagId
+      );
+      setSnapshot(next);
+      setSettings((prev) => ({
+        ...prev,
+        lastDurationMin: selectedDurationMin,
+      }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "启动专注失败");
+    } finally {
+      setBusyAction(false);
+    }
+  }, [selectedDurationMin, selectedTagId]);
+
+  const pause = useCallback(async () => {
+    setBusyAction(true);
+    try {
+      const next = await bridgeRef.current.pauseFocus();
+      setSnapshot(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "暂停失败");
+    } finally {
+      setBusyAction(false);
+    }
+  }, []);
+
+  const resume = useCallback(async () => {
+    setBusyAction(true);
+    try {
+      const next = await bridgeRef.current.resumeFocus();
+      setSnapshot(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "继续失败");
+    } finally {
+      setBusyAction(false);
+    }
+  }, []);
+
+  const finish = useCallback(async (): Promise<FinishResult | null> => {
+    setBusyAction(true);
+    setError(null);
+    try {
+      const res = await bridgeRef.current.finishFocus();
+      const nextSnap = await bridgeRef.current.getTimerSnapshot();
+      setSnapshot(nextSnap);
+      setPostFinish({
+        session: res.session,
+        discardedShort: res.discardedShort,
+      });
+      return res;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "保存专注记录失败，请重试");
+      return null;
+    } finally {
+      setBusyAction(false);
+    }
+  }, []);
+
+  const selectTag = useCallback(
+    async (tagId: string | null) => {
+      setSelectedTagId(tagId);
+      if (snapshot.phase !== "idle") {
+        try {
+          const next = await bridgeRef.current.updateActiveTag(tagId);
+          setSnapshot(next);
+        } catch (e) {
+          setError(e instanceof Error ? e.message : "更新标签失败");
+        }
+      }
+    },
+    [snapshot.phase]
+  );
+
+  const assignPostFinishTag = useCallback(
+    async (sessionId: string, tagId: string | null) => {
+      try {
+        const updated = await bridgeRef.current.updateSessionTag(
+          sessionId,
+          tagId
+        );
+        setPostFinish((prev) =>
+          prev ? { ...prev, session: updated } : null
+        );
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "补选标签失败");
+      }
+    },
+    []
+  );
+
+  const createTag = useCallback(
+    async (name: string, colorKey: TagColorKey): Promise<Tag> => {
+      const created = await bridgeRef.current.createTag(name, colorKey);
+      setTags((prev) => [...prev, created]);
+      return created;
+    },
+    []
+  );
+
+  const updateTag = useCallback(
+    async (id: string, name: string, colorKey: TagColorKey): Promise<Tag> => {
+      const updated = await bridgeRef.current.updateTag(id, name, colorKey);
+      setTags((prev) => prev.map((t) => (t.id === id ? updated : t)));
+      return updated;
+    },
+    []
+  );
+
+  const deleteTag = useCallback(async (id: string) => {
+    await bridgeRef.current.deleteTag(id);
+    setTags((prev) => prev.filter((t) => t.id !== id));
+    setSelectedTagId((prev) => (prev === id ? null : prev));
+    const nextSnap = await bridgeRef.current.getTimerSnapshot();
+    setSnapshot(nextSnap);
+  }, []);
+
+  const saveSettings = useCallback(async (next: AppSettings) => {
+    const saved = await bridgeRef.current.updateSettings(next);
+    setSettings(saved);
+    applyThemeToDocument(saved.themeMode);
+  }, []);
+
+  const dismissPostFinish = useCallback(() => setPostFinish(null), []);
+
+  return {
+    bridge: bridgeRef.current,
+    loading,
+    error,
+    settings,
+    tags,
+    snapshot,
+    selectedDurationMin,
+    setSelectedDurationMin,
+    selectedTagId,
+    busyAction,
+    postFinish,
+    reload: loadAll,
+    start,
+    pause,
+    resume,
+    finish,
+    selectTag,
+    assignPostFinishTag,
+    createTag,
+    updateTag,
+    deleteTag,
+    saveSettings,
+    dismissPostFinish,
+  };
+}

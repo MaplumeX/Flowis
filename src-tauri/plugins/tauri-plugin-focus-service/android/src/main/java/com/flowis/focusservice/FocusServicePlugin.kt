@@ -1,0 +1,221 @@
+package com.flowis.focusservice
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import android.view.WindowManager
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+
+@InvokeArg
+class ForegroundTimerArgs {
+    var startedAtMs: Long = 0L
+    var plannedSec: Long = 1500L
+    var graceSec: Long = 30L
+    var pausedTotalMs: Long = 0L
+    var pausedAtMs: Long? = null
+    var tagName: String? = null
+    var cueMode: String = "sound_vibrate"
+    var cueFired: Boolean = false
+}
+
+@InvokeArg
+class CueArgs {
+    var cueMode: String = "sound_vibrate"
+}
+
+@InvokeArg
+class ScreenOnArgs {
+    var enabled: Boolean = false
+}
+
+@TauriPlugin(
+    permissions = [
+        Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications")
+    ]
+)
+class FocusServicePlugin(private val activity: Activity) : Plugin(activity) {
+
+    @Command
+    fun startForegroundTimer(invoke: Invoke) {
+        val args = invoke.parseArgs(ForegroundTimerArgs::class.java)
+        val intent = buildServiceIntent(FocusForegroundService.ACTION_START, args)
+        runCatching {
+            ContextCompat.startForegroundService(activity, intent)
+        }
+        invoke.resolve()
+    }
+
+    @Command
+    fun updateForegroundTimer(invoke: Invoke) {
+        val args = invoke.parseArgs(ForegroundTimerArgs::class.java)
+        val intent = buildServiceIntent(FocusForegroundService.ACTION_UPDATE, args)
+        runCatching {
+            ContextCompat.startForegroundService(activity, intent)
+        }
+        invoke.resolve()
+    }
+
+    @Command
+    fun stopForegroundTimer(invoke: Invoke) {
+        val intent = Intent(activity, FocusForegroundService::class.java).apply {
+            action = FocusForegroundService.ACTION_STOP
+        }
+        runCatching {
+            activity.stopService(intent)
+        }
+        invoke.resolve()
+    }
+
+    @Command
+    fun setKeepScreenOn(invoke: Invoke) {
+        val args = invoke.parseArgs(ScreenOnArgs::class.java)
+        activity.runOnUiThread {
+            if (args.enabled) {
+                activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+        invoke.resolve()
+    }
+
+    @Command
+    fun triggerCue(invoke: Invoke) {
+        val args = invoke.parseArgs(CueArgs::class.java)
+        FocusForegroundService.fireCueOnce(
+            activity,
+            args.cueMode,
+            FocusForegroundService.activeStartedAtMs,
+            FocusForegroundService.activeTagName
+        )
+        invoke.resolve()
+    }
+
+    @Command
+    fun ensureNotificationPermission(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            val res = JSObject().apply { put("granted", true) }
+            invoke.resolve(res)
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            activity,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            requestPermissionForAlias("notifications", invoke, "notificationPermissionCallback")
+            return
+        }
+        val res = JSObject().apply { put("granted", true) }
+        invoke.resolve(res)
+    }
+
+    @PermissionCallback
+    fun notificationPermissionCallback(invoke: Invoke) {
+        val granted = isNotificationEnabled()
+        val res = JSObject().apply { put("granted", granted) }
+        invoke.resolve(res)
+    }
+
+    @Command
+    fun getBackgroundReminderStatus(invoke: Invoke) {
+        val pm = activity.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val batteryIgnored = pm?.isIgnoringBatteryOptimizations(activity.packageName) ?: false
+        val res = JSObject().apply {
+            put("supported", true)
+            put("notificationGranted", isNotificationEnabled())
+            put("batteryOptimizationIgnored", batteryIgnored)
+        }
+        invoke.resolve(res)
+    }
+
+    @SuppressLint("BatteryLife")
+    @Command
+    fun requestIgnoreBatteryOptimization(invoke: Invoke) {
+        val pm = activity.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm?.isIgnoringBatteryOptimizations(activity.packageName) == true) {
+            invoke.resolve()
+            return
+        }
+        activity.runOnUiThread {
+            val direct = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:${activity.packageName}")
+            )
+            val fallbackList = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            val fallbackDetails = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${activity.packageName}")
+            )
+            runCatching {
+                activity.startActivity(direct)
+            }.onFailure {
+                runCatching {
+                    activity.startActivity(fallbackList)
+                }.onFailure {
+                    runCatching { activity.startActivity(fallbackDetails) }
+                }
+            }
+        }
+        invoke.resolve()
+    }
+
+    @Command
+    fun openNotificationSettings(invoke: Invoke) {
+        activity.runOnUiThread {
+            val notifIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+            }
+            val fallbackDetails = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${activity.packageName}")
+            )
+            runCatching {
+                activity.startActivity(notifIntent)
+            }.onFailure {
+                runCatching { activity.startActivity(fallbackDetails) }
+            }
+        }
+        invoke.resolve()
+    }
+
+    private fun isNotificationEnabled(): Boolean {
+        val runtimeGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                activity,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        return runtimeGranted && NotificationManagerCompat.from(activity).areNotificationsEnabled()
+    }
+
+    private fun buildServiceIntent(action: String, args: ForegroundTimerArgs): Intent {
+        return Intent(activity, FocusForegroundService::class.java).apply {
+            this.action = action
+            putExtra(FocusForegroundService.EXTRA_STARTED_AT_MS, args.startedAtMs)
+            putExtra(FocusForegroundService.EXTRA_PLANNED_SEC, args.plannedSec)
+            putExtra(FocusForegroundService.EXTRA_GRACE_SEC, args.graceSec)
+            putExtra(FocusForegroundService.EXTRA_PAUSED_TOTAL_MS, args.pausedTotalMs)
+            putExtra(FocusForegroundService.EXTRA_IS_PAUSED, args.pausedAtMs != null)
+            putExtra(FocusForegroundService.EXTRA_PAUSED_AT_MS, args.pausedAtMs ?: 0L)
+            putExtra(FocusForegroundService.EXTRA_TAG_NAME, args.tagName)
+            putExtra(FocusForegroundService.EXTRA_CUE_MODE, args.cueMode)
+            putExtra(FocusForegroundService.EXTRA_CUE_FIRED, args.cueFired)
+        }
+    }
+}

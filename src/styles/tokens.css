@@ -1,0 +1,156 @@
+/*
+ * Semantic color tokens must remain the sole palette source for all components.
+ * Using raw hex values or pure #000 breaks light/dark contrast invariants.
+ * See ADR 2026-12-18-flowis-design-system.
+ */
+
+:root {
+  /* Programmatic Warm Neutral Ramp */
+  --neutral-50: #ffffff;
+  --neutral-100: #f9f8f6;
+  --neutral-150: #f1eee9;
+  --neutral-200: #ded9d2;
+  --neutral-300: #c2baaf;
+  --neutral-400: #a69b8d;
+  --neutral-500: #897c6c;
+  --neutral-600: #706557;
+  --neutral-700: #574e42;
+  --neutral-800: #3d372e;
+  --neutral-900: #231f1a;
+  --neutral-950: #181613;
+
+  /* Programmatic Flow Amber Ramp */
+  --flow-100: #fdf5ed;
+  --flow-200: #f4d6b8;
+  --flow-300: #eab785;
+  --flow-400: #dd9954;
+  --flow-500: #c97a2b;
+  --flow-600: #a86421;
+  --flow-700: #864f18;
+  --flow-800: #623910;
+  --flow-900: #3e2409;
+
+  /* Semantic Danger & Success Ramps */
+  --danger-100: #fcefee;
+  --danger-200: #f1c4c1;
+  --danger-400: #d7726b;
+  --danger-600: #aa3730;
+  --danger-700: #862923;
+  --danger-900: #3b100d;
+
+  --success-100: #f0faf4;
+  --success-200: #bce5cf;
+  --success-700: #286142;
+  --success-900: #133422;
+
+  /* Muted Tag Dot Swatches (decorative markers paired with text labels) */
+  --tag-stone: #897c6c;
+  --tag-amber: #c97a2b;
+  --tag-sage: #4a8b68;
+  --tag-slate: #5c768d;
+  --tag-clay: #b8685a;
+  --tag-plum: #7d6785;
+
+  /* Light Mode Semantic Aliases */
+  --surface: var(--neutral-100);
+  --surface-raised: var(--neutral-50);
+  --surface-sunken: var(--neutral-150);
+  --surface-scrim: rgba(35, 31, 26, 0.36);
+
+  --text: var(--neutral-900);
+  --text-secondary: var(--neutral-700);
+  --text-muted: var(--neutral-600);
+
+  --border: var(--neutral-200);
+  --border-strong: var(--neutral-300);
+
+  --accent: var(--neutral-900);
+  --accent-hover: var(--neutral-800);
+  --accent-subtle: var(--neutral-150);
+  --accent-fg: var(--neutral-100);
+
+  --flow-digits: var(--flow-600);
+  --flow-cta: var(--flow-600);
+  --flow-cta-hover: var(--flow-700);
+  --flow-cta-fg: var(--neutral-50);
+  --flow-subtle: var(--flow-100);
+  --flow-border: var(--flow-200);
+  --flow-fg: var(--flow-700);
+
+  --danger-subtle: var(--danger-100);
+  --danger-border: var(--danger-200);
+  --danger-fg: var(--danger-700);
+  --danger-cta: var(--danger-600);
+  --danger-cta-fg: var(--neutral-50);
+
+  --success-subtle: var(--success-100);
+  --success-border: var(--success-200);
+  --success-fg: var(--success-700);
+
+  --focus-ring: var(--neutral-800);
+  --disabled-bg: var(--neutral-150);
+  --disabled-fg: var(--neutral-400);
+
+  /* Elevation (Light: soft warm cast + crisp ambient shadow) */
+  --shadow-sm: 0 1px 2px rgba(35, 31, 26, 0.05), 0 1px 1px rgba(35, 31, 26, 0.04);
+  --shadow-md: 0 6px 18px rgba(35, 31, 26, 0.08), 0 2px 4px rgba(35, 31, 26, 0.04);
+  --shadow-lg: 0 16px 36px rgba(35, 31, 26, 0.14), 0 4px 10px rgba(35, 31, 26, 0.06);
+  --shadow-inset: inset 0 1px 2px rgba(35, 31, 26, 0.08);
+
+  /* Radii: strictly 12px / 16px / full pill */
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 9999px;
+
+  /* Motion & Layout */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --app-max-width: 480px;
+}
+
+[data-theme="dark"] {
+  --surface: var(--neutral-950);
+  --surface-raised: var(--neutral-900);
+  --surface-sunken: #2c2721;
+  --surface-scrim: rgba(12, 10, 8, 0.62);
+
+  --text: var(--neutral-100);
+  --text-secondary: var(--neutral-300);
+  --text-muted: var(--neutral-400);
+
+  --border: var(--neutral-800);
+  --border-strong: var(--neutral-700);
+
+  --accent: var(--neutral-100);
+  --accent-hover: var(--neutral-200);
+  --accent-subtle: #2c2721;
+  --accent-fg: var(--neutral-950);
+
+  --flow-digits: var(--flow-400);
+  --flow-cta: var(--flow-400);
+  --flow-cta-hover: var(--flow-300);
+  --flow-cta-fg: var(--neutral-950);
+  --flow-subtle: var(--flow-900);
+  --flow-border: var(--flow-700);
+  --flow-fg: var(--flow-200);
+
+  --danger-subtle: var(--danger-900);
+  --danger-border: var(--danger-700);
+  --danger-fg: var(--danger-200);
+  --danger-cta: var(--danger-400);
+  --danger-cta-fg: var(--neutral-950);
+
+  --success-subtle: var(--success-900);
+  --success-border: var(--success-700);
+  --success-fg: var(--success-200);
+
+  --focus-ring: var(--neutral-200);
+  --disabled-bg: #2c2721;
+  --disabled-fg: var(--neutral-600);
+
+  /* Dark mode expresses depth via raised surface + 1px warm border rather than heavy shadows */
+  --shadow-sm: none;
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.28);
+  --shadow-lg: 0 18px 40px rgba(0, 0, 0, 0.42);
+  --shadow-inset: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}

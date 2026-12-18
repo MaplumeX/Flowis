@@ -1,0 +1,101 @@
+export type TagColorKey = "stone" | "amber" | "sage" | "slate" | "clay" | "plum";
+
+export interface Tag {
+  id: string;
+  name: string;
+  colorKey: TagColorKey;
+  createdAtMs: number;
+}
+
+export type SessionStatus = "completed" | "overtime" | "early_ended";
+
+export interface FocusSession {
+  id: string;
+  tagId: string | null;
+  tagName: string | null;
+  tagColorKey: TagColorKey | null;
+  startedAtMs: number;
+  endedAtMs: number;
+  plannedSec: number;
+  actualFocusSec: number;
+  overtimeSec: number;
+  pausedSec: number;
+  status: SessionStatus;
+}
+
+export type ThemeMode = "system" | "light" | "dark";
+export type CueMode = "sound_vibrate" | "vibrate" | "silent";
+
+export interface AppSettings {
+  themeMode: ThemeMode;
+  graceSec: 0 | 15 | 30 | 60;
+  cueMode: CueMode;
+  keepScreenOn: boolean;
+  lastDurationMin: number;
+}
+
+export interface BackgroundReminderStatus {
+  supported: boolean;
+  notificationGranted: boolean;
+  batteryOptimizationIgnored: boolean;
+}
+
+export type TimerPhase =
+  | "idle"
+  | "focusing"
+  | "paused"
+  | "grace_overtime"
+  | "overtime";
+
+export interface TimerSnapshot {
+  phase: TimerPhase;
+  sessionId: string | null;
+  tagId: string | null;
+  startedAtMs: number | null;
+  plannedSec: number;
+  graceSec: number;
+  elapsedFocusSec: number;
+  remainingSec: number;
+  overtimeSec: number;
+  pausedSec: number;
+  pausedFromPhase: TimerPhase | null;
+  cueJustTriggered: boolean;
+}
+
+export interface FinishResult {
+  saved: boolean;
+  discardedShort: boolean;
+  session: FocusSession | null;
+}
+
+export interface HistorySummary {
+  todayFocusSec: number;
+  todayOvertimeSec: number;
+  todaySessions: number;
+  weekFocusSec: number;
+  weekOvertimeSec: number;
+  weekSessions: number;
+}
+
+export interface HistoryPayload {
+  summary: HistorySummary;
+  sessions: FocusSession[];
+}
+
+export const TAG_COLOR_KEYS: readonly TagColorKey[] = [
+  "stone",
+  "amber",
+  "sage",
+  "slate",
+  "clay",
+  "plum",
+];
+
+export const TAG_COLOR_VAR: Record<TagColorKey, string> = {
+  stone: "var(--tag-stone)",
+  amber: "var(--tag-amber)",
+  sage: "var(--tag-sage)",
+  slate: "var(--tag-slate)",
+  clay: "var(--tag-clay)",
+  plum: "var(--tag-plum)",
+};
