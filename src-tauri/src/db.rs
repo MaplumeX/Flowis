@@ -176,6 +176,8 @@ impl Database {
                         settings.last_duration_min = min.clamp(1, 120);
                     }
                 }
+                "focus_mode_enabled" => settings.focus_mode_enabled = v == "true",
+                "focus_mode_dnd" => settings.focus_mode_dnd = v == "true",
                 _ => {}
             }
         }
@@ -189,6 +191,8 @@ impl Database {
             cue_mode: settings.cue_mode.clone(),
             keep_screen_on: settings.keep_screen_on,
             last_duration_min: settings.last_duration_min.clamp(1, 120),
+            focus_mode_enabled: settings.focus_mode_enabled,
+            focus_mode_dnd: settings.focus_mode_dnd,
         };
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let pairs = [
@@ -205,6 +209,24 @@ impl Database {
                 .to_string(),
             ),
             ("last_duration_min", normalized.last_duration_min.to_string()),
+            (
+                "focus_mode_enabled",
+                if normalized.focus_mode_enabled {
+                    "true"
+                } else {
+                    "false"
+                }
+                .to_string(),
+            ),
+            (
+                "focus_mode_dnd",
+                if normalized.focus_mode_dnd {
+                    "true"
+                } else {
+                    "false"
+                }
+                .to_string(),
+            ),
         ];
         for (k, v) in pairs {
             conn.execute(

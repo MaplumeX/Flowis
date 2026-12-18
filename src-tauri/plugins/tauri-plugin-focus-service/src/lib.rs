@@ -63,6 +63,8 @@ pub struct BackgroundReminderStatus {
     pub supported: bool,
     pub notification_granted: bool,
     pub battery_optimization_ignored: bool,
+    #[serde(default)]
+    pub dnd_granted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +82,18 @@ pub struct SystemBarsPayload {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackInterceptPayload {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImmersiveModePayload {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusDndPayload {
     pub enabled: bool,
 }
 

@@ -43,6 +43,8 @@ export interface FocusBridge {
   performHaptic(kind: HapticKind): Promise<void>;
   setSystemBarsTheme(isDark: boolean): Promise<void>;
   setBackIntercept(enabled: boolean): Promise<void>;
+  setImmersiveMode(enabled: boolean): Promise<void>;
+  openDndSettings(): Promise<void>;
 }
 
 export function isTauriRuntime(): boolean {
@@ -92,6 +94,8 @@ function createTauriBridge(): FocusBridge {
     performHaptic: (kind) => invoke("perform_haptic", { kind }),
     setSystemBarsTheme: (isDark) => invoke("set_system_bars_theme", { isDark }),
     setBackIntercept: (enabled) => invoke("set_back_intercept", { enabled }),
+    setImmersiveMode: (enabled) => invoke("set_immersive_mode", { enabled }),
+    openDndSettings: () => invoke("open_dnd_settings"),
   };
 }
 
@@ -112,6 +116,7 @@ interface MockActive {
  */
 export function createMockBridge(options?: {
   empty?: boolean;
+  immersive?: boolean;
   now?: () => number;
   backgroundReminderStatus?: BackgroundReminderStatus;
 }): FocusBridge {
@@ -122,6 +127,7 @@ export function createMockBridge(options?: {
       supported: false,
       notificationGranted: true,
       batteryOptimizationIgnored: true,
+      dndGranted: false,
     };
 
   let settings: AppSettings = {
@@ -130,6 +136,8 @@ export function createMockBridge(options?: {
     cueMode: "sound_vibrate",
     keepScreenOn: false,
     lastDurationMin: 25,
+    focusModeEnabled: Boolean(options?.immersive),
+    focusModeDnd: false,
   };
 
   let tags: Tag[] = options?.empty
@@ -205,7 +213,18 @@ export function createMockBridge(options?: {
         },
       ];
 
-  let active: MockActive | null = null;
+  let active: MockActive | null = options?.immersive
+    ? {
+        sessionId: "mock-sess-immersive",
+        tagId: "tag-writing",
+        startedAtMs: baseNow - 342_000,
+        plannedSec: 1500,
+        graceSec: DEFAULT_GRACE_SEC,
+        pausedTotalMs: 0,
+        pausedAtMs: null,
+        cueFired: false,
+      }
+    : null;
   let seq = 100;
 
   function computeSnapshot(): TimerSnapshot {
@@ -500,6 +519,10 @@ export function createMockBridge(options?: {
     async performHaptic() {},
     async setSystemBarsTheme() {},
     async setBackIntercept() {},
+    async setImmersiveMode() {},
+    async openDndSettings() {
+      reminderStatus.dndGranted = true;
+    },
   };
 }
 
@@ -511,7 +534,10 @@ export function getFocusBridge(): FocusBridge {
       cachedBridge = createTauriBridge();
     } else {
       const override = getPreviewStateOverride();
-      cachedBridge = createMockBridge({ empty: override === "empty" });
+      cachedBridge = createMockBridge({
+        empty: override === "empty",
+        immersive: override === "immersive",
+      });
     }
   }
   return cachedBridge;

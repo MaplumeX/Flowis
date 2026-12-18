@@ -38,12 +38,15 @@ export interface AppSettings {
   cueMode: CueMode;
   keepScreenOn: boolean;
   lastDurationMin: number;
+  focusModeEnabled: boolean;
+  focusModeDnd: boolean;
 }
 
 export interface BackgroundReminderStatus {
   supported: boolean;
   notificationGranted: boolean;
   batteryOptimizationIgnored: boolean;
+  dndGranted: boolean;
 }
 
 export type TimerPhase =

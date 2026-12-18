@@ -96,6 +96,45 @@ function SegmentedControl<T extends string | number>({
   );
 }
 
+function SettingSwitch({
+  checked,
+  label,
+  disabled = false,
+  onToggle,
+}: {
+  checked: boolean;
+  label: string;
+  disabled?: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onToggle}
+      className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors duration-200 disabled:opacity-50 ${
+        checked ? "bg-accent" : "bg-border-strong"
+      }`}
+    >
+      <motion.span
+        initial={false}
+        animate={{ x: checked ? 24 : 0 }}
+        transition={CONTROL_SPRING}
+        className="h-6 w-6 rounded-full transition-colors duration-200"
+        style={{
+          backgroundColor: checked
+            ? "var(--accent-fg)"
+            : "var(--switch-thumb-off)",
+          boxShadow: "var(--shadow-sm)",
+        }}
+      />
+    </button>
+  );
+}
+
 // Promoted from SettingsSheet to a full-screen Android secondary destination with grouped
 // elevated cards and spring-animated controls.
 // See ADR 2026-12-18-android-native-interaction-and-motion.
@@ -373,6 +412,69 @@ export function SettingsView({
               />
             </fieldset>
           </div>
+
+          <div className="flex items-center justify-between gap-4 p-4">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-text">专注模式</p>
+              <p className="mt-0.5 text-xs text-text-muted">
+                开始专注时自动隐藏顶栏与系统栏进入沉浸全屏，心流加时持续生效至手动结束。
+              </p>
+            </div>
+            <SettingSwitch
+              checked={settings.focusModeEnabled}
+              label="专注模式"
+              disabled={saving}
+              onToggle={() =>
+                void updateField("focusModeEnabled", !settings.focusModeEnabled)
+              }
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-4 p-4">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-text">联动系统免打扰</p>
+              <p className="mt-0.5 text-xs text-text-muted">
+                {reminderStatus?.supported
+                  ? reminderStatus.dndGranted
+                    ? settings.focusModeEnabled
+                      ? "专注模式期间自动启用系统优先免打扰，结束后精准还原原状态。"
+                      : "开启上方「专注模式」后生效，结束专注时自动还原原免打扰状态。"
+                    : "授予免打扰访问权限后，专注模式可自动屏蔽外界通知横幅并保留闹钟与紧急来电。"
+                  : "系统免打扰仅在 Android 端可用，当前设备将使用纯沉浸全屏。"}
+              </p>
+            </div>
+            {reminderStatus?.supported ? (
+              reminderStatus.dndGranted ? (
+                <SettingSwitch
+                  checked={settings.focusModeDnd}
+                  label="联动系统免打扰"
+                  disabled={saving}
+                  onToggle={() =>
+                    void updateField("focusModeDnd", !settings.focusModeDnd)
+                  }
+                />
+              ) : (
+                <motion.button
+                  type="button"
+                  whileTap={SNAPPY_TAP}
+                  onClick={() => {
+                    hapticTap(bridge);
+                    void bridge
+                      .openDndSettings()
+                      .then(() => refreshReminderStatus());
+                  }}
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-0.5 rounded-full bg-accent px-3.5 text-xs font-medium text-accent-fg transition-opacity duration-150 hover:opacity-90"
+                >
+                  去授权
+                  <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </motion.button>
+              )
+            ) : (
+              <span className="shrink-0 text-xs font-medium text-text-muted">
+                仅 Android
+              </span>
+            )}
+          </div>
         </div>
       </section>
 
@@ -390,32 +492,14 @@ export function SettingsView({
                 默认允许熄屏省电并由后台服务保活，开启后适合立在桌边查看时间。
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={settings.keepScreenOn}
-              aria-label="专注时保持屏幕常亮"
+            <SettingSwitch
+              checked={settings.keepScreenOn}
+              label="专注时保持屏幕常亮"
               disabled={saving}
-              onClick={() =>
+              onToggle={() =>
                 void updateField("keepScreenOn", !settings.keepScreenOn)
               }
-              className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors duration-200 ${
-                settings.keepScreenOn ? "bg-accent" : "bg-border-strong"
-              }`}
-            >
-              <motion.span
-                initial={false}
-                animate={{ x: settings.keepScreenOn ? 24 : 0 }}
-                transition={CONTROL_SPRING}
-                className="h-6 w-6 rounded-full transition-colors duration-200"
-                style={{
-                  backgroundColor: settings.keepScreenOn
-                    ? "var(--accent-fg)"
-                    : "var(--switch-thumb-off)",
-                  boxShadow: "var(--shadow-sm)",
-                }}
-              />
-            </button>
+            />
           </div>
 
           {/* Android background & notification reliability */}

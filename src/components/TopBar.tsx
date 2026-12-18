@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { ArrowLeft, Bookmark, History, Settings } from "lucide-react";
+import { ArrowLeft, Bookmark, History, Maximize2, Settings } from "lucide-react";
 import { SNAPPY_TAP } from "../lib/motion";
 
 export type AppRoute = "timer" | "matters" | "history" | "settings";
@@ -7,6 +7,8 @@ export type AppRoute = "timer" | "matters" | "history" | "settings";
 interface TopBarProps {
   view: AppRoute;
   receded?: boolean;
+  activeFocus?: boolean;
+  onEnterImmersive?: () => void;
   onBack?: () => void;
   onNavigateMatters?: () => void;
   onNavigateHistory?: () => void;
@@ -16,6 +18,8 @@ interface TopBarProps {
 export function TopBar({
   view,
   receded = false,
+  activeFocus = false,
+  onEnterImmersive,
   onBack,
   onNavigateMatters,
   onNavigateHistory,
@@ -73,44 +77,59 @@ export function TopBar({
         </span>
       </div>
 
-      <div
-        className="flex items-center gap-1 transition-[opacity,transform] duration-250"
-        style={{
-          opacity: receded ? 0.35 : 1,
-          transform: receded ? "translateY(-2px)" : "translateY(0)",
-        }}
-      >
-        <motion.button
-          type="button"
-          whileTap={SNAPPY_TAP}
-          onClick={onNavigateMatters}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
-          aria-label="管理专注事项"
-        >
-          <Bookmark className="h-[16px] w-[16px]" strokeWidth={1.75} />
-          <span>事项</span>
-        </motion.button>
+      <div className="flex items-center gap-1">
+        {activeFocus && onEnterImmersive && (
+          <motion.button
+            type="button"
+            whileTap={SNAPPY_TAP}
+            onClick={onEnterImmersive}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+            aria-label="进入专注模式全屏"
+            title="进入专注模式全屏"
+          >
+            <Maximize2 className="h-[17px] w-[17px]" strokeWidth={1.75} />
+          </motion.button>
+        )}
 
-        <motion.button
-          type="button"
-          whileTap={SNAPPY_TAP}
-          onClick={onNavigateHistory}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
-          aria-label="查看专注记录"
+        <div
+          className="flex items-center gap-1 transition-[opacity,transform] duration-250"
+          style={{
+            opacity: receded ? 0.35 : 1,
+            transform: receded ? "translateY(-2px)" : "translateY(0)",
+          }}
         >
-          <History className="h-[16px] w-[16px]" strokeWidth={1.75} />
-          <span>记录</span>
-        </motion.button>
+          <motion.button
+            type="button"
+            whileTap={SNAPPY_TAP}
+            onClick={onNavigateMatters}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+            aria-label="管理专注事项"
+          >
+            <Bookmark className="h-[16px] w-[16px]" strokeWidth={1.75} />
+            <span>事项</span>
+          </motion.button>
 
-        <motion.button
-          type="button"
-          whileTap={SNAPPY_TAP}
-          onClick={onNavigateSettings}
-          className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
-          aria-label="打开设置"
-        >
-          <Settings className="h-[19px] w-[19px]" strokeWidth={1.75} />
-        </motion.button>
+          <motion.button
+            type="button"
+            whileTap={SNAPPY_TAP}
+            onClick={onNavigateHistory}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+            aria-label="查看专注记录"
+          >
+            <History className="h-[16px] w-[16px]" strokeWidth={1.75} />
+            <span>记录</span>
+          </motion.button>
+
+          <motion.button
+            type="button"
+            whileTap={SNAPPY_TAP}
+            onClick={onNavigateSettings}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+            aria-label="打开设置"
+          >
+            <Settings className="h-[19px] w-[19px]" strokeWidth={1.75} />
+          </motion.button>
+        </div>
       </div>
     </header>
   );

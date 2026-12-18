@@ -45,6 +45,8 @@ pub fn run() {
             commands::perform_haptic,
             commands::set_system_bars_theme,
             commands::set_back_intercept,
+            commands::set_immersive_mode,
+            commands::open_dnd_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Flowis application");
