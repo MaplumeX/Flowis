@@ -11,6 +11,7 @@ src-tauri/gen/android/app/build/
 src-tauri/gen/android/.gradle/
 src-tauri/gen/android/local.properties
 src-tauri/gen/android/.idea/
+src-tauri/plugins/*/android/build/
 *.apk
 *.aab
 *.keystore
