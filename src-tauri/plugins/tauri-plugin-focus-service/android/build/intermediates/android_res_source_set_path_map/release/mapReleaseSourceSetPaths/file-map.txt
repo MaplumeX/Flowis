@@ -1,9 +1,0 @@
-com.flowis.focusservice.tauri-plugin-focus-service-pngs-0 /home/maplume/.t3/worktrees/Flowis/t3-2fdf1979-21170efc7a7b1019/src-tauri/plugins/tauri-plugin-focus-service/android/build/generated/res/pngs/release
-com.flowis.focusservice.tauri-plugin-focus-service-updated_navigation_xml-1 /home/maplume/.t3/worktrees/Flowis/t3-2fdf1979-21170efc7a7b1019/src-tauri/plugins/tauri-plugin-focus-service/android/build/generated/updated_navigation_xml/release
-com.flowis.focusservice.tauri-plugin-focus-service-mergeReleaseResources-2 /home/maplume/.t3/worktrees/Flowis/t3-2fdf1979-21170efc7a7b1019/src-tauri/plugins/tauri-plugin-focus-service/android/build/intermediates/incremental/release/mergeReleaseResources/merged.dir
-com.flowis.focusservice.tauri-plugin-focus-service-mergeReleaseResources-3 /home/maplume/.t3/worktrees/Flowis/t3-2fdf1979-21170efc7a7b1019/src-tauri/plugins/tauri-plugin-focus-service/android/build/intermediates/incremental/release/mergeReleaseResources/stripped.dir
-com.flowis.focusservice.tauri-plugin-focus-service-release-4 /home/maplume/.t3/worktrees/Flowis/t3-2fdf1979-21170efc7a7b1019/src-tauri/plugins/tauri-plugin-focus-service/android/build/intermediates/merged_res/release/mergeReleaseResources
-com.flowis.focusservice.tauri-plugin-focus-service-release-5 /home/maplume/.t3/worktrees/Flowis/t3-2fdf1979-21170efc7a7b1019/src-tauri/plugins/tauri-plugin-focus-service/android/build/intermediates/packaged_res/release/packageReleaseResources
-com.flowis.focusservice.tauri-plugin-focus-service-main-6 /home/maplume/.t3/worktrees/Flowis/t3-2fdf1979-21170efc7a7b1019/src-tauri/plugins/tauri-plugin-focus-service/android/src/main/res
-com.flowis.focusservice.tauri-plugin-focus-service-release-7 /home/maplume/.t3/worktrees/Flowis/t3-2fdf1979-21170efc7a7b1019/src-tauri/plugins/tauri-plugin-focus-service/android/src/release/res
-gradleHome-0 /home/maplume/.gradle
