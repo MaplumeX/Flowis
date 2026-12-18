@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertCircle, Pause, Play, Square } from "lucide-react";
+import { AlertCircle, Flag, Pause, Play } from "lucide-react";
 import { DurationRuler } from "../components/DurationRuler";
 import { FinishConfirmSheet } from "../components/FinishConfirmSheet";
 import { PostFinishToast } from "../components/PostFinishToast";
@@ -116,11 +116,9 @@ export function TimerView({
         ? isOvertime
           ? "paused-overtime"
           : "paused"
-        : isOvertime || isGrace
-          ? isOvertime
-            ? "overtime"
-            : "grace"
-          : "focusing";
+        : isOvertime
+          ? "running-overtime"
+          : "running";
 
   return (
     <div className="flex flex-1 flex-col justify-between pt-3 pb-4">
@@ -233,12 +231,14 @@ export function TimerView({
                 exit="exit"
                 className="text-center text-xs text-text-muted"
               >
-                {isOvertime
-                  ? "保持专注节奏，准备好了再点击结束"
-                  : isGrace
-                    ? "未操作将在缓冲结束后自动切入心流正向计时"
-                    : isPaused
-                      ? "暂停时段不会计入有效专注时长"
+                {isPaused
+                  ? isGrace
+                    ? "缓冲期内结束仍记为按时完成"
+                    : "暂停时段不会计入有效专注时长"
+                  : isOvertime
+                    ? "保持专注节奏，准备好了可先暂停再结束"
+                    : isGrace
+                      ? "未操作将在缓冲结束后自动切入心流正向计时"
                       : "可随时点击上方标签补充或更换分类"}
               </motion.div>
             )}
@@ -286,7 +286,7 @@ export function TimerView({
                   onClick={handleRequestFinish}
                   className="inline-flex h-[50px] items-center justify-center gap-1.5 rounded-full border border-border-strong bg-surface-raised px-6 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-50"
                 >
-                  <Square className="h-4 w-4" strokeWidth={1.75} />
+                  <Flag className="h-4 w-4" strokeWidth={1.75} />
                   <span>结束</span>
                 </motion.button>
                 <motion.button
@@ -308,64 +308,25 @@ export function TimerView({
                   <span>继续专注</span>
                 </motion.button>
               </>
-            ) : isOvertime || isGrace ? (
-              <>
-                <motion.button
-                  type="button"
-                  disabled={busyAction}
-                  whileTap={SNAPPY_TAP}
-                  onClick={() => {
-                    hapticTap();
-                    void onPause();
-                  }}
-                  className="inline-flex h-[50px] items-center justify-center gap-1.5 rounded-full border border-border-strong bg-surface-raised px-5 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-50"
-                >
-                  <Pause className="h-4 w-4" strokeWidth={1.75} />
-                  <span>暂停</span>
-                </motion.button>
-                <motion.button
-                  type="button"
-                  disabled={busyAction}
-                  whileTap={SNAPPY_TAP}
-                  onClick={handleRequestFinish}
-                  className={`inline-flex h-[50px] min-w-[172px] items-center justify-center gap-2 rounded-full px-7 text-base font-semibold transition-colors duration-150 disabled:opacity-50 ${
-                    isOvertime
-                      ? "bg-flow-cta text-flow-cta-fg hover:bg-flow-cta-hover"
-                      : "bg-accent text-accent-fg hover:bg-accent-hover"
-                  }`}
-                  style={{ boxShadow: "var(--shadow-sm)" }}
-                >
-                  <Square className="h-4 w-4 fill-current" strokeWidth={1.75} />
-                  <span>结束专注</span>
-                </motion.button>
-              </>
             ) : (
-              <>
-                <motion.button
-                  type="button"
-                  disabled={busyAction}
-                  whileTap={SNAPPY_TAP}
-                  onClick={() => {
-                    hapticTap();
-                    void onPause();
-                  }}
-                  className="inline-flex h-[50px] min-w-[136px] items-center justify-center gap-2 rounded-full border border-border-strong bg-surface-raised px-6 text-sm font-semibold text-text transition-colors duration-150 hover:bg-accent-subtle disabled:opacity-50"
-                  style={{ boxShadow: "var(--shadow-sm)" }}
-                >
-                  <Pause className="h-4 w-4" strokeWidth={2} />
-                  <span>暂停</span>
-                </motion.button>
-                <motion.button
-                  type="button"
-                  disabled={busyAction}
-                  whileTap={SNAPPY_TAP}
-                  onClick={handleRequestFinish}
-                  className="inline-flex h-[50px] items-center justify-center gap-1.5 rounded-full px-5 text-sm font-medium text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-50"
-                >
-                  <Square className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>结束</span>
-                </motion.button>
-              </>
+              <motion.button
+                type="button"
+                disabled={busyAction}
+                whileTap={SNAPPY_TAP}
+                onClick={() => {
+                  hapticTap();
+                  void onPause();
+                }}
+                className={`inline-flex h-[50px] min-w-[164px] items-center justify-center gap-2 rounded-full border bg-surface-raised px-7 text-sm font-semibold transition-colors duration-150 disabled:opacity-50 ${
+                  isOvertime
+                    ? "border-flow-border text-flow-fg hover:bg-flow-subtle"
+                    : "border-border-strong text-text hover:bg-accent-subtle"
+                }`}
+                style={{ boxShadow: "var(--shadow-sm)" }}
+              >
+                <Pause className="h-4 w-4" strokeWidth={2} />
+                <span>暂停</span>
+              </motion.button>
             )}
           </motion.div>
         </AnimatePresence>

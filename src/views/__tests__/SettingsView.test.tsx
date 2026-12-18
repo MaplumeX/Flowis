@@ -97,8 +97,72 @@ describe("SettingsView", () => {
     await waitFor(() => {
       expect(onSave).toHaveBeenCalledWith({
         ...DEFAULT_SETTINGS,
+        themeMode: "dark",
         keepScreenOn: true,
       });
     });
+  });
+
+  it("lets the user type a custom grace window in seconds with default 30s", async () => {
+    const bridge = createMockBridge();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={DEFAULT_SETTINGS}
+        onSave={onSave}
+      />
+    );
+
+    // Preset segmented buttons should no longer exist
+    expect(screen.queryByRole("button", { name: "15 秒" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "60 秒" })).not.toBeInTheDocument();
+
+    const input = screen.getByLabelText("到点缓冲窗口（秒）") as HTMLInputElement;
+    expect(input.value).toBe("30");
+
+    // Non-digits are stripped and custom value saves on blur
+    fireEvent.change(input, { target: { value: "45秒" } });
+    expect(input.value).toBe("45");
+    fireEvent.blur(input);
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        ...DEFAULT_SETTINGS,
+        graceSec: 45,
+      });
+    });
+
+    // Supports setting 0 seconds via Enter key
+    fireEvent.change(input, { target: { value: "0" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        ...DEFAULT_SETTINGS,
+        graceSec: 0,
+      });
+    });
+
+    // Empty input on blur restores current saved value without calling onSave again
+    const callsBeforeEmpty = onSave.mock.calls.length;
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.blur(input);
+    expect(input.value).toBe("0");
+    expect(onSave).toHaveBeenCalledTimes(callsBeforeEmpty);
+
+    // Values above max (3600s) show warning and clamp on blur
+    fireEvent.change(input, { target: { value: "5000" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("3600");
+    fireEvent.blur(input);
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        ...DEFAULT_SETTINGS,
+        graceSec: 3600,
+      });
+    });
+    expect(input.value).toBe("3600");
   });
 });

@@ -27,9 +27,12 @@ export type ThemeMode = "system" | "light" | "dark";
 export type CueMode = "sound_vibrate" | "vibrate" | "silent";
 export type HapticKind = "tick" | "tap" | "confirm" | "heavy";
 
+export const DEFAULT_GRACE_SEC = 30;
+export const MAX_GRACE_SEC = 3600;
+
 export interface AppSettings {
   themeMode: ThemeMode;
-  graceSec: 0 | 15 | 30 | 60;
+  graceSec: number;
   cueMode: CueMode;
   keepScreenOn: boolean;
   lastDurationMin: number;
