@@ -229,7 +229,7 @@ class FocusForegroundService : Service() {
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_stat_flowis)
             .setContentTitle(title)
             .setContentText(body)
             .setOngoing(true)
@@ -496,7 +496,7 @@ class FocusForegroundService : Service() {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val tagSuffix = tagName?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
             val notification = NotificationCompat.Builder(context, CUE_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setSmallIcon(R.drawable.ic_stat_flowis)
                 .setContentTitle("专注目标已达成$tagSuffix")
                 .setContentText("轻触结束，或继续保持心流")
                 .setAutoCancel(true)
