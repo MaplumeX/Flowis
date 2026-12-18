@@ -113,7 +113,9 @@ export function StatsTrendChart({
           <span className="inline-flex items-center gap-1.5">
             <span
               className="h-2.5 w-2.5 rounded-[3px]"
-              style={{ backgroundColor: "var(--flow-cta)" }}
+              // Uses --flow-digits rather than --flow-cta so light-mode bars keep >= 4.5:1 contrast on white cards.
+              // See ADR 2026-12-19-graphite-lime-color-system.
+              style={{ backgroundColor: "var(--flow-digits)" }}
               aria-hidden="true"
             />
             超时心流
@@ -170,7 +172,7 @@ export function StatsTrendChart({
             <Bar
               dataKey="overtimeMin"
               stackId="focus"
-              fill="var(--flow-cta)"
+              fill="var(--flow-digits)"
               radius={[3, 3, 0, 0]}
               maxBarSize={28}
               isAnimationActive={!prefersReducedMotion}

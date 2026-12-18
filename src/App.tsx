@@ -186,7 +186,7 @@ export default function App() {
             animate={{ opacity: topIndex > 0 ? 1 : 0 }}
             transition={topIndex > 0 ? DECK_PUSH_TRANSITION : DECK_POP_TRANSITION}
             className="pointer-events-none absolute inset-0 z-30"
-            style={{ backgroundColor: "rgba(24, 22, 19, 0.14)" }}
+            style={{ backgroundColor: "var(--surface-deck-dim)" }}
           />
         </motion.div>
 
@@ -270,7 +270,7 @@ export default function App() {
                     isCovered ? DECK_PUSH_TRANSITION : DECK_POP_TRANSITION
                   }
                   className="pointer-events-none absolute inset-0 z-30"
-                  style={{ backgroundColor: "rgba(24, 22, 19, 0.14)" }}
+                  style={{ backgroundColor: "var(--surface-deck-dim)" }}
                 />
               </motion.div>
             );
