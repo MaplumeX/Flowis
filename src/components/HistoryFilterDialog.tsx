@@ -92,7 +92,6 @@ export function HistoryFilterDialog({
       open={open}
       onClose={onClose}
       title="筛选记录"
-      subtitle="按时间范围、状态或备注关键词查找"
       footer={
         <div className="flex items-center justify-between gap-2">
           <motion.button

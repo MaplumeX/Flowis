@@ -13,7 +13,6 @@ interface SessionTimelineProps {
   sessions: FocusSession[];
   loading: boolean;
   hasMore?: boolean;
-  totalCount?: number;
   loadingMore?: boolean;
   loadMoreError?: string | null;
   onSelectSession: (session: FocusSession) => void;
@@ -24,7 +23,6 @@ export function SessionTimeline({
   sessions,
   loading,
   hasMore = false,
-  totalCount,
   loadingMore = false,
   loadMoreError = null,
   onSelectSession,
@@ -199,10 +197,6 @@ export function SessionTimeline({
             {loadingMore ? "加载中…" : "加载更多"}
           </motion.button>
         </div>
-      ) : totalCount !== undefined && totalCount > 0 && sessions.length >= totalCount ? (
-        <p className="tabular-digits text-center text-xs text-text-muted">
-          已显示全部 {totalCount} 条记录
-        </p>
       ) : null}
     </div>
   );

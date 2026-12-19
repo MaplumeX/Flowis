@@ -46,7 +46,6 @@ export function MatterPickerDialog({
       open={open}
       onClose={onClose}
       title={title}
-      subtitle="事项仅用于事后归类，不选也可直接开始"
       maxHeightClassName="max-h-[72dvh]"
       headerAction={
         <motion.button
@@ -88,9 +87,6 @@ export function MatterPickerDialog({
           <div className="mt-2 flex flex-col items-center rounded-md bg-surface-sunken px-4 py-5 text-center">
             <p className="text-sm font-medium text-text-secondary">
               还没有进行中的事项
-            </p>
-            <p className="mt-1 text-xs text-text-muted">
-              前往事项管理页新建常用事项，方便开始前快速归类。
             </p>
             <motion.button
               type="button"

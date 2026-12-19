@@ -152,8 +152,8 @@ describe("TimerDisplay grace countdown", () => {
     );
 
     expect(screen.getByRole("timer")).toHaveTextContent("00:00");
-    expect(screen.getByText("正计时模式")).toBeInTheDocument();
-    expect(screen.getByText("不设目标时长，结束时记录实际专注")).toBeInTheDocument();
+    expect(screen.queryByText("正计时模式")).not.toBeInTheDocument();
+    expect(screen.queryByText("不设目标时长，结束时记录实际专注")).not.toBeInTheDocument();
     idleRender.unmount();
 
     const { container } = render(

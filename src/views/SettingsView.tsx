@@ -425,7 +425,7 @@ export function SettingsView({
                   到点缓冲窗口
                 </label>
                 <p id={graceHintId} className="mt-1 text-xs text-text-muted">
-                  倒计时归零后，此窗口内结束记为按时完成；默认 {DEFAULT_GRACE_SEC} 秒，设为 0 则直接进入心流。
+                  归零后此窗口内结束记为按时完成，0 为直接进入心流
                 </p>
               </div>
               <div
@@ -487,7 +487,7 @@ export function SettingsView({
                   快捷时长
                 </label>
                 <p id={quickHintId} className="mt-1 text-xs text-text-muted">
-                  标尺下方快捷按钮，支持 1–{MAX_QUICK_DURATIONS} 个（{MIN_DURATION_MIN}–{MAX_DURATION_MIN} 分钟），自动升序。
+                  1–{MAX_QUICK_DURATIONS} 个，{MIN_DURATION_MIN}–{MAX_DURATION_MIN} 分钟
                 </p>
               </div>
               {!isQuickDefault && (
@@ -624,7 +624,7 @@ export function SettingsView({
             <div className="min-w-0">
               <p className="text-sm font-medium text-text">专注模式</p>
               <p className="mt-0.5 text-xs text-text-muted">
-                开始专注时自动隐藏顶栏与系统栏进入沉浸全屏，心流加时持续生效至手动结束。
+                开始专注时自动进入沉浸全屏
               </p>
             </div>
             <SettingSwitch
@@ -695,9 +695,6 @@ export function SettingsView({
           <div className="flex items-center justify-between gap-4 p-4">
             <div className="min-w-0">
               <p className="text-sm font-medium text-text">专注时保持屏幕常亮</p>
-              <p className="mt-0.5 text-xs text-text-muted">
-                默认允许熄屏省电并由后台服务保活，开启后适合立在桌边查看时间。
-              </p>
             </div>
             <SettingSwitch
               checked={settings.keepScreenOn}
@@ -713,9 +710,6 @@ export function SettingsView({
           {reminderStatus?.supported && (
             <div className="p-4">
               <p className="text-sm font-medium text-text">熄屏与后台提醒保障</p>
-              <p className="mt-1 text-xs text-text-muted">
-                允许后台无限制运行与系统通知，避免锁屏后系统冻结计时或拦截到点提醒。
-              </p>
 
               <div className="mt-3 divide-y divide-border rounded-md bg-surface-sunken">
                 <div className="flex items-center justify-between gap-3 px-3.5 py-3">
@@ -821,9 +815,11 @@ export function SettingsView({
             >
               <div className="min-w-0">
                 <p className="text-sm font-medium text-text">关于 Flowis</p>
-                <p className="mt-0.5 text-xs text-text-muted">
-                  {hasUpdate ? "发现新版本，点击查看与更新" : "版本信息、更新与项目链接"}
-                </p>
+                {hasUpdate && (
+                  <p className="mt-0.5 text-xs text-text-muted">
+                    发现新版本，点击查看与更新
+                  </p>
+                )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {hasUpdate && (

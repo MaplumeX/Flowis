@@ -40,7 +40,7 @@ describe("SessionFormDialog", () => {
       />
     );
 
-    const noteInput = screen.getByLabelText("备注（可选）");
+    const noteInput = screen.getByLabelText("备注");
     fireEvent.change(noteInput, { target: { value: "a".repeat(201) } });
     fireEvent.click(screen.getByRole("button", { name: "保存记录" }));
     expect(screen.getByRole("alert")).toHaveTextContent("200");
@@ -103,7 +103,7 @@ describe("SessionFormDialog", () => {
     expect(screen.getByText("暂停 2m")).toBeInTheDocument();
 
     // Edit note only -> neither newStartedAtMs nor newDurationMin sent
-    fireEvent.change(screen.getByLabelText("备注（可选）"), {
+    fireEvent.change(screen.getByLabelText("备注"), {
       target: { value: "定稿并提交评审" },
     });
     fireEvent.click(screen.getByRole("button", { name: "保存修改" }));

@@ -158,19 +158,11 @@ export function TimerDisplay({
               <span className="text-xs font-medium tracking-wide text-text-muted">
                 正计时中
               </span>
-            ) : isCountUp && isIdle ? (
-              <span className="text-xs font-medium tracking-wide text-text-muted">
-                正计时模式
-              </span>
-            ) : !isIdle ? (
+            ) : !isIdle && !isCountUp ? (
               <span className="text-xs font-medium tracking-wide text-text-muted">
                 专注中 · 目标 {Math.round(snapshot.plannedSec / 60)} 分钟
               </span>
-            ) : (
-              <span className="text-xs font-medium tracking-wide text-text-muted">
-                滑动下方标尺设定时长
-              </span>
-            )}
+            ) : null}
           </motion.div>
         </AnimatePresence>
       </div>
@@ -254,20 +246,7 @@ export function TimerDisplay({
                     : `已专注 ${formatCompactDuration(snapshot.elapsedFocusSec)}`}
               </p>
             </motion.div>
-          ) : (
-            <motion.span
-              key={isCountUp ? "idle-hint-count-up" : "idle-hint"}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.2, ease: EMPHASIZED_DECEL }}
-              className="text-xs text-text-muted"
-            >
-              {isCountUp
-                ? "不设目标时长，结束时记录实际专注"
-                : "到点轻提醒，不操作自动延续正向计时"}
-            </motion.span>
-          )}
+          ) : null}
         </AnimatePresence>
       </div>
     </div>

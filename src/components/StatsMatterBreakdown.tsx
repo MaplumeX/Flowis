@@ -36,10 +36,7 @@ export function StatsMatterBreakdown({
 
   return (
     <section aria-label="事项分布" className="surface-card p-5">
-      <div className="flex items-baseline justify-between gap-2">
-        <h2 className="text-sm font-semibold text-text">事项分布</h2>
-        <span className="text-xs text-text-muted">点击查看记录</span>
-      </div>
+      <h2 className="text-sm font-semibold text-text">事项分布</h2>
 
       <div className="mt-3 flex flex-col gap-1">
         {items.map((item) => {

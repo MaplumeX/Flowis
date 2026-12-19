@@ -330,9 +330,6 @@ export function AboutView({
             {/* Ready to install / reopen installer */}
             {status === "ready" && (
               <div className="mt-4 flex flex-col gap-2">
-                <p className="text-xs leading-relaxed text-text-secondary">
-                  校验已通过。若未自动弹出系统安装界面，可点击下方按钮重新拉起。
-                </p>
                 <motion.button
                   type="button"
                   whileTap={SNAPPY_TAP}
@@ -435,11 +432,11 @@ export function AboutView({
           项目与反馈
         </h2>
         <div className="surface-card flex flex-col divide-y divide-border">
-          {[
+          {([
             { label: "GitHub 仓库", sub: "MaplumeX/Flowis", url: REPO_URL },
-            { label: "问题反馈", sub: "提交 Bug 或功能建议", url: ISSUES_URL },
-            { label: "历史版本", sub: "查看所有 GitHub Releases", url: RELEASES_URL },
-          ].map((item) => (
+            { label: "问题反馈", url: ISSUES_URL },
+            { label: "历史版本", url: RELEASES_URL },
+          ] as Array<{ label: string; sub?: string; url: string }>).map((item) => (
             <button
               key={item.url}
               type="button"
@@ -451,9 +448,11 @@ export function AboutView({
             >
               <div className="min-w-0">
                 <p className="text-sm font-medium text-text">{item.label}</p>
-                <p className="mt-0.5 truncate text-xs text-text-muted">
-                  {item.sub}
-                </p>
+                {item.sub && (
+                  <p className="mt-0.5 truncate text-xs text-text-muted">
+                    {item.sub}
+                  </p>
+                )}
               </div>
               <ExternalLink
                 className="h-4 w-4 shrink-0 text-text-muted"

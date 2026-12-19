@@ -33,6 +33,9 @@ export function SummaryCard({
     );
   }
 
+  const hasAnyOvertime =
+    summary.todayOvertimeSec > 0 || summary.weekOvertimeSec > 0;
+
   return (
     <section aria-label="今日与本周专注统计" className="surface-card overflow-hidden">
       <div className="grid grid-cols-2 divide-x divide-border p-5">
@@ -47,16 +50,16 @@ export function SummaryCard({
               {summary.todaySessions} 次
             </span>
           </div>
-          <div className="mt-2 flex min-h-[20px] items-center">
-            {summary.todayOvertimeSec > 0 ? (
-              <span className="tabular-digits inline-flex items-center gap-1 text-xs font-medium text-flow-fg">
-                <Sparkles className="h-3 w-3 shrink-0" strokeWidth={2} />
-                <span>含心流 +{formatCompactDuration(summary.todayOvertimeSec)}</span>
-              </span>
-            ) : (
-              <span className="text-xs text-text-muted">尚无超时心流</span>
-            )}
-          </div>
+          {hasAnyOvertime && (
+            <div className="mt-2 flex min-h-[20px] items-center">
+              {summary.todayOvertimeSec > 0 && (
+                <span className="tabular-digits inline-flex items-center gap-1 text-xs font-medium text-flow-fg">
+                  <Sparkles className="h-3 w-3 shrink-0" strokeWidth={2} />
+                  <span>含心流 +{formatCompactDuration(summary.todayOvertimeSec)}</span>
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* This week */}
@@ -70,16 +73,16 @@ export function SummaryCard({
               {summary.weekSessions} 次
             </span>
           </div>
-          <div className="mt-2 flex min-h-[20px] items-center">
-            {summary.weekOvertimeSec > 0 ? (
-              <span className="tabular-digits inline-flex items-center gap-1 text-xs font-medium text-flow-fg">
-                <Sparkles className="h-3 w-3 shrink-0" strokeWidth={2} />
-                <span>含心流 +{formatCompactDuration(summary.weekOvertimeSec)}</span>
-              </span>
-            ) : (
-              <span className="text-xs text-text-muted">按计划完成为主</span>
-            )}
-          </div>
+          {hasAnyOvertime && (
+            <div className="mt-2 flex min-h-[20px] items-center">
+              {summary.weekOvertimeSec > 0 && (
+                <span className="tabular-digits inline-flex items-center gap-1 text-xs font-medium text-flow-fg">
+                  <Sparkles className="h-3 w-3 shrink-0" strokeWidth={2} />
+                  <span>含心流 +{formatCompactDuration(summary.weekOvertimeSec)}</span>
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -88,13 +91,10 @@ export function SummaryCard({
           type="button"
           whileTap={SNAPPY_TAP}
           onClick={onOpenStats}
-          className="flex min-h-[44px] w-full items-center justify-between border-t border-border px-5 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-sunken/60 hover:text-text"
+          className="flex min-h-[44px] w-full items-center justify-between border-t border-border px-5 text-xs font-semibold text-text transition-colors duration-150 hover:bg-surface-sunken/60"
         >
-          <span>查看趋势、事项分布与连胜</span>
-          <span className="inline-flex items-center gap-0.5 font-semibold text-text">
-            统计
-            <ChevronRight className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-          </span>
+          <span>专注统计</span>
+          <ChevronRight className="h-3.5 w-3.5 text-text-muted" strokeWidth={2} aria-hidden="true" />
         </motion.button>
       )}
     </section>

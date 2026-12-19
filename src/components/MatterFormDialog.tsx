@@ -91,7 +91,6 @@ export function MatterFormDialog({
       onClose={onClose}
       dismissDisabled={submitting}
       title={mode === "create" ? "新建事项" : "编辑事项"}
-      subtitle="用于给专注时段做轻量归类，最多 24 个字符"
       footer={
         <div className="flex items-center justify-end gap-2">
           <motion.button

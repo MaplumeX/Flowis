@@ -93,13 +93,11 @@ export function StatsOverviewCard({
             </span>
           </div>
 
-          {stats.totalOvertimeSec > 0 ? (
+          {stats.totalOvertimeSec > 0 && (
             <span className="tabular-digits inline-flex items-center gap-1 rounded-full bg-flow-subtle px-2.5 py-1 text-xs font-medium text-flow-fg">
               <Sparkles className="h-3 w-3 shrink-0" strokeWidth={2} />
               <span>含心流 +{formatCompactDuration(stats.totalOvertimeSec)}</span>
             </span>
-          ) : (
-            <span className="text-xs text-text-muted">尚无超时心流</span>
           )}
         </div>
 
