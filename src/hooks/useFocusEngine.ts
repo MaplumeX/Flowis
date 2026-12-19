@@ -32,6 +32,12 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
 };
 
+const THEME_COLORS: Record<"light" | "dark", string> = {
+  light: "#f4f5f6",
+  dark: "#14171a",
+};
+let themeSwitchEpoch = 0;
+
 function applyThemeToDocument(mode: ThemeMode): "light" | "dark" {
   const prefersDark =
     typeof window !== "undefined" &&
@@ -40,7 +46,36 @@ function applyThemeToDocument(mode: ThemeMode): "light" | "dark" {
   const resolved: "light" | "dark" =
     mode === "system" ? (prefersDark ? "dark" : "light") : mode;
   if (typeof document !== "undefined") {
-    document.documentElement.dataset.theme = resolved;
+    const root = document.documentElement;
+    const prev = root.dataset.theme;
+    const changed = Boolean(prev) && prev !== resolved;
+    if (changed) {
+      // Suppress 150ms utility color transitions during the atomic theme swap frame.
+      // See ADR 2026-12-19-unified-light-dark-design-language.
+      root.dataset.themeSwitching = "true";
+    }
+    root.dataset.theme = resolved;
+    const themeColor = THEME_COLORS[resolved];
+    document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+      meta.setAttribute("content", themeColor);
+    });
+    if (changed) {
+      const epoch = ++themeSwitchEpoch;
+      if (
+        typeof window !== "undefined" &&
+        typeof window.requestAnimationFrame === "function"
+      ) {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            if (epoch === themeSwitchEpoch) {
+              delete root.dataset.themeSwitching;
+            }
+          });
+        });
+      } else {
+        delete root.dataset.themeSwitching;
+      }
+    }
   }
   return resolved;
 }

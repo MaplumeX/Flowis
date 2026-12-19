@@ -109,7 +109,7 @@ export function AboutView({
         <img
           src="/favicon.svg"
           alt="Flowis 图标"
-          className="h-16 w-16 rounded-2xl"
+          className="h-16 w-16 rounded-2xl border border-border"
           style={{ boxShadow: "var(--shadow-sm)" }}
         />
         <h2 className="mt-4 text-xl font-semibold tracking-tight text-text">

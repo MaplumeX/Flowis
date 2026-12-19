@@ -164,6 +164,7 @@ input {
 }
 
 .app-screen-pushed {
+  border-left: 1px solid var(--border);
   box-shadow: var(--shadow-deck-edge);
 }
 
@@ -180,38 +181,35 @@ input {
 }
 
 @layer components {
+  /*
+   * Keep 1px hairline borders present in both light and dark modes so theme switches never
+   * cause a 2px border-box layout shift or split the two themes into shadow vs wireframe styles.
+   * See ADR 2026-12-19-unified-light-dark-design-language.
+   */
   .surface-card {
     background-color: var(--surface-raised);
+    border: 1px solid var(--border);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-sm);
   }
 
-  [data-theme="dark"] .surface-card {
-    border: 1px solid var(--border);
-  }
-
   .sheet-panel {
     background-color: var(--surface-raised);
+    border-top: 1px solid var(--border);
+    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
     border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
     box-shadow: var(--shadow-lg);
   }
 
-  [data-theme="dark"] .sheet-panel {
-    border-top: 1px solid var(--border);
-    border-left: 1px solid var(--border);
-    border-right: 1px solid var(--border);
-  }
-
   .dialog-panel {
     background-color: var(--surface-raised);
+    border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-lg);
   }
 
-  [data-theme="dark"] .dialog-panel {
-    border: 1px solid var(--border);
-  }
-
+  /* Inverted Snackbars stay borderless in both modes to avoid ringing light dark-mode toasts. */
   .snackbar-panel {
     background-color: var(--snackbar-bg);
     color: var(--snackbar-fg);
@@ -219,13 +217,16 @@ input {
     box-shadow: var(--shadow-md);
   }
 
-  [data-theme="dark"] .snackbar-panel {
-    border: 1px solid var(--border);
-  }
-
   .snackbar-action:hover {
     background-color: color-mix(in srgb, var(--snackbar-fg) 12%, transparent);
   }
+}
+
+/* Suppress 150ms utility color transitions during the atomic theme swap frame. */
+[data-theme-switching="true"] *,
+[data-theme-switching="true"] *::before,
+[data-theme-switching="true"] *::after {
+  transition-duration: 0ms !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

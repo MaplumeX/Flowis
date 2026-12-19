@@ -317,7 +317,7 @@ export function MattersView({
           aria-label="空事项状态"
           className="flex flex-1 flex-col items-center justify-center px-4 py-16 text-center"
         >
-          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-surface-sunken text-text-muted">
+          <div className="flex h-14 w-14 items-center justify-center rounded-full border border-border bg-accent-subtle text-text-muted">
             <Bookmark className="h-7 w-7" strokeWidth={1.5} aria-hidden="true" />
           </div>
           <h2 className="mt-5 text-lg font-semibold text-text">

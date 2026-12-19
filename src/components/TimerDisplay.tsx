@@ -32,9 +32,9 @@ export function TimerDisplay({
         aria-busy="true"
         aria-label="加载计时状态"
       >
-        <div className="h-6 w-24 animate-pulse rounded-full bg-surface-sunken" />
-        <div className="mt-5 h-[68px] w-48 animate-pulse rounded-md bg-surface-sunken" />
-        <div className="mt-5 h-1 w-40 animate-pulse rounded-full bg-surface-sunken" />
+        <div className="h-6 w-24 animate-pulse rounded-full bg-accent-subtle" />
+        <div className="mt-5 h-[68px] w-48 animate-pulse rounded-md bg-accent-subtle" />
+        <div className="mt-5 h-1 w-40 animate-pulse rounded-full bg-accent-subtle" />
       </div>
     );
   }
@@ -121,7 +121,7 @@ export function TimerDisplay({
             className="flex items-center justify-center"
           >
             {isPaused ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-sunken px-3 py-1 text-xs font-medium text-text-secondary">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-subtle px-3 py-1 text-xs font-medium text-text-secondary">
                 <Pause className="h-3.5 w-3.5" strokeWidth={2} />
                 <span>
                   {isOvertime ? (
@@ -215,7 +215,7 @@ export function TimerDisplay({
               className="flex flex-col items-center gap-2"
             >
               <div
-                className={`h-[3px] overflow-hidden rounded-full bg-surface-sunken ${
+                className={`h-[3px] overflow-hidden rounded-full bg-accent-subtle ${
                   immersive ? "w-52" : "w-44"
                 }`}
               >
