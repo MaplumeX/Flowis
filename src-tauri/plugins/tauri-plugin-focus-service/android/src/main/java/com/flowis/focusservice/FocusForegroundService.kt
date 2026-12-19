@@ -223,7 +223,7 @@ class FocusForegroundService : Service() {
                 "专注中$tagSuffix" to "剩余 ${formatClock(plannedSec - elapsedSec)}"
             }
             inGraceWindow -> {
-                "已达目标$tagSuffix" to "缓冲剩余 ${formatGraceClock(graceRemainingSec)} · 暂停可按时结束"
+                "已达目标$tagSuffix" to "缓冲剩余 ${formatGraceClock(graceRemainingSec)} · 打开可按时结束"
             }
             else -> {
                 "心流延续$tagSuffix" to "心流 +${formatClock(elapsedSec - plannedSec)}"

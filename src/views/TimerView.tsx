@@ -171,7 +171,9 @@ export function TimerView({
           : "paused"
         : isOvertime
           ? "running-overtime"
-          : "running";
+          : isGrace
+            ? "running-grace"
+            : "running";
 
   return (
     <div
@@ -455,6 +457,19 @@ export function TimerView({
                   <span>继续专注</span>
                 </motion.button>
               </>
+            ) : isGrace ? (
+              <motion.button
+                type="button"
+                tabIndex={showControls ? 0 : -1}
+                disabled={busyAction}
+                whileTap={SNAPPY_TAP}
+                onClick={handleRequestFinish}
+                className="inline-flex h-[50px] min-w-[164px] items-center justify-center gap-2 rounded-full border border-flow-border bg-surface-raised px-7 text-sm font-semibold text-flow-fg transition-colors duration-150 hover:bg-flow-subtle disabled:opacity-50"
+                style={{ boxShadow: "var(--shadow-sm)" }}
+              >
+                <Flag className="h-4 w-4" strokeWidth={1.75} />
+                <span>结束</span>
+              </motion.button>
             ) : (
               <motion.button
                 type="button"
