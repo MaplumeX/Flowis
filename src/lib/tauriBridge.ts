@@ -32,6 +32,7 @@ import type { InstallLaunchResult, UpdateCheckResult } from "./updater";
 export interface FocusBridge {
   getTimerSnapshot(): Promise<TimerSnapshot>;
   startFocus(plannedMin: number, tagId: string | null): Promise<TimerSnapshot>;
+  startCountUp(tagId: string | null): Promise<TimerSnapshot>;
   pauseFocus(): Promise<TimerSnapshot>;
   resumeFocus(): Promise<TimerSnapshot>;
   finishFocus(): Promise<FinishResult>;
@@ -98,6 +99,7 @@ function createTauriBridge(): FocusBridge {
     getTimerSnapshot: () => invoke("get_timer_snapshot"),
     startFocus: (plannedMin, tagId) =>
       invoke("start_focus", { plannedMin, tagId }),
+    startCountUp: (tagId) => invoke("start_count_up", { tagId }),
     pauseFocus: () => invoke("pause_focus"),
     resumeFocus: () => invoke("resume_focus"),
     finishFocus: () => invoke("finish_focus"),
@@ -198,6 +200,7 @@ export function createMockBridge(options?: {
     cueMode: "sound_vibrate",
     keepScreenOn: false,
     lastDurationMin: 25,
+    lastTimerMode: "countdown",
     quickDurationsMin: [...DEFAULT_QUICK_DURATIONS_MIN],
     focusModeEnabled: Boolean(options?.immersive),
     focusModeDnd: false,
@@ -422,6 +425,7 @@ export function createMockBridge(options?: {
       const plannedSec = settings.lastDurationMin * 60;
       return {
         phase: "idle",
+        timerMode: settings.lastTimerMode,
         sessionId: null,
         tagId: null,
         startedAtMs: null,
@@ -436,6 +440,7 @@ export function createMockBridge(options?: {
       };
     }
 
+    const isCountUp = active.plannedSec === 0;
     const now = nowFn();
     const refMs = active.pausedAtMs ?? now;
     const rawSpan = Math.max(0, refMs - active.startedAtMs);
@@ -445,7 +450,7 @@ export function createMockBridge(options?: {
     const pausedSec = Math.floor((active.pausedTotalMs + curPause) / 1000);
 
     let basePhase: TimerPhase;
-    if (elapsedSec < active.plannedSec) {
+    if (isCountUp || elapsedSec < active.plannedSec) {
       basePhase = "focusing";
     } else if (
       active.graceSec > 0 &&
@@ -457,7 +462,12 @@ export function createMockBridge(options?: {
     }
 
     let cueJustTriggered = false;
-    if (active.pausedAtMs === null && elapsedSec >= active.plannedSec && !active.cueFired) {
+    if (
+      !isCountUp &&
+      active.pausedAtMs === null &&
+      elapsedSec >= active.plannedSec &&
+      !active.cueFired
+    ) {
       active.cueFired = true;
       cueJustTriggered = true;
     }
@@ -466,14 +476,15 @@ export function createMockBridge(options?: {
 
     return {
       phase,
+      timerMode: isCountUp ? "count_up" : "countdown",
       sessionId: active.sessionId,
       tagId: active.tagId,
       startedAtMs: active.startedAtMs,
       plannedSec: active.plannedSec,
       graceSec: active.graceSec,
       elapsedFocusSec: elapsedSec,
-      remainingSec: Math.max(0, active.plannedSec - elapsedSec),
-      overtimeSec: Math.max(0, elapsedSec - active.plannedSec),
+      remainingSec: isCountUp ? 0 : Math.max(0, active.plannedSec - elapsedSec),
+      overtimeSec: isCountUp ? 0 : Math.max(0, elapsedSec - active.plannedSec),
       pausedSec,
       pausedFromPhase: phase === "paused" ? basePhase : null,
       cueJustTriggered,
@@ -495,13 +506,31 @@ export function createMockBridge(options?: {
     },
     async startFocus(plannedMin, tagId) {
       const clamped = Math.max(1, Math.min(120, Math.round(plannedMin)));
-      settings = { ...settings, lastDurationMin: clamped };
+      settings = {
+        ...settings,
+        lastDurationMin: clamped,
+        lastTimerMode: "countdown",
+      };
       active = {
         sessionId: `mock-sess-${++seq}`,
         tagId,
         startedAtMs: nowFn(),
         plannedSec: clamped * 60,
         graceSec: settings.graceSec,
+        pausedTotalMs: 0,
+        pausedAtMs: null,
+        cueFired: false,
+      };
+      return computeSnapshot();
+    },
+    async startCountUp(tagId) {
+      settings = { ...settings, lastTimerMode: "count_up" };
+      active = {
+        sessionId: `mock-sess-${++seq}`,
+        tagId,
+        startedAtMs: nowFn(),
+        plannedSec: 0,
+        graceSec: 0,
         pausedTotalMs: 0,
         pausedAtMs: null,
         cueFired: false,
@@ -534,16 +563,19 @@ export function createMockBridge(options?: {
         return { saved: false, discardedShort: true, session: null };
       }
 
+      const isCountUp = rec.plannedSec === 0;
       let actualFocusSec = snap.elapsedFocusSec;
       let overtimeSec = 0;
-      let status: SessionStatus = "early_ended";
-      if (basePhase === "grace_overtime") {
-        actualFocusSec = rec.plannedSec;
-        overtimeSec = 0;
-        status = "completed";
-      } else if (basePhase === "overtime") {
-        overtimeSec = Math.max(0, snap.elapsedFocusSec - rec.plannedSec);
-        status = overtimeSec > 0 ? "overtime" : "completed";
+      let status: SessionStatus = isCountUp ? "completed" : "early_ended";
+      if (!isCountUp) {
+        if (basePhase === "grace_overtime") {
+          actualFocusSec = rec.plannedSec;
+          overtimeSec = 0;
+          status = "completed";
+        } else if (basePhase === "overtime") {
+          overtimeSec = Math.max(0, snap.elapsedFocusSec - rec.plannedSec);
+          status = overtimeSec > 0 ? "overtime" : "completed";
+        }
       }
 
       const created = hydrateSession({
@@ -1087,6 +1119,7 @@ export function createMockBridge(options?: {
         : [...DEFAULT_QUICK_DURATIONS_MIN];
       settings = {
         ...next,
+        lastTimerMode: next.lastTimerMode === "count_up" ? "count_up" : "countdown",
         graceSec: normalizedGrace,
         quickDurationsMin: normalizedQuickDurations,
       };

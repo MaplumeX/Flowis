@@ -353,4 +353,63 @@ describe("createMockBridge state machine parity", () => {
     await bridge.createManualSession(base + 105 * 60_000, 10, null, null);
     await expect(bridge.restoreSession(target)).rejects.toThrow("重叠");
   });
+
+  it("supports open-ended count-up sessions, <60s discard, stats aggregation, and lastTimerMode persistence", async () => {
+    let clock = 1_700_000_000_000;
+    const bridge = createMockBridge({ empty: true, now: () => clock });
+    const tag = await bridge.createTag("自由阅读", "sage");
+
+    // Default idle mode is countdown
+    expect((await bridge.getTimerSnapshot()).timerMode).toBe("countdown");
+
+    // Short count-up (< 60s) discards without saving
+    const shortStart = await bridge.startCountUp(tag.id);
+    expect(shortStart.phase).toBe("focusing");
+    expect(shortStart.timerMode).toBe("count_up");
+    expect(shortStart.plannedSec).toBe(0);
+    expect(shortStart.remainingSec).toBe(0);
+    expect(shortStart.overtimeSec).toBe(0);
+    expect(shortStart.cueJustTriggered).toBe(false);
+    expect((await bridge.getSettings()).lastTimerMode).toBe("count_up");
+
+    clock += 40_000;
+    const shortFinish = await bridge.finishFocus();
+    expect(shortFinish.saved).toBe(false);
+    expect(shortFinish.discardedShort).toBe(true);
+    expect((await bridge.getTimerSnapshot()).timerMode).toBe("count_up");
+
+    // Long count-up (>= 60m) with pause excluded, never triggers cue/grace/overtime
+    await bridge.startCountUp(tag.id);
+    clock += 1800_000;
+    await bridge.pauseFocus();
+    clock += 600_000;
+    await bridge.resumeFocus();
+    clock += 2400_000; // total active focus = 4200s (70m)
+
+    const running = await bridge.getTimerSnapshot();
+    expect(running.phase).toBe("focusing");
+    expect(running.timerMode).toBe("count_up");
+    expect(running.elapsedFocusSec).toBe(4200);
+    expect(running.pausedSec).toBe(600);
+    expect(running.overtimeSec).toBe(0);
+    expect(running.cueJustTriggered).toBe(false);
+
+    const saved = await bridge.finishFocus();
+    expect(saved.saved).toBe(true);
+    expect(saved.session?.status).toBe("completed");
+    expect(saved.session?.plannedSec).toBe(0);
+    expect(saved.session?.actualFocusSec).toBe(4200);
+    expect(saved.session?.overtimeSec).toBe(0);
+
+    const period = buildStatsPeriod("week", 0, new Date(clock));
+    const stats = await bridge.getStats(period.query);
+    expect(stats.totalFocusSec).toBe(4200);
+    expect(stats.totalOvertimeSec).toBe(0);
+    expect(stats.statusBreakdown.completedCount).toBe(1);
+    expect(stats.statusBreakdown.completedFocusSec).toBe(4200);
+
+    // Switching back to countdown updates lastTimerMode
+    await bridge.startFocus(25, null);
+    expect((await bridge.getSettings()).lastTimerMode).toBe("countdown");
+  });
 });

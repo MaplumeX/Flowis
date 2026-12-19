@@ -99,6 +99,17 @@ class FocusForegroundService : Service() {
                     return START_NOT_STICKY
                 }
 
+                if (plannedSec <= 0L) {
+                    Log.w(TAG, "Ignoring cue alarm for count-up session=$alarmStartedAtMs")
+                    if (!running) {
+                        startForegroundCompat(buildNotification())
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                    return START_STICKY
+                }
+
                 cueFired = true
                 startForegroundCompat(buildNotification())
                 Log.i(TAG, "AlarmClock woke foreground service for session=$alarmStartedAtMs cueMode=$alarmCueMode")
@@ -167,7 +178,9 @@ class FocusForegroundService : Service() {
     }
 
     private fun syncExactAlarm() {
-        if (isPaused || cueFired || lastFiredSessionStartedAtMs == startedAtMs) {
+        // Count-up sessions (plannedSec <= 0L) are open-ended and must never schedule end cues.
+        // See ADR 2026-12-19-count-up-timer-mode.
+        if (plannedSec <= 0L || isPaused || cueFired || lastFiredSessionStartedAtMs == startedAtMs) {
             cancelExactAlarm(this)
             return
         }
@@ -201,16 +214,24 @@ class FocusForegroundService : Service() {
         val effectiveMs = max(0L, rawSpan - pausedTotalMs)
         val elapsedSec = effectiveMs / 1000L
 
-        if (!isPaused && elapsedSec >= plannedSec && !cueFired) {
+        val isCountUp = plannedSec <= 0L
+        if (!isCountUp && !isPaused && elapsedSec >= plannedSec && !cueFired) {
             cueFired = true
             cancelExactAlarm(this)
             fireCueOnce(this, cueMode, startedAtMs, tagName)
         }
 
         val tagSuffix = tagName?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
-        val inGraceWindow = graceSec > 0L && elapsedSec >= plannedSec && elapsedSec < plannedSec + graceSec
+        val inGraceWindow =
+            !isCountUp && graceSec > 0L && elapsedSec >= plannedSec && elapsedSec < plannedSec + graceSec
         val graceRemainingSec = max(0L, plannedSec + graceSec - elapsedSec)
         val (title, body) = when {
+            isCountUp && isPaused -> {
+                "Flowis$tagSuffix" to "已暂停 · 已专注 ${formatClock(elapsedSec)}"
+            }
+            isCountUp -> {
+                "正计时$tagSuffix" to "已专注 ${formatClock(elapsedSec)}"
+            }
             isPaused -> {
                 val label = when {
                     elapsedSec < plannedSec -> "已暂停 · 剩余 ${formatClock(plannedSec - elapsedSec)}"

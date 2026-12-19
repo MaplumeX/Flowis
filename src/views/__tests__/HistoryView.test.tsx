@@ -304,4 +304,27 @@ describe("HistoryView", () => {
       expect(screen.getByText("已显示全部 55 条记录")).toBeInTheDocument();
     });
   });
+
+  it("renders 正计时 instead of 目标 0m for count-up sessions in the timeline", async () => {
+    let clock = new Date(2026, 11, 19, 10, 0, 0).getTime();
+    const bridge = createMockBridge({ empty: true, now: () => clock });
+    await bridge.startCountUp(null);
+    clock += 32 * 60_000;
+    await bridge.finishFocus();
+
+    render(
+      <HistoryView
+        bridge={bridge}
+        tags={[]}
+        previewStateOverride={null}
+        onOpenMatters={vi.fn()}
+        onGoToTimer={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("10:00 – 10:32 · 正计时")).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/目标 0m/)).not.toBeInTheDocument();
+  });
 });

@@ -4,7 +4,8 @@ use uuid::Uuid;
 
 use crate::db::{Database, DbError};
 use crate::models::{
-    ActiveSessionRecord, FinishResult, FocusSession, SessionStatus, TimerPhase, TimerSnapshot,
+    ActiveSessionRecord, FinishResult, FocusSession, SessionStatus, TimerMode, TimerPhase,
+    TimerSnapshot,
 };
 
 pub const MIN_SAVABLE_FOCUS_SEC: u64 = 60;
@@ -31,7 +32,9 @@ fn compute_metrics(rec: &ActiveSessionRecord, now_ms: i64) -> (u64, u64, TimerPh
         .unwrap_or(0);
     let paused_sec = ((rec.paused_total_ms + current_pause_ms).max(0) / 1000) as u64;
 
-    let base_phase = if elapsed_sec < rec.planned_sec {
+    // Count-up sessions encode planned_sec = 0 so both tables stay migration-free and
+    // never enter grace/overtime phases. See ADR 2026-12-19-count-up-timer-mode.
+    let base_phase = if rec.planned_sec == 0 || elapsed_sec < rec.planned_sec {
         TimerPhase::Focusing
     } else if rec.grace_sec > 0 && elapsed_sec < rec.planned_sec.saturating_add(rec.grace_sec) {
         TimerPhase::GraceOvertime
@@ -56,6 +59,7 @@ impl FocusEngine {
         let Some(mut rec) = db.load_active_session()? else {
             return Ok(TimerSnapshot {
                 phase: TimerPhase::Idle,
+                timer_mode: settings.last_timer_mode,
                 session_id: None,
                 tag_id: None,
                 started_at_ms: None,
@@ -70,18 +74,31 @@ impl FocusEngine {
             });
         };
 
+        let is_count_up = rec.planned_sec == 0;
         let (elapsed_sec, paused_sec, phase, base_phase) = compute_metrics(&rec, now_ms);
 
-        // Fire the single end-of-countdown cue once when crossing planned_sec.
+        // Fire the single end-of-countdown cue once when crossing planned_sec (countdown only).
         let mut cue_just_triggered = false;
-        if rec.paused_at_ms.is_none() && elapsed_sec >= rec.planned_sec && !rec.cue_fired {
+        if !is_count_up
+            && rec.paused_at_ms.is_none()
+            && elapsed_sec >= rec.planned_sec
+            && !rec.cue_fired
+        {
             rec.cue_fired = true;
             cue_just_triggered = true;
             db.save_active_session(&rec)?;
         }
 
-        let remaining_sec = rec.planned_sec.saturating_sub(elapsed_sec);
-        let overtime_sec = elapsed_sec.saturating_sub(rec.planned_sec);
+        let remaining_sec = if is_count_up {
+            0
+        } else {
+            rec.planned_sec.saturating_sub(elapsed_sec)
+        };
+        let overtime_sec = if is_count_up {
+            0
+        } else {
+            elapsed_sec.saturating_sub(rec.planned_sec)
+        };
         let paused_from_phase = if phase == TimerPhase::Paused {
             Some(base_phase)
         } else {
@@ -90,6 +107,11 @@ impl FocusEngine {
 
         Ok(TimerSnapshot {
             phase,
+            timer_mode: if is_count_up {
+                TimerMode::CountUp
+            } else {
+                TimerMode::Countdown
+            },
             session_id: Some(rec.session_id),
             tag_id: rec.tag_id,
             started_at_ms: Some(rec.started_at_ms),
@@ -113,6 +135,7 @@ impl FocusEngine {
         let clamped_min = planned_min.clamp(1, 120);
         let settings = db.get_settings()?;
         db.set_last_duration_min(clamped_min)?;
+        db.set_last_timer_mode(TimerMode::Countdown)?;
 
         let rec = ActiveSessionRecord {
             session_id: Uuid::new_v4().to_string(),
@@ -120,6 +143,29 @@ impl FocusEngine {
             started_at_ms: now_ms,
             planned_sec: (clamped_min as u64) * 60,
             grace_sec: settings.grace_sec,
+            paused_total_ms: 0,
+            paused_at_ms: None,
+            cue_fired: false,
+        };
+        db.save_active_session(&rec)?;
+        Self::snapshot(db, now_ms)
+    }
+
+    pub fn start_count_up(
+        db: &Database,
+        tag_id: Option<String>,
+        now_ms: i64,
+    ) -> Result<TimerSnapshot, DbError> {
+        db.set_last_timer_mode(TimerMode::CountUp)?;
+
+        // planned_sec = 0 encodes an open-ended count-up session without adding SQLite columns.
+        // See ADR 2026-12-19-count-up-timer-mode.
+        let rec = ActiveSessionRecord {
+            session_id: Uuid::new_v4().to_string(),
+            tag_id,
+            started_at_ms: now_ms,
+            planned_sec: 0,
+            grace_sec: 0,
             paused_total_ms: 0,
             paused_at_ms: None,
             cue_fired: false,
@@ -185,20 +231,27 @@ impl FocusEngine {
             });
         }
 
-        let (actual_focus_sec, overtime_sec, status) = match base_phase {
-            TimerPhase::Focusing => (elapsed_sec, 0, SessionStatus::EarlyEnded),
-            // Finishing inside the grace window records standard completion without artificial overtime.
-            TimerPhase::GraceOvertime => (rec.planned_sec, 0, SessionStatus::Completed),
-            TimerPhase::Overtime => {
-                let overtime = elapsed_sec.saturating_sub(rec.planned_sec);
-                let st = if overtime > 0 {
-                    SessionStatus::Overtime
-                } else {
-                    SessionStatus::Completed
-                };
-                (elapsed_sec, overtime, st)
+        let is_count_up = rec.planned_sec == 0;
+        let (actual_focus_sec, overtime_sec, status) = if is_count_up {
+            (elapsed_sec, 0, SessionStatus::Completed)
+        } else {
+            match base_phase {
+                TimerPhase::Focusing => (elapsed_sec, 0, SessionStatus::EarlyEnded),
+                // Finishing inside the grace window records standard completion without artificial overtime.
+                TimerPhase::GraceOvertime => (rec.planned_sec, 0, SessionStatus::Completed),
+                TimerPhase::Overtime => {
+                    let overtime = elapsed_sec.saturating_sub(rec.planned_sec);
+                    let st = if overtime > 0 {
+                        SessionStatus::Overtime
+                    } else {
+                        SessionStatus::Completed
+                    };
+                    (elapsed_sec, overtime, st)
+                }
+                TimerPhase::Idle | TimerPhase::Paused => {
+                    (elapsed_sec, 0, SessionStatus::EarlyEnded)
+                }
             }
-            TimerPhase::Idle | TimerPhase::Paused => (elapsed_sec, 0, SessionStatus::EarlyEnded),
         };
 
         let new_session = FocusSession {
@@ -391,6 +444,7 @@ mod tests {
                 cue_mode: CueMode::Vibrate,
                 keep_screen_on: true,
                 last_duration_min: 45,
+                last_timer_mode: TimerMode::CountUp,
                 quick_durations_min: vec![10, 25, 50],
                 focus_mode_enabled: true,
                 focus_mode_dnd: true,
@@ -596,5 +650,118 @@ mod tests {
         )
         .unwrap();
         assert_eq!(legacy.quick_durations_min, vec![15, 25, 45, 60]);
+    }
+
+    #[test]
+    fn count_up_lifecycle_pause_cold_restart_and_short_discard() {
+        let db = Database::open_in_memory().unwrap();
+        let tag = db.create_tag("文献阅读", Some("sage"), T0).unwrap();
+
+        // Default idle mode is countdown
+        let initial = FocusEngine::snapshot(&db, T0).unwrap();
+        assert_eq!(initial.phase, TimerPhase::Idle);
+        assert_eq!(initial.timer_mode, TimerMode::Countdown);
+
+        // Start count-up and discard under 60s
+        let started = FocusEngine::start_count_up(&db, Some(tag.id.clone()), T0).unwrap();
+        assert_eq!(started.phase, TimerPhase::Focusing);
+        assert_eq!(started.timer_mode, TimerMode::CountUp);
+        assert_eq!(started.planned_sec, 0);
+        assert_eq!(started.grace_sec, 0);
+        assert_eq!(started.remaining_sec, 0);
+        assert_eq!(started.overtime_sec, 0);
+        assert!(!started.cue_just_triggered);
+        assert_eq!(
+            db.get_settings().unwrap().last_timer_mode,
+            TimerMode::CountUp
+        );
+
+        let discarded = FocusEngine::finish(&db, T0 + 45_000).unwrap();
+        assert!(!discarded.saved);
+        assert!(discarded.discarded_short);
+        assert!(discarded.session.is_none());
+
+        // Idle remembers last_timer_mode = CountUp
+        let idle_after = FocusEngine::snapshot(&db, T0 + 46_000).unwrap();
+        assert_eq!(idle_after.phase, TimerPhase::Idle);
+        assert_eq!(idle_after.timer_mode, TimerMode::CountUp);
+
+        // Run past 60m with a pause excluded; never triggers cue/grace/overtime
+        FocusEngine::start_count_up(&db, Some(tag.id.clone()), T0 + 100_000).unwrap();
+        let paused = FocusEngine::pause(&db, T0 + 100_000 + 1_800_000).unwrap();
+        assert_eq!(paused.phase, TimerPhase::Paused);
+        assert_eq!(paused.timer_mode, TimerMode::CountUp);
+        assert_eq!(paused.paused_from_phase, Some(TimerPhase::Focusing));
+        assert_eq!(paused.elapsed_focus_sec, 1800);
+
+        let resumed = FocusEngine::resume(&db, T0 + 100_000 + 2_400_000).unwrap();
+        assert_eq!(resumed.phase, TimerPhase::Focusing);
+        assert_eq!(resumed.elapsed_focus_sec, 1800);
+        assert_eq!(resumed.paused_sec, 600);
+
+        // Cold restart recovery at 75m elapsed active focus
+        let recovered = FocusEngine::snapshot(&db, T0 + 100_000 + 5_100_000).unwrap();
+        assert_eq!(recovered.phase, TimerPhase::Focusing);
+        assert_eq!(recovered.timer_mode, TimerMode::CountUp);
+        assert_eq!(recovered.elapsed_focus_sec, 4500);
+        assert_eq!(recovered.remaining_sec, 0);
+        assert_eq!(recovered.overtime_sec, 0);
+        assert!(!recovered.cue_just_triggered);
+
+        // Finish saves as Completed with planned_sec = 0 and overtime_sec = 0
+        let finished = FocusEngine::finish(&db, T0 + 100_000 + 5_100_000).unwrap();
+        assert!(finished.saved);
+        assert!(!finished.discarded_short);
+        let session = finished.session.unwrap();
+        assert_eq!(session.status, SessionStatus::Completed);
+        assert_eq!(session.planned_sec, 0);
+        assert_eq!(session.actual_focus_sec, 4500);
+        assert_eq!(session.overtime_sec, 0);
+        assert_eq!(session.paused_sec, 600);
+
+        // History and stats aggregate count-up cleanly into regular focus & completed bucket
+        let history = db
+            .get_history(&crate::models::HistoryQuery {
+                today_start_ms: T0 - 1000,
+                week_start_ms: T0 - 1000,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(history.sessions.len(), 1);
+        assert_eq!(history.sessions[0].planned_sec, 0);
+        assert_eq!(history.summary.today_focus_sec, 4500);
+        assert_eq!(history.summary.today_overtime_sec, 0);
+
+        let stats = db
+            .get_stats(&crate::models::StatsQuery {
+                range_start_ms: T0 - 1000,
+                range_end_ms: T0 + 86_400_000,
+                bucket_starts_ms: vec![T0 - 1000],
+                today_start_ms: T0 - 1000,
+                tz_offset_min: 0,
+            })
+            .unwrap();
+        assert_eq!(stats.total_focus_sec, 4500);
+        assert_eq!(stats.total_overtime_sec, 0);
+        assert_eq!(stats.trend_buckets[0].planned_focus_sec, 4500);
+        assert_eq!(stats.trend_buckets[0].overtime_sec, 0);
+        assert_eq!(stats.status_breakdown.completed_count, 1);
+        assert_eq!(stats.status_breakdown.completed_focus_sec, 4500);
+        assert_eq!(stats.streak.current_streak_days, 1);
+
+        // Starting a countdown flips last_timer_mode back to Countdown
+        let countdown = FocusEngine::start(&db, 25, None, T0 + 6_000_000).unwrap();
+        assert_eq!(countdown.timer_mode, TimerMode::Countdown);
+        assert_eq!(
+            db.get_settings().unwrap().last_timer_mode,
+            TimerMode::Countdown
+        );
+
+        // Legacy JSON without lastTimerMode defaults cleanly to Countdown
+        let legacy: AppSettings = serde_json::from_str(
+            r#"{"themeMode":"dark","graceSec":30,"cueMode":"silent","keepScreenOn":true,"lastDurationMin":45}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.last_timer_mode, TimerMode::Countdown);
     }
 }

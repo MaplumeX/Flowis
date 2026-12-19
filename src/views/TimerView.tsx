@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import {
   BellOff,
   Flag,
@@ -15,20 +15,26 @@ import { MatterPickerDialog } from "../components/MatterPickerDialog";
 import { TagPill } from "../components/TagPill";
 import { TimerDisplay } from "../components/TimerDisplay";
 import { hapticConfirm, hapticTap } from "../lib/haptics";
-import { SNAPPY_TAP, STAGE_SWAP_VARIANTS } from "../lib/motion";
+import { INDICATOR_SPRING, SNAPPY_TAP, STAGE_SWAP_VARIANTS } from "../lib/motion";
 import {
   TAG_COLOR_VAR,
   type Tag,
+  type TimerMode,
   type TimerSnapshot,
 } from "../types/focus";
 
 const IMMERSIVE_IDLE_HIDE_MS = 3000;
+const TIMER_MODE_OPTIONS: readonly { value: TimerMode; label: string }[] = [
+  { value: "countdown", label: "倒计时" },
+  { value: "count_up", label: "正计时" },
+];
 
 interface TimerViewProps {
   loading: boolean;
   tags: Tag[];
   snapshot: TimerSnapshot;
   selectedDurationMin: number;
+  selectedTimerMode?: TimerMode;
   quickDurationsMin?: readonly number[];
   selectedTagId: string | null;
   busyAction: boolean;
@@ -37,6 +43,7 @@ interface TimerViewProps {
   immersiveActive?: boolean;
   dndActive?: boolean;
   onChangeDuration: (minutes: number) => void;
+  onChangeTimerMode?: (mode: TimerMode) => void | Promise<void>;
   onStart: () => Promise<void>;
   onPause: () => Promise<void>;
   onResume: () => Promise<void>;
@@ -53,6 +60,7 @@ export function TimerView({
   tags,
   snapshot,
   selectedDurationMin,
+  selectedTimerMode = "countdown",
   quickDurationsMin,
   selectedTagId,
   busyAction,
@@ -61,6 +69,7 @@ export function TimerView({
   immersiveActive = false,
   dndActive = false,
   onChangeDuration,
+  onChangeTimerMode,
   onStart,
   onPause,
   onResume,
@@ -78,12 +87,15 @@ export function TimerView({
 
   const isIdle = snapshot.phase === "idle";
   const isPaused = snapshot.phase === "paused";
+  const isCountUp = isIdle
+    ? selectedTimerMode === "count_up"
+    : snapshot.timerMode === "count_up";
   const effectivePhase =
     isPaused && snapshot.pausedFromPhase
       ? snapshot.pausedFromPhase
       : snapshot.phase;
-  const isOvertime = effectivePhase === "overtime";
-  const isGrace = effectivePhase === "grace_overtime";
+  const isOvertime = !isCountUp && effectivePhase === "overtime";
+  const isGrace = !isCountUp && effectivePhase === "grace_overtime";
 
   const activeTagId = isIdle ? selectedTagId : snapshot.tagId;
   const activeTag = tags.find((t) => t.id === activeTagId) ?? null;
@@ -143,6 +155,18 @@ export function TimerView({
   };
 
   const handleRequestFinish = () => {
+    if (isCountUp) {
+      // Count-up has no unreached goal: only warn when discarding < 60s; >= 60s saves directly.
+      // See ADR 2026-12-19-count-up-timer-mode.
+      if (snapshot.elapsedFocusSec < 60) {
+        hapticTap();
+        setConfirmFinishOpen(true);
+      } else {
+        hapticConfirm();
+        void onFinish();
+      }
+      return;
+    }
     if (effectivePhase === "focusing") {
       hapticTap();
       setConfirmFinishOpen(true);
@@ -248,13 +272,60 @@ export function TimerView({
         </div>
       )}
 
-      {/* Main center stage: Tag pill + Timer digits + Ruler (when idle) */}
+      {/* Main center stage: Mode switcher (idle) + Tag pill + Timer digits + Ruler (countdown idle) */}
       <section
         aria-label="专注计时舞台"
         className={`flex flex-1 flex-col items-center justify-center ${
-          immersiveActive ? "gap-4 py-2" : "gap-7 py-4"
+          immersiveActive ? "gap-4 py-2" : isIdle ? "gap-4 py-2" : "gap-7 py-4"
         }`}
       >
+        {/* Mode Switcher (idle only, keeps Home TopBar at 4 icon buttons for 360px screens) */}
+        {/* See ADR 2026-12-19-count-up-timer-mode and ADR 2026-12-19-focus-statistics-view. */}
+        {!loading && isIdle && onChangeTimerMode && (
+          <LayoutGroup id="timer-mode-switch">
+            <div
+              role="group"
+              aria-label="计时模式"
+              className="inline-grid grid-cols-2 gap-1 rounded-full bg-surface-sunken p-1"
+            >
+              {TIMER_MODE_OPTIONS.map((opt) => {
+                const active = selectedTimerMode === opt.value;
+                return (
+                  <motion.button
+                    key={opt.value}
+                    type="button"
+                    disabled={busyAction}
+                    aria-pressed={active}
+                    whileTap={SNAPPY_TAP}
+                    onClick={() => {
+                      if (active) return;
+                      hapticTap();
+                      void onChangeTimerMode(opt.value);
+                    }}
+                    className={`relative min-h-[36px] rounded-full px-4 text-xs transition-colors duration-150 disabled:opacity-50 ${
+                      active
+                        ? "font-semibold text-text"
+                        : "font-medium text-text-secondary hover:text-text"
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layout="position"
+                        layoutId="timer-mode-thumb"
+                        transition={INDICATOR_SPRING}
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-full bg-surface-raised"
+                        style={{ boxShadow: "var(--shadow-sm)" }}
+                      />
+                    )}
+                    <span className="relative z-10">{opt.label}</span>
+                  </motion.button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
+        )}
+
         {/* Optional Tag Pill */}
         {loading ? (
           <div className="h-11 w-32 animate-pulse rounded-full bg-surface-sunken" />
@@ -286,15 +357,16 @@ export function TimerView({
         <TimerDisplay
           snapshot={snapshot}
           selectedDurationMin={selectedDurationMin}
+          selectedTimerMode={selectedTimerMode}
           loading={loading}
           immersive={immersiveActive}
           controlsVisible={showControls}
         />
 
-        {/* Horizontal Precision Dial (glides out cleanly once focus starts) */}
+        {/* Horizontal Precision Dial (glides out cleanly once focus starts or in count-up mode) */}
         <div
           className={`flex w-full items-center justify-center ${
-            immersiveActive ? "min-h-[32px]" : "min-h-[132px]"
+            immersiveActive ? "min-h-[32px]" : "min-h-[120px]"
           }`}
         >
           <AnimatePresence mode="wait" initial={false}>
@@ -316,7 +388,7 @@ export function TimerView({
                   ))}
                 </div>
               </motion.div>
-            ) : isIdle ? (
+            ) : isIdle && !isCountUp ? (
               <motion.div
                 key="stage-ruler"
                 variants={STAGE_SWAP_VARIANTS}
@@ -332,9 +404,20 @@ export function TimerView({
                   disabled={busyAction}
                 />
               </motion.div>
+            ) : isIdle && isCountUp ? (
+              <motion.div
+                key="stage-count-up-idle"
+                variants={STAGE_SWAP_VARIANTS}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="text-center text-xs text-text-muted"
+              >
+                随时开始，随时暂停，满 1 分钟自动记入记录
+              </motion.div>
             ) : (
               <motion.div
-                key={`stage-hint-${effectivePhase}-${isPaused ? "p" : "r"}-${immersiveActive ? "i" : "n"}`}
+                key={`stage-hint-${isCountUp ? "cu" : effectivePhase}-${isPaused ? "p" : "r"}-${immersiveActive ? "i" : "n"}`}
                 variants={STAGE_SWAP_VARIANTS}
                 initial="initial"
                 animate="animate"
@@ -347,13 +430,17 @@ export function TimerView({
                   ? isGrace
                     ? "缓冲期内结束仍记为按时完成"
                     : "暂停时段不会计入有效专注时长"
-                  : isOvertime
-                    ? "保持专注节奏，准备好了可先暂停再结束"
-                    : isGrace
-                      ? "未操作将在缓冲结束后自动切入心流正向计时"
-                      : immersiveActive
-                        ? "轻触屏幕空白处可收起或唤出控制"
-                        : "可随时点击上方事项补充或更换分类"}
+                  : isCountUp
+                    ? immersiveActive
+                      ? "轻触屏幕空白处可收起或唤出控制"
+                      : "无目标上限，准备好了可先暂停再结束"
+                    : isOvertime
+                      ? "保持专注节奏，准备好了可先暂停再结束"
+                      : isGrace
+                        ? "未操作将在缓冲结束后自动切入心流正向计时"
+                        : immersiveActive
+                          ? "轻触屏幕空白处可收起或唤出控制"
+                          : "可随时点击上方事项补充或更换分类"}
               </motion.div>
             )}
           </AnimatePresence>

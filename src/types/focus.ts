@@ -52,6 +52,7 @@ export interface UpdateSessionInput {
 
 export type ThemeMode = "system" | "light" | "dark";
 export type CueMode = "sound_vibrate" | "vibrate" | "silent";
+export type TimerMode = "countdown" | "count_up";
 export type HapticKind = "tick" | "tap" | "confirm" | "heavy";
 
 export const DEFAULT_GRACE_SEC = 30;
@@ -92,6 +93,7 @@ export interface AppSettings {
   cueMode: CueMode;
   keepScreenOn: boolean;
   lastDurationMin: number;
+  lastTimerMode: TimerMode;
   quickDurationsMin: number[];
   focusModeEnabled: boolean;
   focusModeDnd: boolean;
@@ -114,6 +116,7 @@ export type TimerPhase =
 
 export interface TimerSnapshot {
   phase: TimerPhase;
+  timerMode: TimerMode;
   sessionId: string | null;
   tagId: string | null;
   startedAtMs: number | null;

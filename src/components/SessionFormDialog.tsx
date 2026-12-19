@@ -146,10 +146,14 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
     return val;
   }, [durationInput]);
 
+  const isCountUpSession = Boolean(editingSession && editingSession.plannedSec === 0);
+  const hasOvertimeOrPause = Boolean(
+    editingSession && (editingSession.overtimeSec > 0 || editingSession.pausedSec > 0)
+  );
   const hasSpecialMetrics = Boolean(
     editingSession &&
-      (editingSession.overtimeSec > 0 ||
-        editingSession.pausedSec > 0 ||
+      (isCountUpSession ||
+        hasOvertimeOrPause ||
         editingSession.status === "early_ended")
   );
 
@@ -377,6 +381,9 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
         {/* Read-only session metrics in edit mode */}
         {mode === "edit" && editingSession && hasSpecialMetrics && (
           <div className="flex flex-wrap items-center gap-2 rounded-md bg-surface-sunken px-3 py-2 text-xs text-text-secondary">
+            {isCountUpSession && (
+              <span className="font-medium text-text-secondary">正计时</span>
+            )}
             {editingSession.status === "overtime" && editingSession.overtimeSec > 0 && (
               <span className="tabular-digits inline-flex items-center gap-1 rounded-full bg-flow-subtle px-2 py-0.5 font-medium text-flow-fg">
                 <Sparkles className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
@@ -507,7 +514,11 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
 
           {mode === "edit" && durationTouched && hasSpecialMetrics && (
             <p className="mt-1.5 text-xs leading-relaxed text-danger-fg">
-              修改时长后将按新时长重新记录，原有心流与暂停数据会被清除。
+              {isCountUpSession && !hasOvertimeOrPause
+                ? "修改时长后将转为固定时长记录。"
+                : isCountUpSession
+                  ? "修改时长后将转为固定时长记录，原有暂停数据会被清除。"
+                  : "修改时长后将按新时长重新记录，原有心流与暂停数据会被清除。"}
             </p>
           )}
         </div>

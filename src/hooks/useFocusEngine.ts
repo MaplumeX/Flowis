@@ -15,6 +15,7 @@ import {
   type Tag,
   type TagColorKey,
   type ThemeMode,
+  type TimerMode,
   type TimerSnapshot,
 } from "../types/focus";
 
@@ -24,6 +25,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   cueMode: "sound_vibrate",
   keepScreenOn: false,
   lastDurationMin: 25,
+  lastTimerMode: "countdown",
   quickDurationsMin: [...DEFAULT_QUICK_DURATIONS_MIN],
   focusModeEnabled: false,
   focusModeDnd: false,
@@ -56,6 +58,7 @@ export function useFocusEngine(customBridge?: FocusBridge) {
   const [tags, setTags] = useState<Tag[]>([]);
   const [snapshot, setSnapshot] = useState<TimerSnapshot>({
     phase: "idle",
+    timerMode: "countdown",
     sessionId: null,
     tagId: null,
     startedAtMs: null,
@@ -69,6 +72,8 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     cueJustTriggered: false,
   });
   const [selectedDurationMin, setSelectedDurationMin] = useState<number>(25);
+  const [selectedTimerMode, setSelectedTimerModeState] =
+    useState<TimerMode>("countdown");
   const [selectedTagId, setSelectedTagId] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<boolean>(false);
   const [postFinish, setPostFinish] = useState<{
@@ -103,6 +108,7 @@ export function useFocusEngine(customBridge?: FocusBridge) {
       setTags(loadedTags);
       setSnapshot(loadedSnap);
       setSelectedDurationMin(loadedSettings.lastDurationMin);
+      setSelectedTimerModeState(loadedSettings.lastTimerMode);
       if (loadedSnap.phase !== "idle") {
         setSelectedTagId(loadedSnap.tagId);
         // Cold relaunch into an active session restores immersive view when Focus Mode is enabled.
@@ -204,15 +210,21 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     setError(null);
     setPostFinish(null);
     try {
-      const next = await bridgeRef.current.startFocus(
-        selectedDurationMin,
-        selectedTagId
-      );
+      const mode = selectedTimerMode;
+      const next =
+        mode === "count_up"
+          ? await bridgeRef.current.startCountUp(selectedTagId)
+          : await bridgeRef.current.startFocus(
+              selectedDurationMin,
+              selectedTagId
+            );
       setSnapshot(next);
       setSettings((prev) => {
         const updated = {
           ...prev,
-          lastDurationMin: selectedDurationMin,
+          lastTimerMode: mode,
+          lastDurationMin:
+            mode === "countdown" ? selectedDurationMin : prev.lastDurationMin,
         };
         settingsRef.current = updated;
         return updated;
@@ -225,7 +237,7 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     } finally {
       setBusyAction(false);
     }
-  }, [selectedDurationMin, selectedTagId]);
+  }, [selectedTimerMode, selectedDurationMin, selectedTagId]);
 
   const pause = useCallback(async () => {
     setBusyAction(true);
@@ -352,8 +364,25 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     const saved = await bridgeRef.current.updateSettings(next);
     settingsRef.current = saved;
     setSettings(saved);
+    setSelectedTimerModeState(saved.lastTimerMode);
     applyThemeToDocument(saved.themeMode);
   }, []);
+
+  const setSelectedTimerMode = useCallback(
+    async (mode: TimerMode) => {
+      setSelectedTimerModeState(mode);
+      if (settingsRef.current.lastTimerMode === mode) return;
+      try {
+        await saveSettings({
+          ...settingsRef.current,
+          lastTimerMode: mode,
+        });
+      } catch {
+        // Non-fatal mode preference save failure; active session start also persists it.
+      }
+    },
+    [saveSettings]
+  );
 
   const toggleFocusMode = useCallback(async () => {
     const next: AppSettings = {
@@ -399,6 +428,8 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     snapshot,
     selectedDurationMin,
     setSelectedDurationMin,
+    selectedTimerMode,
+    setSelectedTimerMode,
     selectedTagId,
     busyAction,
     postFinish,

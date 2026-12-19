@@ -10,6 +10,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   cueMode: "sound_vibrate",
   keepScreenOn: false,
   lastDurationMin: 25,
+  lastTimerMode: "countdown",
   quickDurationsMin: [15, 25, 45, 60],
   focusModeEnabled: false,
   focusModeDnd: false,
