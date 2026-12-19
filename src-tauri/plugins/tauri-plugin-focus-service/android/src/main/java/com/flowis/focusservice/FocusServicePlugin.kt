@@ -29,6 +29,8 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 
+import java.util.concurrent.Executors
+
 @InvokeArg
 class ForegroundTimerArgs {
     var startedAtMs: Long = 0L
@@ -76,6 +78,23 @@ class FocusDndArgs {
     var enabled: Boolean = false
 }
 
+@InvokeArg
+class CheckUpdateArgs {
+    var manifestUrl: String = ""
+}
+
+@InvokeArg
+class DownloadUpdateArgs {
+    var apkUrl: String = ""
+    var sha256: String = ""
+    var size: Long? = null
+}
+
+@InvokeArg
+class ExternalUrlArgs {
+    var url: String = ""
+}
+
 @TauriPlugin(
     permissions = [
         Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications")
@@ -88,6 +107,8 @@ class FocusServicePlugin(private val activity: Activity) : Plugin(activity) {
     // See ADR 2026-12-18-android-native-interaction-and-motion.
     private var attachedWebView: WebView? = null
     private var lastIsDarkBars: Boolean = false
+    private val updater by lazy { FocusUpdater(activity) }
+    private val ioExecutor = Executors.newCachedThreadPool()
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             attachedWebView?.post {
@@ -102,6 +123,7 @@ class FocusServicePlugin(private val activity: Activity) : Plugin(activity) {
     override fun load(webView: WebView) {
         super.load(webView)
         attachedWebView = webView
+        ioExecutor.execute { updater.cleanupStaleApks() }
         activity.runOnUiThread {
             (activity as? ComponentActivity)?.let { componentActivity ->
                 componentActivity.onBackPressedDispatcher.addCallback(
@@ -347,6 +369,75 @@ class FocusServicePlugin(private val activity: Activity) : Plugin(activity) {
             }
         }
         invoke.resolve()
+    }
+
+    @Command
+    fun checkAppUpdate(invoke: Invoke) {
+        val args = invoke.parseArgs(CheckUpdateArgs::class.java)
+        ioExecutor.execute {
+            runCatching { updater.checkUpdate(args.manifestUrl) }
+                .onSuccess { res -> invoke.resolve(res) }
+                .onFailure { err -> invoke.reject(err.message ?: "检查更新失败") }
+        }
+    }
+
+    @Command
+    fun canInstallPackages(invoke: Invoke) {
+        val res = JSObject().apply {
+            put("granted", updater.canInstallPackages())
+        }
+        invoke.resolve(res)
+    }
+
+    @Command
+    fun downloadAndInstallUpdate(invoke: Invoke) {
+        val args = invoke.parseArgs(DownloadUpdateArgs::class.java)
+        ioExecutor.execute {
+            runCatching {
+                updater.downloadAndInstall(
+                    apkUrl = args.apkUrl,
+                    expectedSha256 = args.sha256,
+                    expectedSize = args.size,
+                ) { progress ->
+                    val payload = progress.toString()
+                    attachedWebView?.post {
+                        attachedWebView?.evaluateJavascript(
+                            "window.dispatchEvent(new CustomEvent('flowis:update-progress', { detail: $payload }));",
+                            null,
+                        )
+                    }
+                }
+            }
+                .onSuccess { res -> invoke.resolve(res) }
+                .onFailure { err -> invoke.reject(err.message ?: "下载更新失败") }
+        }
+    }
+
+    @Command
+    fun reopenCachedInstaller(invoke: Invoke) {
+        runCatching { updater.reopenCachedInstaller() }
+            .onSuccess { res -> invoke.resolve(res) }
+            .onFailure { err -> invoke.reject(err.message ?: "无法拉起安装器") }
+    }
+
+    @Command
+    fun cancelUpdateDownload(invoke: Invoke) {
+        updater.cancelDownload()
+        invoke.resolve()
+    }
+
+    @Command
+    fun openUnknownSourcesSettings(invoke: Invoke) {
+        updater.openUnknownSourcesSettings()
+        invoke.resolve()
+    }
+
+    @Command
+    fun openExternalUrl(invoke: Invoke) {
+        val args = invoke.parseArgs(ExternalUrlArgs::class.java)
+        runCatching { updater.openExternalUrl(args.url) }
+            .onSuccess { invoke.resolve() }
+            .onFailure { err -> invoke.reject(err.message ?: "无法打开外部链接") }
     }
 
     private fun isNotificationEnabled(): Boolean {

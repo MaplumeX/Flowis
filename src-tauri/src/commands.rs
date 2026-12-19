@@ -1,8 +1,9 @@
 use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_focus_service::{
-    BackInterceptPayload, BackgroundReminderStatus, CuePayload, FocusDndPayload, FocusServiceExt,
-    ForegroundTimerPayload, HapticPayload, ImmersiveModePayload, ScreenOnPayload,
-    SystemBarsPayload,
+    BackInterceptPayload, BackgroundReminderStatus, CheckUpdatePayload, CuePayload,
+    DownloadUpdatePayload, ExternalUrlPayload, FocusDndPayload, FocusServiceExt,
+    ForegroundTimerPayload, HapticPayload, ImmersiveModePayload, InstallLaunchResult,
+    ScreenOnPayload, SystemBarsPayload, UpdateCheckResult,
 };
 
 use crate::db::Database;
@@ -293,4 +294,68 @@ pub fn set_immersive_mode<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Resul
 #[tauri::command]
 pub fn open_dnd_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     app.focus_service().open_dnd_settings().map_err(err_str)
+}
+
+#[tauri::command]
+pub fn check_app_update<R: Runtime>(
+    app: AppHandle<R>,
+    manifest_url: String,
+) -> Result<UpdateCheckResult, String> {
+    app.focus_service()
+        .check_app_update(CheckUpdatePayload { manifest_url })
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn can_install_packages<R: Runtime>(app: AppHandle<R>) -> Result<bool, String> {
+    app.focus_service()
+        .can_install_packages()
+        .map(|res| res.granted)
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn download_and_install_update<R: Runtime>(
+    app: AppHandle<R>,
+    apk_url: String,
+    sha256: String,
+    size: Option<u64>,
+) -> Result<InstallLaunchResult, String> {
+    app.focus_service()
+        .download_and_install_update(DownloadUpdatePayload {
+            apk_url,
+            sha256,
+            size,
+        })
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn reopen_cached_installer<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<InstallLaunchResult, String> {
+    app.focus_service()
+        .reopen_cached_installer()
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn cancel_update_download<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    app.focus_service()
+        .cancel_update_download()
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn open_unknown_sources_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    app.focus_service()
+        .open_unknown_sources_settings()
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn open_external_url<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
+    app.focus_service()
+        .open_external_url(ExternalUrlPayload { url })
+        .map_err(err_str)
 }

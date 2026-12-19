@@ -105,6 +105,10 @@ impl CueMode {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 pub const DEFAULT_QUICK_DURATIONS_MIN: [u32; 4] = [15, 25, 45, 60];
 
 pub fn default_quick_durations_min() -> Vec<u32> {
@@ -125,6 +129,8 @@ pub struct AppSettings {
     pub focus_mode_enabled: bool,
     #[serde(default)]
     pub focus_mode_dnd: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
 }
 
 impl Default for AppSettings {
@@ -138,6 +144,7 @@ impl Default for AppSettings {
             quick_durations_min: default_quick_durations_min(),
             focus_mode_enabled: false,
             focus_mode_dnd: false,
+            auto_check_updates: true,
         }
     }
 }

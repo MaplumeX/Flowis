@@ -48,6 +48,13 @@ pub fn run() {
             commands::set_back_intercept,
             commands::set_immersive_mode,
             commands::open_dnd_settings,
+            commands::check_app_update,
+            commands::can_install_packages,
+            commands::download_and_install_update,
+            commands::reopen_cached_installer,
+            commands::cancel_update_download,
+            commands::open_unknown_sources_settings,
+            commands::open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Flowis application");

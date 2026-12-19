@@ -13,6 +13,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   quickDurationsMin: [15, 25, 45, 60],
   focusModeEnabled: false,
   focusModeDnd: false,
+  autoCheckUpdates: true,
 };
 
 describe("SettingsView", () => {
@@ -239,6 +240,29 @@ describe("SettingsView", () => {
     expect(
       screen.queryByRole("switch", { name: "联动系统免打扰" })
     ).not.toBeInTheDocument();
+  });
+
+  it("renders the About entry row with version and triggers navigation", async () => {
+    const bridge = createMockBridge();
+    const onOpenAbout = vi.fn();
+
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={DEFAULT_SETTINGS}
+        appVersion="0.1.0"
+        hasUpdate
+        onSave={vi.fn()}
+        onOpenAbout={onOpenAbout}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("v0.1.0")).toBeInTheDocument();
+    });
+    expect(screen.getByText("发现新版本，点击查看与更新")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /关于 Flowis/ }));
+    expect(onOpenAbout).toHaveBeenCalledTimes(1);
   });
 
   it("adds, validates, removes, and resets quick duration presets", async () => {

@@ -27,6 +27,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   quickDurationsMin: [...DEFAULT_QUICK_DURATIONS_MIN],
   focusModeEnabled: false,
   focusModeDnd: false,
+  autoCheckUpdates: true,
 };
 
 function applyThemeToDocument(mode: ThemeMode): "light" | "dark" {

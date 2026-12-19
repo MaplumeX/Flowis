@@ -209,6 +209,7 @@ impl Database {
                 }
                 "focus_mode_enabled" => settings.focus_mode_enabled = v == "true",
                 "focus_mode_dnd" => settings.focus_mode_dnd = v == "true",
+                "auto_check_updates" => settings.auto_check_updates = v != "false",
                 _ => {}
             }
         }
@@ -227,6 +228,7 @@ impl Database {
             quick_durations_min: normalize_quick_durations(&settings.quick_durations_min),
             focus_mode_enabled: settings.focus_mode_enabled,
             focus_mode_dnd: settings.focus_mode_dnd,
+            auto_check_updates: settings.auto_check_updates,
         };
         let quick_durations_json = serde_json::to_string(&normalized.quick_durations_min)
             .map_err(|e| DbError::Invalid(format!("failed to serialize quick durations: {e}")))?;
@@ -261,6 +263,15 @@ impl Database {
             (
                 "focus_mode_dnd",
                 if normalized.focus_mode_dnd {
+                    "true"
+                } else {
+                    "false"
+                }
+                .to_string(),
+            ),
+            (
+                "auto_check_updates",
+                if normalized.auto_check_updates {
                     "true"
                 } else {
                     "false"
@@ -1132,6 +1143,25 @@ mod tests {
         assert_eq!(payload.tag_stats[2].total_focus_sec, 900);
         assert_eq!(payload.streak.current_streak_days, 3);
         assert!(payload.streak.active_today);
+    }
+
+    #[test]
+    fn auto_check_updates_defaults_true_and_round_trips() {
+        let db = Database::open_in_memory().unwrap();
+
+        let initial = db.get_settings().unwrap();
+        assert!(initial.auto_check_updates);
+
+        let updated = db
+            .save_settings(&AppSettings {
+                auto_check_updates: false,
+                ..initial
+            })
+            .unwrap();
+        assert!(!updated.auto_check_updates);
+
+        let reloaded = db.get_settings().unwrap();
+        assert!(!reloaded.auto_check_updates);
     }
 
     #[test]
