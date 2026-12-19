@@ -125,4 +125,41 @@ describe("StatsView", () => {
       screen.getByRole("button", { name: "重新加载" })
     ).toBeInTheDocument();
   });
+
+  it("disables Recharts keyboard focus stops inside rendered charts", async () => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    try {
+      const bridge = createMockBridge({ richHistory: true });
+      const { container } = render(
+        <StatsView
+          bridge={bridge}
+          previewStateOverride={null}
+          onSelectMatterHistory={vi.fn()}
+          onGoToTimer={vi.fn()}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("专注趋势")).toBeInTheDocument();
+        expect(screen.getByText("专注时段分布")).toBeInTheDocument();
+        expect(
+          container.querySelectorAll(".recharts-wrapper").length
+        ).toBeGreaterThanOrEqual(2);
+      });
+
+      const wrappers = container.querySelectorAll(".recharts-wrapper");
+      for (const wrapper of wrappers) {
+        expect(wrapper).not.toHaveAttribute("tabindex");
+        expect(wrapper).not.toHaveAttribute("role", "application");
+        const surface = wrapper.querySelector(".recharts-surface");
+        expect(surface).not.toBeNull();
+        expect(surface).not.toHaveAttribute("tabindex");
+        expect(
+          wrapper.querySelectorAll('[tabindex]:not([tabindex="-1"])')
+        ).toHaveLength(0);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

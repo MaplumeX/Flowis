@@ -359,8 +359,10 @@ export function TimerDisplay({
             className="inline-flex items-center justify-center gap-2.5"
           >
             <div
-              className={`inline-flex items-baseline rounded-lg border bg-surface-raised px-3.5 py-1 transition-colors duration-150 focus-within:border-text has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-text ${
-                isOutOfRange ? "border-danger-border" : "border-border-strong"
+              className={`inline-flex items-baseline rounded-lg border bg-surface-raised px-3.5 py-1 transition-colors duration-150 ${
+                isOutOfRange
+                  ? "border-danger-border"
+                  : "border-border-strong focus-within:border-text"
               }`}
               style={{ boxShadow: "var(--shadow-inset)" }}
             >
@@ -376,7 +378,7 @@ export function TimerDisplay({
                 aria-invalid={isOutOfRange ? "true" : "false"}
                 onChange={handleDraftChange}
                 onKeyDown={handleInputKeyDown}
-                className="tabular-digits w-[3.2ch] bg-transparent text-center font-semibold leading-none tracking-tight text-text focus-visible:outline-none"
+                className="tabular-digits w-[3.2ch] bg-transparent text-center font-semibold leading-none tracking-tight text-text"
                 style={{ fontSize: "clamp(48px, 14vw, 64px)" }}
               />
               <span

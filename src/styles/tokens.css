@@ -102,7 +102,6 @@
   --snackbar-success: var(--success-200);
   --snackbar-danger: var(--danger-200);
 
-  --focus-ring: var(--neutral-800);
   --disabled-bg: var(--neutral-150);
   --disabled-fg: var(--neutral-400);
   --state-pressed: rgba(33, 36, 40, 0.08);
@@ -177,7 +176,6 @@
   --snackbar-success: var(--success-700);
   --snackbar-danger: var(--danger-700);
 
-  --focus-ring: var(--neutral-200);
   --disabled-bg: var(--neutral-850);
   --disabled-fg: var(--neutral-600);
   --state-pressed: rgba(244, 245, 246, 0.1);
