@@ -312,4 +312,75 @@ describe("TimerView", () => {
     expect(screen.queryByText("提前结束本次专注？")).not.toBeInTheDocument();
     expect(longPaused.props.onFinish).toHaveBeenCalledTimes(1);
   });
+
+  it("supports direct inline countdown editing and commits before starting", () => {
+    const onChangeDuration = vi.fn();
+    const onStart = vi.fn().mockResolvedValue(undefined);
+    const callOrder: string[] = [];
+    onChangeDuration.mockImplementation((min: number) => {
+      callOrder.push(`change:${min}`);
+    });
+    onStart.mockImplementation(async () => {
+      callOrder.push("start");
+    });
+
+    renderTimerView(makeSnapshot({ phase: "idle" }), {
+      selectedDurationMin: 25,
+      onChangeDuration,
+      onStart,
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑倒计时时长，当前 25 分钟" })
+    );
+    const input = screen.getByRole("textbox", { name: "倒计时时长（分钟）" });
+    fireEvent.change(input, { target: { value: "42" } });
+    fireEvent.click(screen.getByRole("button", { name: "开始专注" }));
+
+    expect(callOrder).toEqual(["change:42", "start"]);
+  });
+
+  it("closes inline edit mode cleanly when switching to count-up", () => {
+    const onChangeTimerMode = vi.fn();
+    const { rerender } = renderTimerView(makeSnapshot({ phase: "idle" }), {
+      selectedDurationMin: 25,
+      selectedTimerMode: "countdown",
+      onChangeTimerMode,
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑倒计时时长，当前 25 分钟" })
+    );
+    expect(
+      screen.getByRole("textbox", { name: "倒计时时长（分钟）" })
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "正计时" }));
+    expect(onChangeTimerMode).toHaveBeenCalledWith("count_up");
+
+    rerender(
+      <TimerView
+        loading={false}
+        tags={[]}
+        snapshot={makeSnapshot({ phase: "idle", timerMode: "count_up" })}
+        selectedDurationMin={25}
+        selectedTimerMode="count_up"
+        selectedTagId={null}
+        busyAction={false}
+        onChangeDuration={vi.fn()}
+        onChangeTimerMode={onChangeTimerMode}
+        onStart={vi.fn().mockResolvedValue(undefined)}
+        onPause={vi.fn().mockResolvedValue(undefined)}
+        onResume={vi.fn().mockResolvedValue(undefined)}
+        onFinish={vi.fn().mockResolvedValue(undefined)}
+        onSelectTag={vi.fn().mockResolvedValue(undefined)}
+        onOpenMatters={vi.fn()}
+      />
+    );
+
+    expect(
+      screen.queryByRole("textbox", { name: "倒计时时长（分钟）" })
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("timer")).toHaveTextContent("00:00");
+  });
 });
