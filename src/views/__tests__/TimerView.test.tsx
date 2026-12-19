@@ -50,7 +50,6 @@ function renderTimerView(
 describe("TimerView", () => {
   it.each([
     ["focusing", makeSnapshot({ phase: "focusing", elapsedFocusSec: 120, remainingSec: 1380 })],
-    ["grace_overtime", makeSnapshot({ phase: "grace_overtime", elapsedFocusSec: 1510, remainingSec: 0, overtimeSec: 10 })],
     ["overtime", makeSnapshot({ phase: "overtime", elapsedFocusSec: 1600, remainingSec: 0, overtimeSec: 100 })],
   ] as const)(
     "shows only pause and hides finish while timing (%s)",
@@ -65,6 +64,27 @@ describe("TimerView", () => {
       expect(props.onPause).toHaveBeenCalledTimes(1);
     }
   );
+
+  it("shows only direct finish and hides pause during grace_overtime", () => {
+    const { props } = renderTimerView(
+      makeSnapshot({
+        phase: "grace_overtime",
+        elapsedFocusSec: 1510,
+        remainingSec: 0,
+        overtimeSec: 10,
+      })
+    );
+
+    const finishButton = screen.getByRole("button", { name: "结束" });
+    expect(finishButton).toBeInTheDocument();
+    expect(finishButton.querySelector("svg")?.classList.contains("lucide-flag")).toBe(true);
+    expect(screen.queryByRole("button", { name: "暂停" })).not.toBeInTheDocument();
+
+    fireEvent.click(finishButton);
+    expect(screen.queryByText("提前结束本次专注？")).not.toBeInTheDocument();
+    expect(props.onFinish).toHaveBeenCalledTimes(1);
+    expect(props.onPause).not.toHaveBeenCalled();
+  });
 
   it("shows finish button with non-square flag icon only when paused from focusing", () => {
     const { props } = renderTimerView(

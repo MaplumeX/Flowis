@@ -4,7 +4,7 @@
 
 - **Audience & Context**: Everyday individual focus sessions on Android (mobile-first, ~400px) and future desktop windows (`max-width: 480px`), designed for quick entry, minimal friction, and uninterrupted transition from countdown into flow overtime.
 - **Voice & Tone**: Calm, concise, non-judgmental.
-  - Primary actions: `开始专注` / `暂停` / `继续专注` / `结束` (while timing, only `暂停` is shown; `继续专注` and `结束` appear only when paused)
+  - Primary actions: `开始专注` / `暂停` / `继续专注` / `结束` (`focusing` and `overtime` show only `暂停`, `grace_overtime` shows only `结束` for direct on-time completion, and `paused` shows `结束` + `继续专注`)
   - Empty state: `还没有专注记录` — `选一个顺手的时长，开始第一段专注。` — `去专注`
   - Error state: `暂时无法读取本地数据` — `重新加载`
 - **Aesthetic Thesis**: Cool graphite surfaces (`#f4f5f6` light / `#14171a` dark) and crisp graphite ink (`#212428` / `#f4f5f6`) aligned directly with the brand icon (`public/favicon.svg`), paired with an Android-native interaction skeleton — flush `28px` top-corner draggable modal sheets, Material 3 Shared Axis X secondary routes, spring press feedback, native haptics, and synchronized system bars. Electric lime (`--flow-*`, `#c9f155`) is reserved strictly for overtime flow semantics (using dark olive-lime `#4c7b08` for light-mode text, digits, and chart marks to guarantee WCAG contrast).
