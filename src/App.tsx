@@ -63,6 +63,7 @@ export default function App() {
   const [historyInitialFilter, setHistoryInitialFilter] = useState<
     string | null
   >(null);
+  const [historyBackfillOpen, setHistoryBackfillOpen] = useState(false);
   const [postFinishPickerOpen, setPostFinishPickerOpen] = useState(false);
   const [updateAutoHiddenVersion, setUpdateAutoHiddenVersion] = useState<
     string | null
@@ -277,9 +278,12 @@ export default function App() {
                 <TopBar
                   view={route}
                   onBack={popRoute}
-                  onNavigateSettings={
+                  onBackfill={
                     route === "history"
-                      ? () => pushRoute("settings")
+                      ? () => {
+                          hapticTap(engine.bridge);
+                          setHistoryBackfillOpen(true);
+                        }
                       : undefined
                   }
                 />
@@ -302,6 +306,11 @@ export default function App() {
                       bridge={engine.bridge}
                       tags={engine.tags}
                       initialFilter={historyInitialFilter}
+                      defaultDurationMin={engine.settings.lastDurationMin}
+                      quickDurationsMin={engine.settings.quickDurationsMin}
+                      backfillOpen={historyBackfillOpen}
+                      onOpenBackfill={() => setHistoryBackfillOpen(true)}
+                      onCloseBackfill={() => setHistoryBackfillOpen(false)}
                       onOpenMatters={() => pushRoute("matters")}
                       onOpenStats={() => pushRoute("stats")}
                       onGoToTimer={() => pushRoute("timer")}

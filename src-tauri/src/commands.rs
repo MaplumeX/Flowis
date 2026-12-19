@@ -220,6 +220,22 @@ pub fn get_stats(db: State<'_, Database>, query: StatsQuery) -> Result<StatsPayl
 }
 
 #[tauri::command]
+pub fn create_manual_session(
+    db: State<'_, Database>,
+    started_at_ms: i64,
+    duration_min: u32,
+    tag_id: Option<String>,
+) -> Result<FocusSession, String> {
+    db.create_manual_session(
+        started_at_ms,
+        duration_min,
+        tag_id.as_deref(),
+        now_epoch_ms(),
+    )
+    .map_err(err_str)
+}
+
+#[tauri::command]
 pub fn delete_session(db: State<'_, Database>, session_id: String) -> Result<(), String> {
     db.delete_session(&session_id).map_err(err_str)
 }

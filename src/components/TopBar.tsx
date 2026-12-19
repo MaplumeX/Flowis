@@ -5,6 +5,7 @@ import {
   Bookmark,
   History,
   Maximize2,
+  Plus,
   Settings,
 } from "lucide-react";
 import { SNAPPY_TAP } from "../lib/motion";
@@ -24,6 +25,7 @@ interface TopBarProps {
   hasUpdate?: boolean;
   onEnterImmersive?: () => void;
   onBack?: () => void;
+  onBackfill?: () => void;
   onNavigateMatters?: () => void;
   onNavigateHistory?: () => void;
   onNavigateStats?: () => void;
@@ -37,6 +39,7 @@ export function TopBar({
   hasUpdate = false,
   onEnterImmersive,
   onBack,
+  onBackfill,
   onNavigateMatters,
   onNavigateHistory,
   onNavigateStats,
@@ -70,15 +73,16 @@ export function TopBar({
           </h1>
         </div>
 
-        {view === "history" && onNavigateSettings ? (
+        {view === "history" && onBackfill ? (
           <motion.button
             type="button"
             whileTap={SNAPPY_TAP}
-            onClick={onNavigateSettings}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
-            aria-label="打开设置"
+            onClick={onBackfill}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text transition-colors duration-150 hover:bg-accent-subtle"
+            aria-label="补记专注记录"
+            title="补记"
           >
-            <Settings className="h-[19px] w-[19px]" strokeWidth={1.75} />
+            <Plus className="h-5 w-5" strokeWidth={1.9} />
           </motion.button>
         ) : (
           <div className="h-11 w-11" aria-hidden="true" />

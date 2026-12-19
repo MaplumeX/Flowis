@@ -205,4 +205,50 @@ describe("createMockBridge state machine parity", () => {
     );
     expect(launched.status).toBe("installer_launched");
   });
+
+  it("validates manual session backfill bounds, future time, and overlaps in mock bridge", async () => {
+    const base = new Date(2026, 11, 19, 10, 0, 0).getTime();
+    const now = base + 120 * 60_000;
+    const bridge = createMockBridge({ empty: true, now: () => now });
+    const tag = await bridge.createTag("复盘", "slate");
+
+    // Valid session ending exactly at now
+    const s1 = await bridge.createManualSession(base + 90 * 60_000, 30, tag.id);
+    expect(s1.status).toBe("completed");
+    expect(s1.actualFocusSec).toBe(1800);
+    expect(s1.overtimeSec).toBe(0);
+    expect(s1.pausedSec).toBe(0);
+    expect(s1.tagName).toBe("复盘");
+
+    // Back-to-back session allowed
+    const s2 = await bridge.createManualSession(base + 65 * 60_000, 25, null);
+    expect(s2.endedAtMs).toBe(s1.startedAtMs);
+
+    // Invalid duration / future / missing tag rejected
+    await expect(bridge.createManualSession(base, 0, null)).rejects.toThrow("1–120");
+    await expect(bridge.createManualSession(base, 121, null)).rejects.toThrow("1–120");
+    await expect(
+      bridge.createManualSession(now - 10 * 60_000, 20, null)
+    ).rejects.toThrow("不能晚于当前时间");
+    await expect(
+      bridge.createManualSession(base, 20, "missing-tag")
+    ).rejects.toThrow("事项不存在");
+
+    // Overlap with existing session rejected
+    await expect(
+      bridge.createManualSession(base + 80 * 60_000, 15, null)
+    ).rejects.toThrow("重叠");
+
+    // Active session overlap rejected; ending right at active start is allowed
+    let clock = base + 60 * 60_000;
+    const live = createMockBridge({ empty: true, now: () => clock });
+    await live.startFocus(25, null); // started at +60m
+    clock += 15 * 60_000; // now is +75m
+    await expect(
+      live.createManualSession(base + 50 * 60_000, 10, null)
+    ).resolves.toMatchObject({ status: "completed" });
+    await expect(
+      live.createManualSession(base + 60 * 60_000, 10, null)
+    ).rejects.toThrow("进行中的专注重叠");
+  });
 });

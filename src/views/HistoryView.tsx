@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { LayoutGroup, motion } from "motion/react";
 import { AlertCircle, Archive, Clock, SlidersHorizontal } from "lucide-react";
+import { BackfillSessionDialog } from "../components/BackfillSessionDialog";
 import { DeleteSessionConfirmSheet } from "../components/DeleteSessionConfirmSheet";
 import { SessionTimeline } from "../components/SessionTimeline";
 import { SummaryCard } from "../components/SummaryCard";
@@ -12,6 +13,7 @@ import {
   type FocusBridge,
 } from "../lib/tauriBridge";
 import {
+  DEFAULT_QUICK_DURATIONS_MIN,
   TAG_COLOR_VAR,
   type FocusSession,
   type HistoryPayload,
@@ -23,6 +25,11 @@ interface HistoryViewProps {
   tags: Tag[];
   previewStateOverride?: string | null;
   initialFilter?: string | null;
+  defaultDurationMin?: number;
+  quickDurationsMin?: readonly number[];
+  backfillOpen?: boolean;
+  onOpenBackfill?: () => void;
+  onCloseBackfill?: () => void;
   onOpenMatters: () => void;
   onOpenStats?: () => void;
   onGoToTimer: () => void;
@@ -46,6 +53,11 @@ export function HistoryView({
   tags,
   previewStateOverride,
   initialFilter,
+  defaultDurationMin = 25,
+  quickDurationsMin = DEFAULT_QUICK_DURATIONS_MIN,
+  backfillOpen: controlledBackfillOpen,
+  onOpenBackfill,
+  onCloseBackfill,
   onOpenMatters,
   onOpenStats,
   onGoToTimer,
@@ -82,6 +94,28 @@ export function HistoryView({
   const [pendingDeleteSession, setPendingDeleteSession] =
     useState<FocusSession | null>(null);
   const [deletingSession, setDeletingSession] = useState(false);
+  const [localBackfillOpen, setLocalBackfillOpen] = useState(false);
+
+  const isBackfillOpen =
+    controlledBackfillOpen !== undefined
+      ? controlledBackfillOpen
+      : localBackfillOpen;
+
+  const openBackfill = useCallback(() => {
+    if (onOpenBackfill) {
+      onOpenBackfill();
+    } else {
+      setLocalBackfillOpen(true);
+    }
+  }, [onOpenBackfill]);
+
+  const closeBackfill = useCallback(() => {
+    if (onCloseBackfill) {
+      onCloseBackfill();
+    } else {
+      setLocalBackfillOpen(false);
+    }
+  }, [onCloseBackfill]);
 
   const loadHistory = useCallback(async () => {
     if (previewState === "loading") {
@@ -158,6 +192,35 @@ export function HistoryView({
     }
   };
 
+  const handleSubmitBackfill = async (
+    startedAtMs: number,
+    durationMin: number,
+    tagId: string | null
+  ) => {
+    await bridge.createManualSession(startedAtMs, durationMin, tagId);
+    const filterExcludesNew =
+      (selectedFilter === "__untagged__" && tagId !== null) ||
+      (selectedFilter !== null &&
+        selectedFilter !== "__untagged__" &&
+        selectedFilter !== tagId);
+    if (filterExcludesNew) {
+      setSelectedFilter(null);
+    } else {
+      await loadHistory();
+    }
+  };
+
+  const initialBackfillTagId = useMemo(() => {
+    if (
+      selectedFilter !== null &&
+      selectedFilter !== "__untagged__" &&
+      activeFilterTags.some((t) => t.id === selectedFilter)
+    ) {
+      return selectedFilter;
+    }
+    return null;
+  }, [selectedFilter, activeFilterTags]);
+
   const isGlobalEmpty =
     !loading &&
     !error &&
@@ -211,18 +274,31 @@ export function HistoryView({
           <p className="mt-2 max-w-[260px] text-sm text-text-secondary">
             选一个顺手的时长，开始第一段专注。
           </p>
-          <motion.button
-            type="button"
-            whileTap={SNAPPY_TAP}
-            onClick={() => {
-              hapticTap(bridge);
-              onGoToTimer();
-            }}
-            className="mt-6 inline-flex h-[48px] items-center justify-center rounded-full bg-accent px-7 text-sm font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover"
-            style={{ boxShadow: "var(--shadow-sm)" }}
-          >
-            去专注
-          </motion.button>
+          <div className="mt-6 flex items-center gap-3">
+            <motion.button
+              type="button"
+              whileTap={SNAPPY_TAP}
+              onClick={() => {
+                hapticTap(bridge);
+                onGoToTimer();
+              }}
+              className="inline-flex h-[48px] items-center justify-center rounded-full bg-accent px-7 text-sm font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover"
+              style={{ boxShadow: "var(--shadow-sm)" }}
+            >
+              去专注
+            </motion.button>
+            <motion.button
+              type="button"
+              whileTap={SNAPPY_TAP}
+              onClick={() => {
+                hapticTap(bridge);
+                openBackfill();
+              }}
+              className="inline-flex h-[48px] items-center justify-center rounded-full border border-border bg-surface-raised px-6 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+            >
+              补记一条
+            </motion.button>
+          </div>
         </section>
       ) : !error ? (
         <>
@@ -436,6 +512,17 @@ export function HistoryView({
         deleting={deletingSession}
         onConfirm={() => void handleConfirmDeleteSession()}
         onCancel={() => setPendingDeleteSession(null)}
+      />
+
+      {/* Manual Backfill Session Dialog */}
+      <BackfillSessionDialog
+        open={isBackfillOpen}
+        tags={tags}
+        defaultDurationMin={defaultDurationMin}
+        quickDurationsMin={quickDurationsMin}
+        initialTagId={initialBackfillTagId}
+        onSubmit={handleSubmitBackfill}
+        onClose={closeBackfill}
       />
     </div>
   );

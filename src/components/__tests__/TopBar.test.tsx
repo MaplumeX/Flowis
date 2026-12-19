@@ -49,6 +49,22 @@ describe("TopBar", () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
+  it("renders backfill button on history header instead of settings", () => {
+    const onBack = vi.fn();
+    const onBackfill = vi.fn();
+    render(
+      <TopBar view="history" onBack={onBack} onBackfill={onBackfill} />
+    );
+
+    expect(screen.getByRole("heading", { name: "专注记录" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "打开设置" })).not.toBeInTheDocument();
+    const backfillBtn = screen.getByRole("button", { name: "补记专注记录" });
+    expect(backfillBtn.className).toContain("h-11");
+    expect(backfillBtn.className).toContain("w-11");
+    fireEvent.click(backfillBtn);
+    expect(onBackfill).toHaveBeenCalledTimes(1);
+  });
+
   it("marks Settings with update indicator only when not in active focus and renders About header", () => {
     const { rerender } = render(
       <TopBar view="timer" hasUpdate activeFocus={false} />

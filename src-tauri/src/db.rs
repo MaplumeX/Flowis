@@ -544,6 +544,97 @@ impl Database {
             .ok_or_else(|| DbError::NotFound("会话保存失败".to_string()))
     }
 
+    pub fn create_manual_session(
+        &self,
+        started_at_ms: i64,
+        duration_min: u32,
+        tag_id: Option<&str>,
+        now_ms: i64,
+    ) -> Result<FocusSession, DbError> {
+        if !(MIN_DURATION_MIN..=MAX_DURATION_MIN).contains(&duration_min) {
+            return Err(DbError::Invalid(format!(
+                "时长需在 {MIN_DURATION_MIN}–{MAX_DURATION_MIN} 分钟之间"
+            )));
+        }
+        if started_at_ms <= 0 {
+            return Err(DbError::Invalid("开始时间无效".to_string()));
+        }
+        let duration_ms = i64::from(duration_min) * 60_000;
+        let ended_at_ms = started_at_ms
+            .checked_add(duration_ms)
+            .ok_or_else(|| DbError::Invalid("时间范围无效".to_string()))?;
+        if ended_at_ms > now_ms {
+            return Err(DbError::Invalid("补记结束时间不能晚于当前时间".to_string()));
+        }
+
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+
+        if let Some(tid) = tag_id {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tags WHERE id = ?1)",
+                params![tid],
+                |r| r.get(0),
+            )?;
+            if !exists {
+                return Err(DbError::NotFound("事项不存在".to_string()));
+            }
+        }
+
+        // Strict open-interval overlap check prevents double-counted totals while allowing
+        // back-to-back sessions at exact boundaries. See ADR 2026-12-19-manual-session-backfill.
+        let overlaps_history: bool = tx.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM focus_sessions
+                WHERE started_at_ms < ?2 AND ended_at_ms > ?1
+            )",
+            params![started_at_ms, ended_at_ms],
+            |r| r.get(0),
+        )?;
+        if overlaps_history {
+            return Err(DbError::Invalid(
+                "该时间段与已有专注记录重叠，请调整开始时间或时长".to_string(),
+            ));
+        }
+
+        let overlaps_active: bool = tx.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM active_session
+                WHERE id = 1 AND started_at_ms < ?1
+            )",
+            params![ended_at_ms],
+            |r| r.get(0),
+        )?;
+        if overlaps_active {
+            return Err(DbError::Invalid(
+                "该时间段与当前进行中的专注重叠，请调整开始时间或时长".to_string(),
+            ));
+        }
+
+        let planned_sec = u64::from(duration_min) * 60;
+        let id = Uuid::new_v4().to_string();
+        tx.execute(
+            "INSERT INTO focus_sessions
+                (id, tag_id, started_at_ms, ended_at_ms, planned_sec,
+                 actual_focus_sec, overtime_sec, paused_sec, status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7)",
+            params![
+                id,
+                tag_id,
+                started_at_ms,
+                ended_at_ms,
+                planned_sec as i64,
+                planned_sec as i64,
+                SessionStatus::Completed.as_str(),
+            ],
+        )?;
+        tx.commit()?;
+        drop(conn);
+
+        self.get_session_by_id(&id)?
+            .ok_or_else(|| DbError::NotFound("会话保存失败".to_string()))
+    }
+
     pub fn get_session_by_id(&self, id: &str) -> Result<Option<FocusSession>, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let session = conn
@@ -1179,5 +1270,99 @@ mod tests {
             db.get_settings().unwrap().quick_durations_min,
             vec![15, 25, 45, 60]
         );
+    }
+
+    #[test]
+    fn create_manual_session_saves_completed_row_and_allows_exact_boundaries() {
+        let db = Database::open_in_memory().unwrap();
+        let tag = db.create_tag("阅读", Some("sage"), 1_000).unwrap();
+        let base = 1_766_102_400_000;
+        let now = base + 60 * 60_000;
+
+        // First session ending exactly at now_ms is allowed.
+        let s1 = db
+            .create_manual_session(base + 30 * 60_000, 30, Some(&tag.id), now)
+            .unwrap();
+        assert_eq!(s1.status, SessionStatus::Completed);
+        assert_eq!(s1.planned_sec, 1800);
+        assert_eq!(s1.actual_focus_sec, 1800);
+        assert_eq!(s1.overtime_sec, 0);
+        assert_eq!(s1.paused_sec, 0);
+        assert_eq!(s1.ended_at_ms, now);
+        assert_eq!(s1.tag_name.as_deref(), Some("阅读"));
+
+        // Back-to-back session ending exactly where s1 starts is allowed.
+        let s2 = db
+            .create_manual_session(base + 5 * 60_000, 25, None, now)
+            .unwrap();
+        assert_eq!(s2.ended_at_ms, s1.started_at_ms);
+        assert!(s2.tag_id.is_none());
+    }
+
+    #[test]
+    fn create_manual_session_rejects_invalid_duration_future_and_missing_tag() {
+        let db = Database::open_in_memory().unwrap();
+        let base = 1_766_102_400_000;
+        let now = base + 60 * 60_000;
+
+        assert!(db.create_manual_session(base, 0, None, now).is_err());
+        assert!(db.create_manual_session(base, 121, None, now).is_err());
+        assert!(db.create_manual_session(0, 25, None, now).is_err());
+        assert!(db
+            .create_manual_session(now - 20 * 60_000, 25, None, now)
+            .is_err());
+        assert!(db
+            .create_manual_session(base, 25, Some("missing-tag"), now)
+            .is_err());
+    }
+
+    #[test]
+    fn create_manual_session_rejects_history_and_active_overlaps() {
+        let db = Database::open_in_memory().unwrap();
+        let base = 1_766_102_400_000;
+        let now = base + 120 * 60_000;
+
+        db.create_manual_session(base + 20 * 60_000, 30, None, now)
+            .unwrap();
+
+        // Partial start overlap
+        assert!(db
+            .create_manual_session(base + 10 * 60_000, 15, None, now)
+            .is_err());
+        // Partial end overlap
+        assert!(db
+            .create_manual_session(base + 45 * 60_000, 15, None, now)
+            .is_err());
+        // Contained overlap
+        assert!(db
+            .create_manual_session(base + 25 * 60_000, 10, None, now)
+            .is_err());
+        // Enclosing overlap
+        assert!(db
+            .create_manual_session(base + 15 * 60_000, 40, None, now)
+            .is_err());
+
+        // Active session started at +80m; backfilling up to +80m passes, +81m fails.
+        db.save_active_session(&ActiveSessionRecord {
+            session_id: "active-1".to_string(),
+            tag_id: None,
+            started_at_ms: base + 80 * 60_000,
+            planned_sec: 1500,
+            grace_sec: 30,
+            paused_total_ms: 0,
+            paused_at_ms: None,
+            cue_fired: false,
+        })
+        .unwrap();
+
+        assert!(db
+            .create_manual_session(base + 60 * 60_000, 20, None, now)
+            .is_ok());
+        assert!(db
+            .create_manual_session(base + 80 * 60_000, 10, None, now)
+            .is_err());
+        assert!(db
+            .create_manual_session(base + 79 * 60_000, 5, None, now)
+            .is_err());
     }
 }
