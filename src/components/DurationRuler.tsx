@@ -150,7 +150,7 @@ export function DurationRuler({
         onPointerCancel={endDrag}
         onWheel={handleWheel}
         onKeyDown={handleKeyDown}
-        className={`relative h-[74px] w-full overflow-hidden rounded-md outline-none ${
+        className={`relative h-[74px] w-full overflow-hidden rounded-md ${
           disabled
             ? "pointer-events-none opacity-40"
             : dragging

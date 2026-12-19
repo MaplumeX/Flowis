@@ -95,9 +95,17 @@ input {
   display: none;
 }
 
-:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+/*
+ * Suppressing browser focus outlines globally prevents Android WebView and desktop
+ * pointer/touch interactions from displaying extraneous focus boxes; form inputs use
+ * border emphasis instead. Re-enabling desktop Tab rings requires a superseding ADR.
+ * See ADR 2026-12-19-suppress-focus-outlines.
+ */
+*:focus,
+*:focus-visible,
+.recharts-wrapper:focus,
+.recharts-wrapper *:focus {
+  outline: none;
 }
 
 .tabular-digits {

@@ -187,7 +187,7 @@ export function HistoryFilterDialog({
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, monthValue: e.target.value }))
                 }
-                className="tabular-digits mt-1.5 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text"
+                className="tabular-digits mt-1.5 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text"
                 style={{ boxShadow: "var(--shadow-inset)" }}
               />
             </div>
@@ -247,7 +247,7 @@ export function HistoryFilterDialog({
                 setDraft((prev) => ({ ...prev, search: e.target.value }))
               }
               placeholder="输入关键词搜索备注…"
-              className="h-11 w-full rounded-md border border-border-strong bg-surface pl-9 pr-3.5 text-sm text-text placeholder:text-text-muted"
+              className="h-11 w-full rounded-md border border-border-strong bg-surface pl-9 pr-3.5 text-sm text-text transition-colors duration-150 focus:border-text placeholder:text-text-muted"
               style={{ boxShadow: "var(--shadow-inset)" }}
             />
           </div>

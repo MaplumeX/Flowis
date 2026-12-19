@@ -131,7 +131,9 @@ export function StatsTrendChart({
           minWidth={0}
           initialDimension={{ width: 320, height: 200 }}
         >
+          {/* Disable Recharts default keyboard focus layer so chart taps never draw focus boxes. See ADR 2026-12-19-suppress-focus-outlines. */}
           <BarChart
+            accessibilityLayer={false}
             data={data}
             margin={{ top: 6, right: 4, left: -16, bottom: 0 }}
             barCategoryGap={period === "month" ? "18%" : "32%"}
