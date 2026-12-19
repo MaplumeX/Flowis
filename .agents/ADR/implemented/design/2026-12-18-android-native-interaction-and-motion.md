@@ -29,7 +29,7 @@ Flowis incrementally extends [the Flowis design system](2026-12-18-flowis-design
   - Dismisses when downward displacement exceeds `min(140px, 30% of panel height)` or downward velocity exceeds `500 px/s`; otherwise snaps back with spring physics.
 - **Page & stage transitions**:
   - Native Android opaque deck push/pop transitions (`DECK_PUSHED_SCREEN_VARIANTS` / `DECK_ROOT_SCREEN_VARIANTS` in `src/lib/motion.ts`) animate each full-screen opaque route layer (`bg-surface`, with its own sticky `TopBar`) strictly along `x` (`100% ↔ 0%`) over a gently shifted (`-18%`) and softly dimmed underlying screen, eliminating translucent cross-fade ghosting while preserving background scroll state.
-  - `AnimatePresence` transitions smooth `TimerView` stage changes (`DurationRuler ↔ focus guidance`, bottom CTA swaps, `TimerDisplay` phase badges) and `PostFinishToast` entry/exit + swipe-up dismiss.
+  - `AnimatePresence` transitions smooth `TimerView` stage changes (`DurationRuler ↔ focus guidance`, bottom CTA swaps, `TimerDisplay` phase badges) and `PostFinishToast` entry/exit + swipe-up dismiss. *(Inline `PostFinishToast` layout and swipe-up dismiss are partially superseded by [the root-level floating Snackbar host](2026-12-19-floating-snackbar-host.md), which moves `PostFinishToast`, `timer-error`, and `timer-update-hint` into a bottom `z-40` Material 3 Snackbar overlay.)*
   - `layoutId` shared sliding indicators animate segmented controls (`SettingsView`), quick duration anchors (`DurationRuler`), and tag filter chips (`HistoryView`), paired with `whileTap` spring press feedback across controls.
 
 ### 3. Android native shell integration & WebView hardening

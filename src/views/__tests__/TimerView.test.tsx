@@ -27,23 +27,18 @@ function renderTimerView(
 ) {
   const props: React.ComponentProps<typeof TimerView> = {
     loading: false,
-    error: null,
     tags: [],
     snapshot,
     selectedDurationMin: 25,
     selectedTagId: null,
     busyAction: false,
-    postFinish: null,
     onChangeDuration: vi.fn(),
     onStart: vi.fn().mockResolvedValue(undefined),
     onPause: vi.fn().mockResolvedValue(undefined),
     onResume: vi.fn().mockResolvedValue(undefined),
     onFinish: vi.fn().mockResolvedValue(undefined),
     onSelectTag: vi.fn().mockResolvedValue(undefined),
-    onAssignPostFinishTag: vi.fn().mockResolvedValue(undefined),
     onOpenMatters: vi.fn(),
-    onReload: vi.fn().mockResolvedValue(undefined),
-    onDismissPostFinish: vi.fn(),
     ...overrides,
   };
   return {

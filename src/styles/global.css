@@ -29,6 +29,11 @@
   --color-success-subtle: var(--success-subtle);
   --color-success-border: var(--success-border);
   --color-success-fg: var(--success-fg);
+  --color-snackbar-bg: var(--snackbar-bg);
+  --color-snackbar-fg: var(--snackbar-fg);
+  --color-snackbar-muted: var(--snackbar-muted);
+  --color-snackbar-success: var(--snackbar-success);
+  --color-snackbar-danger: var(--snackbar-danger);
 
   --radius-md: var(--radius-md);
   --radius-lg: var(--radius-lg);
@@ -205,6 +210,21 @@ input {
 
   [data-theme="dark"] .dialog-panel {
     border: 1px solid var(--border);
+  }
+
+  .snackbar-panel {
+    background-color: var(--snackbar-bg);
+    color: var(--snackbar-fg);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+  }
+
+  [data-theme="dark"] .snackbar-panel {
+    border: 1px solid var(--border);
+  }
+
+  .snackbar-action:hover {
+    background-color: color-mix(in srgb, var(--snackbar-fg) 12%, transparent);
   }
 }
 
