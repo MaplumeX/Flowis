@@ -278,8 +278,6 @@ export function SnackbarHost({
     onPointerCancel: () => setPointerPaused(false),
   };
 
-  const focusRingClass = "focus-visible:outline-[var(--snackbar-fg)]";
-
   return (
     <div
       data-testid="snackbar-host"
@@ -320,7 +318,7 @@ export function SnackbarHost({
                   hapticTap();
                   item.onAction?.();
                 }}
-                className={`inline-flex min-h-[44px] shrink-0 items-center rounded-md px-3 text-xs font-semibold text-snackbar-danger transition-colors duration-150 snackbar-action ${focusRingClass}`}
+                className="inline-flex min-h-[44px] shrink-0 items-center rounded-md px-3 text-xs font-semibold text-snackbar-danger transition-colors duration-150 snackbar-action"
               >
                 {item.actionLabel}
               </motion.button>
@@ -390,7 +388,7 @@ export function SnackbarHost({
                 hapticTap();
                 item.onUndo();
               }}
-              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-snackbar-success transition-colors duration-150 snackbar-action ${focusRingClass}`}
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-snackbar-success transition-colors duration-150 snackbar-action"
             >
               <Undo2 className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
               <span>撤销</span>
@@ -446,7 +444,7 @@ export function SnackbarHost({
                       hapticTap();
                       item.onAssignTag();
                     }}
-                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-snackbar-success transition-colors duration-150 snackbar-action ${focusRingClass}`}
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-snackbar-success transition-colors duration-150 snackbar-action"
                   >
                     <Bookmark className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
                     <span>{item.session.tagName ? "换事项" : "补选事项"}</span>
@@ -491,7 +489,7 @@ export function SnackbarHost({
                   hapticTap();
                   item.onOpen();
                 }}
-                className={`inline-flex min-h-[44px] items-center rounded-md px-3 text-xs font-semibold text-snackbar-success transition-colors duration-150 snackbar-action ${focusRingClass}`}
+                className="inline-flex min-h-[44px] items-center rounded-md px-3 text-xs font-semibold text-snackbar-success transition-colors duration-150 snackbar-action"
               >
                 查看
               </motion.button>
@@ -503,7 +501,7 @@ export function SnackbarHost({
                   hapticTap();
                   item.onDismiss();
                 }}
-                className={`inline-flex h-11 w-11 items-center justify-center rounded-full text-snackbar-muted transition-colors duration-150 snackbar-action hover:text-snackbar-fg ${focusRingClass}`}
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-snackbar-muted transition-colors duration-150 snackbar-action hover:text-snackbar-fg"
               >
                 <X className="h-4 w-4" strokeWidth={1.9} />
               </motion.button>

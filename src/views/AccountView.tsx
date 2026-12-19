@@ -633,7 +633,7 @@ export function AccountView({
                   setProbeError(null);
                   setFormError(null);
                 }}
-                className="h-11 min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-3 text-sm text-text placeholder:text-text-muted focus-visible:border-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text"
+                className="h-11 min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-3 text-sm text-text placeholder:text-text-muted transition-colors duration-150 focus:border-text"
                 style={{ boxShadow: "var(--shadow-inset)" }}
               />
               <motion.button
@@ -782,7 +782,7 @@ export function AccountView({
                 placeholder="3–32 位字母、数字或 _ . - @"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className="h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text placeholder:text-text-muted focus-visible:border-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text"
+                className="h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text placeholder:text-text-muted transition-colors duration-150 focus:border-text"
                 style={{ boxShadow: "var(--shadow-inset)" }}
               />
             </div>
@@ -806,7 +806,7 @@ export function AccountView({
                   placeholder={authMode === "register" ? "至少 8 个字符" : "输入密码"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="h-11 w-full rounded-md border border-border-strong bg-surface pr-11 pl-3 text-sm text-text placeholder:text-text-muted focus-visible:border-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text"
+                  className="h-11 w-full rounded-md border border-border-strong bg-surface pr-11 pl-3 text-sm text-text placeholder:text-text-muted transition-colors duration-150 focus:border-text"
                   style={{ boxShadow: "var(--shadow-inset)" }}
                 />
                 <button
@@ -840,7 +840,7 @@ export function AccountView({
                     placeholder="再次输入密码"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text placeholder:text-text-muted focus-visible:border-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text"
+                    className="h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text placeholder:text-text-muted transition-colors duration-150 focus:border-text"
                     style={{ boxShadow: "var(--shadow-inset)" }}
                   />
                 </div>
@@ -862,7 +862,7 @@ export function AccountView({
                       placeholder="输入管理员提供的邀请码"
                       value={inviteCode}
                       onChange={(e) => setInviteCode(e.target.value)}
-                      className="h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text placeholder:text-text-muted focus-visible:border-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text"
+                      className="h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text placeholder:text-text-muted transition-colors duration-150 focus:border-text"
                       style={{ boxShadow: "var(--shadow-inset)" }}
                     />
                   </div>

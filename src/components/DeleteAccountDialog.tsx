@@ -111,7 +111,7 @@ export function DeleteAccountDialog({
             autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text focus-visible:border-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text"
+            className="h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text"
             style={{ boxShadow: "var(--shadow-inset)" }}
           />
         </div>

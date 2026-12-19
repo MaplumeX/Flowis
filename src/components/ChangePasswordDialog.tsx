@@ -119,7 +119,7 @@ export function ChangePasswordDialog({
             aria-invalid={error ? "true" : "false"}
             aria-describedby={error ? errId : undefined}
             onChange={(e) => setCurrentPassword(e.target.value)}
-            className="h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text focus-visible:border-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text"
+            className="h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text"
             style={{ boxShadow: "var(--shadow-inset)" }}
           />
         </div>
@@ -134,7 +134,7 @@ export function ChangePasswordDialog({
             autoComplete="new-password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
-            className="h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text focus-visible:border-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text"
+            className="h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text"
             style={{ boxShadow: "var(--shadow-inset)" }}
           />
         </div>
@@ -149,7 +149,7 @@ export function ChangePasswordDialog({
             autoComplete="new-password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
-            className="h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text focus-visible:border-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text"
+            className="h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text"
             style={{ boxShadow: "var(--shadow-inset)" }}
           />
         </div>

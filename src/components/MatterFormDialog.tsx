@@ -138,7 +138,11 @@ export function MatterFormDialog({
             maxLength={24}
             aria-invalid={formError ? "true" : "false"}
             aria-describedby={formError ? errorId : undefined}
-            className="mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3.5 text-sm text-text placeholder:text-text-muted"
+            className={`mt-2 h-11 w-full rounded-md border bg-surface px-3.5 text-sm text-text transition-colors duration-150 placeholder:text-text-muted ${
+              formError
+                ? "border-danger-border"
+                : "border-border-strong focus:border-text"
+            }`}
             style={{ boxShadow: "var(--shadow-inset)" }}
           />
           {formError && (

@@ -417,7 +417,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
               }}
               aria-invalid={formError ? "true" : "false"}
               aria-describedby={formError ? errorId : undefined}
-              className="tabular-digits mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text"
+              className="tabular-digits mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text"
               style={{ boxShadow: "var(--shadow-inset)" }}
             />
           </div>
@@ -440,7 +440,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
               }}
               aria-invalid={formError ? "true" : "false"}
               aria-describedby={formError ? errorId : undefined}
-              className="tabular-digits mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text"
+              className="tabular-digits mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text"
               style={{ boxShadow: "var(--shadow-inset)" }}
             />
           </div>
@@ -470,7 +470,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
             placeholder="1–120"
             aria-invalid={formError ? "true" : "false"}
             aria-describedby={formError ? errorId : undefined}
-            className="tabular-digits mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3.5 text-sm text-text placeholder:text-text-muted"
+            className="tabular-digits mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3.5 text-sm text-text transition-colors duration-150 focus:border-text placeholder:text-text-muted"
             style={{ boxShadow: "var(--shadow-inset)" }}
           />
 
@@ -625,7 +625,11 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
             placeholder="记下这段专注的产出或想法…"
             aria-invalid={noteOverLimit || formError ? "true" : "false"}
             aria-describedby={formError ? errorId : undefined}
-            className="mt-2 w-full resize-none rounded-md border border-border-strong bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-text placeholder:text-text-muted"
+            className={`mt-2 w-full resize-none rounded-md border bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-text transition-colors duration-150 placeholder:text-text-muted ${
+              noteOverLimit
+                ? "border-danger-border"
+                : "border-border-strong focus:border-text"
+            }`}
             style={{ boxShadow: "var(--shadow-inset)" }}
           />
         </div>

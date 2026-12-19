@@ -500,8 +500,10 @@ export function SettingsView({
                 </p>
               </div>
               <div
-                className={`flex h-11 w-[104px] shrink-0 items-center rounded-md border bg-surface px-3 transition-colors duration-150 focus-within:border-text has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-text ${
-                  graceError ? "border-danger-border" : "border-border-strong"
+                className={`flex h-11 w-[104px] shrink-0 items-center rounded-md border bg-surface px-3 transition-colors duration-150 ${
+                  graceError
+                    ? "border-danger-border"
+                    : "border-border-strong focus-within:border-text"
                 }`}
                 style={{ boxShadow: "var(--shadow-inset)" }}
               >
@@ -527,7 +529,7 @@ export function SettingsView({
                       e.currentTarget.blur();
                     }
                   }}
-                  className="tabular-digits w-full min-w-0 bg-transparent text-right text-sm font-semibold text-text focus-visible:outline-none placeholder:font-normal placeholder:text-text-muted"
+                  className="tabular-digits w-full min-w-0 bg-transparent text-right text-sm font-semibold text-text placeholder:font-normal placeholder:text-text-muted"
                 />
                 <span
                   aria-hidden="true"
@@ -605,8 +607,10 @@ export function SettingsView({
 
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <div
-                className={`flex h-11 w-[124px] shrink-0 items-center rounded-md border bg-surface px-3 transition-colors duration-150 focus-within:border-text has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-text ${
-                  quickError ? "border-danger-border" : "border-border-strong"
+                className={`flex h-11 w-[124px] shrink-0 items-center rounded-md border bg-surface px-3 transition-colors duration-150 ${
+                  quickError
+                    ? "border-danger-border"
+                    : "border-border-strong focus-within:border-text"
                 } ${isQuickFull ? "opacity-60" : ""}`}
                 style={{ boxShadow: "var(--shadow-inset)" }}
               >
@@ -631,7 +635,7 @@ export function SettingsView({
                       handleAddQuickDuration();
                     }
                   }}
-                  className="tabular-digits w-full min-w-0 bg-transparent text-right text-sm font-semibold text-text focus-visible:outline-none placeholder:font-normal placeholder:text-text-muted disabled:cursor-not-allowed"
+                  className="tabular-digits w-full min-w-0 bg-transparent text-right text-sm font-semibold text-text placeholder:font-normal placeholder:text-text-muted disabled:cursor-not-allowed"
                 />
                 <span
                   aria-hidden="true"
