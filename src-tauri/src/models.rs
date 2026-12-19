@@ -105,6 +105,12 @@ impl CueMode {
     }
 }
 
+pub const DEFAULT_QUICK_DURATIONS_MIN: [u32; 4] = [15, 25, 45, 60];
+
+pub fn default_quick_durations_min() -> Vec<u32> {
+    DEFAULT_QUICK_DURATIONS_MIN.to_vec()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -113,6 +119,8 @@ pub struct AppSettings {
     pub cue_mode: CueMode,
     pub keep_screen_on: bool,
     pub last_duration_min: u32,
+    #[serde(default = "default_quick_durations_min")]
+    pub quick_durations_min: Vec<u32>,
     #[serde(default)]
     pub focus_mode_enabled: bool,
     #[serde(default)]
@@ -127,6 +135,7 @@ impl Default for AppSettings {
             cue_mode: CueMode::SoundVibrate,
             keep_screen_on: false,
             last_duration_min: 25,
+            quick_durations_min: default_quick_durations_min(),
             focus_mode_enabled: false,
             focus_mode_dnd: false,
         }

@@ -8,6 +8,7 @@ import {
 import { playGentleCue } from "../lib/sound";
 import {
   DEFAULT_GRACE_SEC,
+  DEFAULT_QUICK_DURATIONS_MIN,
   type AppSettings,
   type FinishResult,
   type FocusSession,
@@ -23,6 +24,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   cueMode: "sound_vibrate",
   keepScreenOn: false,
   lastDurationMin: 25,
+  quickDurationsMin: [...DEFAULT_QUICK_DURATIONS_MIN],
   focusModeEnabled: false,
   focusModeDnd: false,
 };

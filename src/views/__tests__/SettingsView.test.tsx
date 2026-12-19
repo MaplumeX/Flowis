@@ -10,6 +10,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   cueMode: "sound_vibrate",
   keepScreenOn: false,
   lastDurationMin: 25,
+  quickDurationsMin: [15, 25, 45, 60],
   focusModeEnabled: false,
   focusModeDnd: false,
 };
@@ -238,5 +239,113 @@ describe("SettingsView", () => {
     expect(
       screen.queryByRole("switch", { name: "联动系统免打扰" })
     ).not.toBeInTheDocument();
+  });
+
+  it("adds, validates, removes, and resets quick duration presets", async () => {
+    const bridge = createMockBridge();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+
+    const { rerender } = render(
+      <SettingsView
+        bridge={bridge}
+        settings={DEFAULT_SETTINGS}
+        onSave={onSave}
+      />
+    );
+
+    expect(screen.getByText("15m")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "恢复默认" })).not.toBeInTheDocument();
+
+    const input = screen.getByLabelText("新增快捷时长（分钟）") as HTMLInputElement;
+    const addButton = screen.getByRole("button", { name: "添加" });
+
+    // Rejects duplicate duration
+    fireEvent.change(input, { target: { value: "25" } });
+    fireEvent.click(addButton);
+    expect(screen.getByRole("alert")).toHaveTextContent("已存在 25 分钟");
+    expect(onSave).not.toHaveBeenCalled();
+
+    // Rejects out-of-range duration (0 or >120)
+    fireEvent.change(input, { target: { value: "0" } });
+    fireEvent.click(addButton);
+    expect(screen.getByRole("alert")).toHaveTextContent("1–120");
+    fireEvent.change(input, { target: { value: "150" } });
+    fireEvent.click(addButton);
+    expect(screen.getByRole("alert")).toHaveTextContent("1–120");
+    expect(onSave).not.toHaveBeenCalled();
+
+    // Adds valid duration and auto-sorts ascending
+    fireEvent.change(input, { target: { value: "10分" } });
+    expect(input.value).toBe("10");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        ...DEFAULT_SETTINGS,
+        quickDurationsMin: [10, 15, 25, 45, 60],
+      });
+    });
+
+    const withFive: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      quickDurationsMin: [10, 15, 25, 45, 60],
+    };
+    rerender(
+      <SettingsView bridge={bridge} settings={withFive} onSave={onSave} />
+    );
+
+    // Reset button appears once presets differ from default
+    expect(screen.getByRole("button", { name: "恢复默认" })).toBeInTheDocument();
+
+    // Adding a 6th item hits the max cap and disables input/add
+    fireEvent.change(input, { target: { value: "90" } });
+    fireEvent.click(addButton);
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        ...DEFAULT_SETTINGS,
+        quickDurationsMin: [10, 15, 25, 45, 60, 90],
+      });
+    });
+
+    const withSix: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      quickDurationsMin: [10, 15, 25, 45, 60, 90],
+    };
+    rerender(
+      <SettingsView bridge={bridge} settings={withSix} onSave={onSave} />
+    );
+    expect(screen.getByLabelText("新增快捷时长（分钟）")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
+    expect(screen.getByText("已达上限（6 个）")).toBeInTheDocument();
+
+    // Removing a preset persists the updated list
+    fireEvent.click(screen.getByRole("button", { name: "移除 10 分钟" }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        ...DEFAULT_SETTINGS,
+        quickDurationsMin: [15, 25, 45, 60, 90],
+      });
+    });
+
+    // Reset restores defaults
+    fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        ...DEFAULT_SETTINGS,
+        quickDurationsMin: [15, 25, 45, 60],
+      });
+    });
+
+    // Only one preset left disables removal
+    rerender(
+      <SettingsView
+        bridge={bridge}
+        settings={{ ...DEFAULT_SETTINGS, quickDurationsMin: [30] }}
+        onSave={onSave}
+      />
+    );
+    expect(
+      screen.queryByRole("button", { name: "移除 30 分钟" })
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("至少保留 1 个")).toBeInTheDocument();
   });
 });

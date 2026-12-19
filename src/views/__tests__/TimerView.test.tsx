@@ -198,4 +198,21 @@ describe("TimerView", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onExitImmersive).toHaveBeenCalledTimes(1);
   });
+
+  it("renders configured quick durations and invokes onChangeDuration on tap", () => {
+    const { props } = renderTimerView(makeSnapshot({ phase: "idle" }), {
+      quickDurationsMin: [10, 20, 50, 90],
+      selectedDurationMin: 20,
+    });
+
+    expect(screen.getByRole("button", { name: "10m" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "20m" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(screen.queryByRole("button", { name: "15m" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "90m" }));
+    expect(props.onChangeDuration).toHaveBeenCalledWith(90);
+  });
 });

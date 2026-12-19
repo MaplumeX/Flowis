@@ -384,6 +384,7 @@ mod tests {
                 cue_mode: CueMode::Vibrate,
                 keep_screen_on: true,
                 last_duration_min: 45,
+                quick_durations_min: vec![10, 25, 50],
                 focus_mode_enabled: true,
                 focus_mode_dnd: true,
             })
@@ -523,12 +524,64 @@ mod tests {
         assert!(!saved.focus_mode_dnd);
         assert_eq!(db.get_settings().unwrap(), saved);
 
-        // Deserializing legacy JSON without focusMode* keys defaults cleanly to false.
+        // Deserializing legacy JSON without focusMode* or quickDurationsMin keys defaults cleanly.
         let legacy: AppSettings = serde_json::from_str(
             r#"{"themeMode":"light","graceSec":30,"cueMode":"silent","keepScreenOn":false,"lastDurationMin":25}"#,
         )
         .unwrap();
         assert!(!legacy.focus_mode_enabled);
         assert!(!legacy.focus_mode_dnd);
+        assert_eq!(legacy.quick_durations_min, vec![15, 25, 45, 60]);
+    }
+
+    #[test]
+    fn quick_durations_persist_normalize_and_fallback() {
+        let db = Database::open_in_memory().unwrap();
+        assert_eq!(
+            db.get_settings().unwrap().quick_durations_min,
+            vec![15, 25, 45, 60]
+        );
+
+        // Deduplicates, sorts ascending, drops 0, clamps >120, and caps at 6
+        let saved = db
+            .save_settings(&AppSettings {
+                quick_durations_min: vec![90, 0, 15, 15, 5, 200, 30, 45, 60, 75],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(saved.quick_durations_min, vec![5, 15, 30, 45, 60, 75]);
+        assert_eq!(
+            db.get_settings().unwrap().quick_durations_min,
+            vec![5, 15, 30, 45, 60, 75]
+        );
+
+        // Clamping >120 merges into 120 without duplicates
+        let clamped = db
+            .save_settings(&AppSettings {
+                quick_durations_min: vec![120, 200, 10],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(clamped.quick_durations_min, vec![10, 120]);
+
+        // Empty or all-zero list falls back to default presets
+        let fallback = db
+            .save_settings(&AppSettings {
+                quick_durations_min: vec![0],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(fallback.quick_durations_min, vec![15, 25, 45, 60]);
+
+        // Corrupted JSON in app_settings falls back cleanly to defaults
+        assert_eq!(
+            crate::db::normalize_quick_durations(&[]),
+            vec![15, 25, 45, 60]
+        );
+        let legacy: AppSettings = serde_json::from_str(
+            r#"{"themeMode":"dark","graceSec":30,"cueMode":"silent","keepScreenOn":true,"lastDurationMin":45}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.quick_durations_min, vec![15, 25, 45, 60]);
     }
 }
