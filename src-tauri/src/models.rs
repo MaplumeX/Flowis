@@ -345,3 +345,179 @@ pub struct StatsPayload {
     pub status_breakdown: StatusBreakdown,
     pub streak: StreakSummary,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncTagRecord {
+    pub id: String,
+    pub name: String,
+    pub color_key: String,
+    pub created_at_ms: i64,
+    pub archived_at_ms: Option<i64>,
+    pub sort_order: i64,
+    pub updated_at_ms: i64,
+    pub deleted_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncSessionRecord {
+    pub id: String,
+    pub tag_id: Option<String>,
+    pub started_at_ms: i64,
+    pub ended_at_ms: i64,
+    pub planned_sec: u64,
+    pub actual_focus_sec: u64,
+    pub overtime_sec: u64,
+    pub paused_sec: u64,
+    pub status: String,
+    pub note: Option<String>,
+    pub updated_at_ms: i64,
+    pub deleted_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncSettingRecord {
+    pub key: String,
+    pub value: String,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncDirtyBatch {
+    pub tags: Vec<SyncTagRecord>,
+    pub sessions: Vec<SyncSessionRecord>,
+    pub settings: Vec<SyncSettingRecord>,
+}
+
+impl SyncDirtyBatch {
+    pub fn is_empty(&self) -> bool {
+        self.tags.is_empty() && self.sessions.is_empty() && self.settings.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncChangesBatch {
+    pub server_time_ms: i64,
+    pub latest_seq: u64,
+    pub has_more: bool,
+    pub tags: Vec<SyncTagRecord>,
+    pub sessions: Vec<SyncSessionRecord>,
+    pub settings: Vec<SyncSettingRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncStateRecord {
+    pub server_url: Option<String>,
+    pub allow_insecure_http: bool,
+    pub user_id: Option<String>,
+    pub username: Option<String>,
+    pub device_id: String,
+    pub logged_in: bool,
+    pub session_expired: bool,
+    pub last_pulled_seq: u64,
+    pub last_synced_at_ms: Option<i64>,
+    pub last_sync_error: Option<String>,
+    pub last_owner_key: Option<String>,
+    pub last_owner_username: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HttpSecurityLevel {
+    Https,
+    LanHttp,
+    PublicHttp,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountState {
+    pub logged_in: bool,
+    pub server_url: Option<String>,
+    pub http_security: Option<HttpSecurityLevel>,
+    pub allow_insecure_http: bool,
+    pub user_id: Option<String>,
+    pub username: Option<String>,
+    pub device_id: String,
+    pub pending_changes: u64,
+    pub last_synced_at_ms: Option<i64>,
+    pub last_sync_error: Option<String>,
+    pub session_expired: bool,
+    pub last_owner_username: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInfo {
+    pub service: String,
+    pub api_version: u32,
+    pub server_version: String,
+    pub registration_allowed: bool,
+    pub invite_code_required: bool,
+    pub normalized_url: String,
+    pub http_security: HttpSecurityLevel,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncResult {
+    pub pushed_count: u64,
+    pub pulled_count: u64,
+    pub latest_seq: u64,
+    pub synced_at_ms: i64,
+    pub account_state: AccountState,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthActionResult {
+    pub status: String,
+    pub previous_username: Option<String>,
+    pub target_username: Option<String>,
+    pub account_state: Option<AccountState>,
+    pub sync_result: Option<SyncResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthDeviceSession {
+    pub id: String,
+    pub device_id: String,
+    pub device_name: String,
+    pub created_at_ms: i64,
+    pub last_used_at_ms: i64,
+    pub expires_at_ms: i64,
+    pub is_current: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterAccountInput {
+    pub server_url: String,
+    #[serde(default)]
+    pub allow_insecure_http: bool,
+    pub username: String,
+    pub password: String,
+    pub invite_code: Option<String>,
+    pub device_name: Option<String>,
+    #[serde(default)]
+    pub confirm_local_wipe: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginAccountInput {
+    pub server_url: String,
+    #[serde(default)]
+    pub allow_insecure_http: bool,
+    pub username: String,
+    pub password: String,
+    pub device_name: Option<String>,
+    #[serde(default)]
+    pub confirm_local_wipe: bool,
+}

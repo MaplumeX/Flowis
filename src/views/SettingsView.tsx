@@ -4,6 +4,7 @@ import { AlertCircle, Check, ChevronRight, Plus, X } from "lucide-react";
 import { hapticTap } from "../lib/haptics";
 import { CONTROL_SPRING, INDICATOR_SPRING, SNAPPY_TAP } from "../lib/motion";
 import type { FocusBridge } from "../lib/tauriBridge";
+import type { AccountState } from "../types/account";
 import {
   DEFAULT_GRACE_SEC,
   DEFAULT_QUICK_DURATIONS_MIN,
@@ -26,9 +27,12 @@ interface SettingsViewProps {
   error?: string | null;
   appVersion?: string;
   hasUpdate?: boolean;
+  accountState?: AccountState;
+  accountSyncing?: boolean;
   onSave: (next: AppSettings) => Promise<void>;
   onReload?: () => Promise<void>;
   onOpenAbout?: () => void;
+  onOpenAccount?: () => void;
 }
 
 const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
@@ -154,9 +158,12 @@ export function SettingsView({
   error = null,
   appVersion,
   hasUpdate = false,
+  accountState,
+  accountSyncing = false,
   onSave,
   onReload,
   onOpenAbout,
+  onOpenAccount,
 }: SettingsViewProps) {
   const [saving, setSaving] = useState(false);
   const [graceDraft, setGraceDraft] = useState(() => String(settings.graceSec));
@@ -387,6 +394,70 @@ export function SettingsView({
             </motion.button>
           )}
         </div>
+      )}
+
+      {/* Group 0: Account & Sync */}
+      {onOpenAccount && (
+        <section aria-label="账号与同步">
+          <h2 className="mb-2 px-1 text-xs font-semibold tracking-wide text-text-muted">
+            账号与同步
+          </h2>
+          <div className="surface-card overflow-hidden">
+            <button
+              type="button"
+              onClick={() => {
+                hapticTap(bridge);
+                onOpenAccount();
+              }}
+              className="flex min-h-[58px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-surface-sunken/60"
+            >
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-text">
+                  {accountState?.loggedIn
+                    ? accountState.username || "已登录同步账号"
+                    : "未登录"}
+                </p>
+                <p className="mt-0.5 truncate text-xs text-text-muted">
+                  {accountState?.loggedIn
+                    ? accountState.sessionExpired
+                      ? "登录已过期，点击重新登录"
+                      : accountSyncing
+                        ? "正在同步…"
+                        : accountState.lastSyncError
+                          ? "同步异常，点击查看与重试"
+                          : accountState.pendingChanges > 0
+                            ? `${accountState.pendingChanges} 条变更待同步`
+                            : "已连接自建同步服务"
+                    : "本地离线模式 · 可连接 Docker 自建服务"}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {accountState?.loggedIn &&
+                  (accountState.sessionExpired ||
+                    Boolean(accountState.lastSyncError)) && (
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 rounded-full bg-danger-cta"
+                    />
+                  )}
+                {accountState?.loggedIn &&
+                  !accountState.sessionExpired &&
+                  !accountState.lastSyncError &&
+                  !accountSyncing && (
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 rounded-full bg-success-fg"
+                    />
+                  )}
+                <ChevronRight
+                  className="h-4 w-4 text-text-muted"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              </div>
+            </button>
+          </div>
+        </section>
       )}
 
       {/* Group 1: Appearance */}

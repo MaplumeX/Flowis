@@ -27,6 +27,16 @@ import {
   type TrendBucket,
   type UpdateSessionInput,
 } from "../types/focus";
+import type {
+  AccountState,
+  AuthActionResult,
+  AuthDeviceSession,
+  HttpSecurityLevel,
+  LoginAccountInput,
+  RegisterAccountInput,
+  ServerInfo,
+  SyncResult,
+} from "../types/account";
 import type { InstallLaunchResult, UpdateCheckResult } from "./updater";
 
 export interface FocusBridge {
@@ -76,6 +86,25 @@ export interface FocusBridge {
   cancelUpdateDownload(): Promise<void>;
   openUnknownSourcesSettings(): Promise<void>;
   openExternalUrl(url: string): Promise<void>;
+  getAccountState(): Promise<AccountState>;
+  probeSyncServer(
+    serverUrl: string,
+    allowInsecureHttp: boolean
+  ): Promise<ServerInfo>;
+  registerAccount(input: RegisterAccountInput): Promise<AuthActionResult>;
+  loginAccount(input: LoginAccountInput): Promise<AuthActionResult>;
+  syncNow(): Promise<SyncResult>;
+  logoutAccount(clearLocalData: boolean): Promise<AccountState>;
+  changeAccountPassword(
+    currentPassword: string,
+    newPassword: string
+  ): Promise<void>;
+  listAccountSessions(): Promise<AuthDeviceSession[]>;
+  revokeAccountSession(sessionId: string): Promise<void>;
+  deleteAccount(
+    password: string,
+    clearLocalData: boolean
+  ): Promise<AccountState>;
 }
 
 export function isTauriRuntime(): boolean {
@@ -146,6 +175,21 @@ function createTauriBridge(): FocusBridge {
     cancelUpdateDownload: () => invoke("cancel_update_download"),
     openUnknownSourcesSettings: () => invoke("open_unknown_sources_settings"),
     openExternalUrl: (url) => invoke("open_external_url", { url }),
+    getAccountState: () => invoke("get_account_state"),
+    probeSyncServer: (serverUrl, allowInsecureHttp) =>
+      invoke("probe_sync_server", { serverUrl, allowInsecureHttp }),
+    registerAccount: (input) => invoke("register_account", { input }),
+    loginAccount: (input) => invoke("login_account", { input }),
+    syncNow: () => invoke("sync_now"),
+    logoutAccount: (clearLocalData) =>
+      invoke("logout_account", { clearLocalData }),
+    changeAccountPassword: (currentPassword, newPassword) =>
+      invoke("change_account_password", { currentPassword, newPassword }),
+    listAccountSessions: () => invoke("list_account_sessions"),
+    revokeAccountSession: (sessionId) =>
+      invoke("revoke_account_session", { sessionId }),
+    deleteAccount: (password, clearLocalData) =>
+      invoke("delete_account", { password, clearLocalData }),
   };
 }
 
@@ -164,6 +208,46 @@ interface MockActive {
  * In-memory mirror of the Rust state machine for browser preview and tests.
  * Keeps `vite preview` and automated visual audits deterministic outside Tauri.
  */
+export function classifyMockServerUrl(raw: string): {
+  normalizedUrl: string;
+  httpSecurity: HttpSecurityLevel;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) throw new Error("请输入服务器地址");
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("服务器地址格式无效，请输入完整 URL（如 https://flowis.example.com）");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("仅支持 https:// 或 http:// 服务器地址");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("服务器地址不能包含内嵌用户名或密码");
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error("服务器地址不能包含查询参数或锚点");
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isLan =
+    host === "localhost" ||
+    host.endsWith(".local") ||
+    host.endsWith(".lan") ||
+    host.endsWith(".ts.net") ||
+    host === "::1" ||
+    host === "[::1]" ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host);
+  const httpSecurity: HttpSecurityLevel =
+    parsed.protocol === "https:" ? "https" : isLan ? "lan_http" : "public_http";
+  const normalizedUrl = parsed.toString().replace(/\/+$/, "");
+  return { normalizedUrl, httpSecurity };
+}
+
 export function createMockBridge(options?: {
   empty?: boolean;
   immersive?: boolean;
@@ -172,6 +256,7 @@ export function createMockBridge(options?: {
   backgroundReminderStatus?: BackgroundReminderStatus;
   updateCheckResult?: UpdateCheckResult;
   installPermissionGranted?: boolean;
+  initialAccountState?: Partial<AccountState>;
 }): FocusBridge {
   const nowFn = options?.now ?? (() => Date.now());
   const baseNow = nowFn();
@@ -193,6 +278,47 @@ export function createMockBridge(options?: {
     size: null,
     releasePageUrl: null,
   };
+
+  let accountState: AccountState = {
+    loggedIn: false,
+    serverUrl: null,
+    httpSecurity: null,
+    allowInsecureHttp: false,
+    userId: null,
+    username: null,
+    deviceId: "mock-device-01",
+    pendingChanges: 0,
+    lastSyncedAtMs: null,
+    lastSyncError: null,
+    sessionExpired: false,
+    lastOwnerUsername: null,
+    ...options?.initialAccountState,
+  };
+  let mockOwnerKey: string | null = accountState.loggedIn
+    ? `${accountState.serverUrl}|${accountState.userId}`
+    : null;
+  let mockSeq = 1;
+  let mockPassword = "password-123";
+  let mockDevices: AuthDeviceSession[] = [
+    {
+      id: "sess-current",
+      deviceId: "mock-device-01",
+      deviceName: "Linux 桌面端",
+      createdAtMs: baseNow - 7 * 86_400_000,
+      lastUsedAtMs: baseNow - 5 * 60_000,
+      expiresAtMs: baseNow + 23 * 86_400_000,
+      isCurrent: true,
+    },
+    {
+      id: "sess-phone",
+      deviceId: "mock-phone-02",
+      deviceName: "Android 客户端",
+      createdAtMs: baseNow - 3 * 86_400_000,
+      lastUsedAtMs: baseNow - 2 * 3_600_000,
+      expiresAtMs: baseNow + 27 * 86_400_000,
+      isCurrent: false,
+    },
+  ];
 
   let settings: AppSettings = {
     themeMode: "system",
@@ -1175,6 +1301,233 @@ export function createMockBridge(options?: {
       if (typeof window !== "undefined") {
         window.open(url, "_blank", "noopener,noreferrer");
       }
+    },
+    async getAccountState() {
+      return { ...accountState };
+    },
+    async probeSyncServer(serverUrl, allowInsecureHttp) {
+      const { normalizedUrl, httpSecurity } = classifyMockServerUrl(serverUrl);
+      if (httpSecurity !== "https" && !allowInsecureHttp) {
+        throw new Error(
+          httpSecurity === "lan_http"
+            ? "当前为局域网未加密 HTTP 地址，请先勾选确认允许明文 HTTP 连接"
+            : "当前为公网未加密 HTTP 地址，存在明文传输风险；请改用 HTTPS 或显式确认允许"
+        );
+      }
+      return {
+        service: "flowis-sync",
+        apiVersion: 1,
+        serverVersion: "0.1.0",
+        registrationAllowed: true,
+        inviteCodeRequired: false,
+        normalizedUrl,
+        httpSecurity,
+      };
+    },
+    async registerAccount(input) {
+      const { normalizedUrl, httpSecurity } = classifyMockServerUrl(
+        input.serverUrl
+      );
+      if (httpSecurity !== "https" && !input.allowInsecureHttp) {
+        throw new Error("请先勾选确认允许明文 HTTP 连接");
+      }
+      const trimmedUser = input.username.trim();
+      if (trimmedUser.length < 3) throw new Error("用户名长度需在 3–32 个字符之间");
+      if (input.password.length < 8) throw new Error("密码长度需在 8–128 个字符之间");
+      const targetUserId = `mock-${trimmedUser.toLowerCase()}`;
+      const targetOwnerKey = `${normalizedUrl}|${targetUserId}`;
+      const hasLocal = tags.length > 0 || sessions.length > 0;
+      if (
+        mockOwnerKey &&
+        mockOwnerKey !== targetOwnerKey &&
+        hasLocal &&
+        !input.confirmLocalWipe
+      ) {
+        return {
+          status: "requires_local_wipe_confirmation",
+          previousUsername: accountState.lastOwnerUsername,
+          targetUsername: trimmedUser,
+          accountState: null,
+          syncResult: null,
+        };
+      }
+      if (mockOwnerKey && mockOwnerKey !== targetOwnerKey && input.confirmLocalWipe) {
+        if (active) throw new Error("当前有进行中的专注，请先结束专注后再清除本机数据");
+        tags = [];
+        sessions = [];
+      }
+      mockPassword = input.password;
+      mockOwnerKey = targetOwnerKey;
+      const syncedAt = nowFn();
+      accountState = {
+        ...accountState,
+        loggedIn: true,
+        serverUrl: normalizedUrl,
+        httpSecurity,
+        allowInsecureHttp: input.allowInsecureHttp,
+        userId: targetUserId,
+        username: trimmedUser,
+        pendingChanges: 0,
+        lastSyncedAtMs: syncedAt,
+        lastSyncError: null,
+        sessionExpired: false,
+        lastOwnerUsername: trimmedUser,
+      };
+      return {
+        status: "ok",
+        previousUsername: null,
+        targetUsername: null,
+        accountState: { ...accountState },
+        syncResult: {
+          pushedCount: 0,
+          pulledCount: 0,
+          latestSeq: ++mockSeq,
+          syncedAtMs: syncedAt,
+          accountState: { ...accountState },
+        },
+      };
+    },
+    async loginAccount(input) {
+      const { normalizedUrl, httpSecurity } = classifyMockServerUrl(
+        input.serverUrl
+      );
+      if (httpSecurity !== "https" && !input.allowInsecureHttp) {
+        throw new Error("请先勾选确认允许明文 HTTP 连接");
+      }
+      const trimmedUser = input.username.trim();
+      if (!trimmedUser || !input.password) throw new Error("请输入用户名和密码");
+      const targetUserId = `mock-${trimmedUser.toLowerCase()}`;
+      const targetOwnerKey = `${normalizedUrl}|${targetUserId}`;
+      const hasLocal = tags.length > 0 || sessions.length > 0;
+      if (
+        mockOwnerKey &&
+        mockOwnerKey !== targetOwnerKey &&
+        hasLocal &&
+        !input.confirmLocalWipe
+      ) {
+        return {
+          status: "requires_local_wipe_confirmation",
+          previousUsername: accountState.lastOwnerUsername,
+          targetUsername: trimmedUser,
+          accountState: null,
+          syncResult: null,
+        };
+      }
+      if (mockOwnerKey && mockOwnerKey !== targetOwnerKey && input.confirmLocalWipe) {
+        if (active) throw new Error("当前有进行中的专注，请先结束专注后再清除本机数据");
+        tags = [];
+        sessions = [];
+      }
+      mockOwnerKey = targetOwnerKey;
+      const syncedAt = nowFn();
+      accountState = {
+        ...accountState,
+        loggedIn: true,
+        serverUrl: normalizedUrl,
+        httpSecurity,
+        allowInsecureHttp: input.allowInsecureHttp,
+        userId: targetUserId,
+        username: trimmedUser,
+        pendingChanges: 0,
+        lastSyncedAtMs: syncedAt,
+        lastSyncError: null,
+        sessionExpired: false,
+        lastOwnerUsername: trimmedUser,
+      };
+      return {
+        status: "ok",
+        previousUsername: null,
+        targetUsername: null,
+        accountState: { ...accountState },
+        syncResult: {
+          pushedCount: 0,
+          pulledCount: 0,
+          latestSeq: ++mockSeq,
+          syncedAtMs: syncedAt,
+          accountState: { ...accountState },
+        },
+      };
+    },
+    async syncNow() {
+      if (!accountState.loggedIn) throw new Error("尚未登录同步账号");
+      if (accountState.sessionExpired) throw new Error("登录态已过期，请重新登录");
+      const syncedAt = nowFn();
+      accountState = {
+        ...accountState,
+        pendingChanges: 0,
+        lastSyncedAtMs: syncedAt,
+        lastSyncError: null,
+      };
+      return {
+        pushedCount: 0,
+        pulledCount: 0,
+        latestSeq: ++mockSeq,
+        syncedAtMs: syncedAt,
+        accountState: { ...accountState },
+      };
+    },
+    async logoutAccount(clearLocalData) {
+      if (clearLocalData && active) {
+        throw new Error("当前有进行中的专注，请先结束专注后再清除本机数据");
+      }
+      accountState = {
+        ...accountState,
+        loggedIn: false,
+        sessionExpired: false,
+        userId: null,
+        username: null,
+        lastSyncError: null,
+      };
+      if (clearLocalData) {
+        tags = [];
+        sessions = [];
+        mockOwnerKey = null;
+        accountState.lastOwnerUsername = null;
+        accountState.pendingChanges = 0;
+        accountState.lastSyncedAtMs = null;
+      }
+      return { ...accountState };
+    },
+    async changeAccountPassword(currentPassword, newPassword) {
+      if (currentPassword !== mockPassword) {
+        throw new Error("当前密码不正确");
+      }
+      if (newPassword.length < 8) {
+        throw new Error("密码长度需在 8–128 个字符之间");
+      }
+      mockPassword = newPassword;
+      mockDevices = mockDevices.filter((d) => d.isCurrent);
+    },
+    async listAccountSessions() {
+      return mockDevices.map((d) => ({ ...d }));
+    },
+    async revokeAccountSession(sessionId) {
+      mockDevices = mockDevices.filter((d) => d.id !== sessionId);
+    },
+    async deleteAccount(password, clearLocalData) {
+      if (clearLocalData && active) {
+        throw new Error("当前有进行中的专注，请先结束专注后再清除本机数据");
+      }
+      if (password !== mockPassword) {
+        throw new Error("密码不正确，无法注销账号");
+      }
+      accountState = {
+        ...accountState,
+        loggedIn: false,
+        sessionExpired: false,
+        userId: null,
+        username: null,
+        lastSyncError: null,
+        lastSyncedAtMs: null,
+        pendingChanges: 0,
+        lastOwnerUsername: null,
+      };
+      mockOwnerKey = null;
+      if (clearLocalData) {
+        tags = [];
+        sessions = [];
+      }
+      return { ...accountState };
     },
   };
 }

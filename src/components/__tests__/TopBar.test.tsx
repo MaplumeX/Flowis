@@ -80,5 +80,10 @@ describe("TopBar", () => {
 
     rerender(<TopBar view="about" onBack={vi.fn()} />);
     expect(screen.getByRole("heading", { name: "关于" })).toBeInTheDocument();
+
+    rerender(<TopBar view="account" onBack={vi.fn()} />);
+    expect(
+      screen.getByRole("heading", { name: "账号与同步" })
+    ).toBeInTheDocument();
   });
 });

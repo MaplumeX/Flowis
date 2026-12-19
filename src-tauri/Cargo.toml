@@ -19,7 +19,14 @@ serde_json = "1"
 rusqlite = { version = "0.34", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 thiserror = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+tokio = { version = "1", features = ["sync", "time"] }
+url = "2"
 tauri-plugin-focus-service = { path = "plugins/tauri-plugin-focus-service" }
+
+[dev-dependencies]
+flowis-server = { path = "../server" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
 
 [profile.release]
 codegen-units = 1

@@ -10,7 +10,9 @@ use uuid::Uuid;
 use crate::models::{
     ActiveSessionRecord, AppSettings, CueMode, FocusSession, HistoryPayload, HistoryQuery,
     HistorySummary, HourlyBucket, SessionStatus, StatsPayload, StatsQuery, StatusBreakdown,
-    StreakSummary, Tag, TagStatItem, ThemeMode, TimerMode, TrendBucket, UpdateSessionInput,
+    StreakSummary, SyncChangesBatch, SyncDirtyBatch, SyncSessionRecord, SyncSettingRecord,
+    SyncStateRecord, SyncTagRecord, Tag, TagStatItem, ThemeMode, TimerMode, TrendBucket,
+    UpdateSessionInput,
 };
 
 #[derive(Debug, Error)]
@@ -37,6 +39,17 @@ pub const MAX_QUICK_DURATIONS: usize = 6;
 pub const MAX_NOTE_LENGTH: usize = 200;
 pub const HISTORY_PAGE_SIZE: usize = 50;
 pub const MAX_HISTORY_PAGE_SIZE: usize = 200;
+pub const SYNCED_SETTING_KEYS: [&str; 5] = [
+    "grace_sec",
+    "quick_durations_min",
+    "last_duration_min",
+    "last_timer_mode",
+    "cue_mode",
+];
+
+fn next_updated_at(prev: i64, now_ms: i64) -> i64 {
+    now_ms.max(prev.saturating_add(1))
+}
 
 fn normalize_note(raw: Option<&str>) -> Result<Option<String>, DbError> {
     let Some(s) = raw else {
@@ -120,11 +133,14 @@ impl Database {
 
             CREATE TABLE IF NOT EXISTS tags (
                 id TEXT PRIMARY KEY,
-                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                name TEXT NOT NULL,
                 color_key TEXT NOT NULL DEFAULT 'stone',
                 created_at_ms INTEGER NOT NULL,
                 archived_at_ms INTEGER NULL,
-                sort_order INTEGER NOT NULL DEFAULT 0
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                updated_at_ms INTEGER NOT NULL DEFAULT 0,
+                deleted_at_ms INTEGER NULL,
+                sync_dirty INTEGER NOT NULL DEFAULT 1
             );
 
             CREATE TABLE IF NOT EXISTS focus_sessions (
@@ -137,7 +153,10 @@ impl Database {
                 overtime_sec INTEGER NOT NULL,
                 paused_sec INTEGER NOT NULL,
                 status TEXT NOT NULL,
-                note TEXT NULL
+                note TEXT NULL,
+                updated_at_ms INTEGER NOT NULL DEFAULT 0,
+                deleted_at_ms INTEGER NULL,
+                sync_dirty INTEGER NOT NULL DEFAULT 1
             );
 
             CREATE INDEX IF NOT EXISTS idx_focus_sessions_started
@@ -162,6 +181,28 @@ impl Database {
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS sync_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                server_url TEXT NULL,
+                allow_insecure_http INTEGER NOT NULL DEFAULT 0,
+                user_id TEXT NULL,
+                username TEXT NULL,
+                device_id TEXT NOT NULL,
+                logged_in INTEGER NOT NULL DEFAULT 0,
+                session_expired INTEGER NOT NULL DEFAULT 0,
+                last_pulled_seq INTEGER NOT NULL DEFAULT 0,
+                last_synced_at_ms INTEGER NULL,
+                last_sync_error TEXT NULL,
+                last_owner_key TEXT NULL,
+                last_owner_username TEXT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS setting_sync_meta (
+                key TEXT PRIMARY KEY,
+                updated_at_ms INTEGER NOT NULL,
+                sync_dirty INTEGER NOT NULL DEFAULT 0
+            );
             ",
         )?;
 
@@ -171,6 +212,121 @@ impl Database {
         // Keeps rollback safe because older queries select explicit columns and ignore nullable note.
         // See ADR 2026-12-19-focus-record-management.
         Self::migrate_focus_sessions_columns(&conn)?;
+        // Replaces table-level UNIQUE(name) with a partial unique index so soft-deleted matters
+        // never block recreating a matter with the same name.
+        // See ADR 2026-12-19-self-hosted-account-and-sync.
+        Self::migrate_tags_for_sync(&conn)?;
+        Self::migrate_focus_sessions_for_sync(&conn)?;
+
+        let device_id = Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT OR IGNORE INTO sync_state (id, device_id) VALUES (1, ?1)",
+            params![device_id],
+        )?;
+        Ok(())
+    }
+
+    fn migrate_tags_for_sync(conn: &Connection) -> Result<(), DbError> {
+        let mut stmt = conn.prepare("PRAGMA table_info(tags)")?;
+        let col_names: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        if !col_names.iter().any(|c| c == "deleted_at_ms") {
+            conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+            let rebuild_res: Result<(), DbError> = (|| {
+                let tx = conn.unchecked_transaction()?;
+                tx.execute_batch(
+                    "
+                    CREATE TABLE tags_new (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        color_key TEXT NOT NULL DEFAULT 'stone',
+                        created_at_ms INTEGER NOT NULL,
+                        archived_at_ms INTEGER NULL,
+                        sort_order INTEGER NOT NULL DEFAULT 0,
+                        updated_at_ms INTEGER NOT NULL DEFAULT 0,
+                        deleted_at_ms INTEGER NULL,
+                        sync_dirty INTEGER NOT NULL DEFAULT 1
+                    );
+                    INSERT INTO tags_new
+                        (id, name, color_key, created_at_ms, archived_at_ms, sort_order,
+                         updated_at_ms, deleted_at_ms, sync_dirty)
+                    SELECT id, name, color_key, created_at_ms, archived_at_ms, sort_order,
+                           COALESCE(archived_at_ms, created_at_ms), NULL, 1
+                    FROM tags;
+                    DROP TABLE tags;
+                    ALTER TABLE tags_new RENAME TO tags;
+                    ",
+                )?;
+                tx.commit()?;
+                Ok(())
+            })();
+            conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+            rebuild_res?;
+
+            let mut fk_stmt = conn.prepare("PRAGMA foreign_key_check")?;
+            let fk_violation: Option<String> = fk_stmt
+                .query_map([], |r| {
+                    let tbl: String = r.get(0)?;
+                    let rowid: i64 = r.get(1)?;
+                    let parent: String = r.get(2)?;
+                    Ok(format!("{tbl} row {rowid} -> {parent}"))
+                })?
+                .next()
+                .transpose()?;
+            if let Some(detail) = fk_violation {
+                return Err(DbError::Invalid(format!(
+                    "foreign key check failed after tags migration: {detail}"
+                )));
+            }
+        }
+
+        conn.execute_batch(
+            "
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_active_name
+                ON tags(name COLLATE NOCASE) WHERE deleted_at_ms IS NULL;
+            CREATE INDEX IF NOT EXISTS idx_tags_dirty
+                ON tags(sync_dirty) WHERE sync_dirty = 1;
+            ",
+        )?;
+        Ok(())
+    }
+
+    fn migrate_focus_sessions_for_sync(conn: &Connection) -> Result<(), DbError> {
+        let mut stmt = conn.prepare("PRAGMA table_info(focus_sessions)")?;
+        let col_names: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        if !col_names.iter().any(|c| c == "updated_at_ms") {
+            conn.execute(
+                "ALTER TABLE focus_sessions ADD COLUMN updated_at_ms INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        if !col_names.iter().any(|c| c == "deleted_at_ms") {
+            conn.execute(
+                "ALTER TABLE focus_sessions ADD COLUMN deleted_at_ms INTEGER NULL",
+                [],
+            )?;
+        }
+        if !col_names.iter().any(|c| c == "sync_dirty") {
+            conn.execute(
+                "ALTER TABLE focus_sessions ADD COLUMN sync_dirty INTEGER NOT NULL DEFAULT 1",
+                [],
+            )?;
+        }
+
+        conn.execute_batch(
+            "
+            UPDATE focus_sessions SET updated_at_ms = ended_at_ms WHERE updated_at_ms = 0;
+            CREATE INDEX IF NOT EXISTS idx_focus_sessions_dirty
+                ON focus_sessions(sync_dirty) WHERE sync_dirty = 1;
+            ",
+        )?;
         Ok(())
     }
 
@@ -336,34 +492,103 @@ impl Database {
                 .to_string(),
             ),
         ];
+        let now_ms = crate::timer::now_epoch_ms();
+        let default_settings = AppSettings::default();
+        let default_quick_json =
+            serde_json::to_string(&default_settings.quick_durations_min).unwrap_or_default();
         for (k, v) in pairs {
+            let existing: Option<String> = conn
+                .query_row(
+                    "SELECT value FROM app_settings WHERE key = ?1",
+                    params![k],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let default_val = match k {
+                "grace_sec" => Some(default_settings.grace_sec.to_string()),
+                "quick_durations_min" => Some(default_quick_json.clone()),
+                "last_duration_min" => Some(default_settings.last_duration_min.to_string()),
+                "last_timer_mode" => Some(default_settings.last_timer_mode.as_str().to_string()),
+                "cue_mode" => Some(default_settings.cue_mode.as_str().to_string()),
+                _ => None,
+            };
+            let changed = match existing.as_deref() {
+                Some(prev) => prev != v.as_str(),
+                None => default_val.as_deref() != Some(v.as_str()),
+            };
             conn.execute(
                 "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 params![k, v],
             )?;
+            if changed && SYNCED_SETTING_KEYS.contains(&k) {
+                Self::mark_setting_dirty(&conn, k, now_ms)?;
+            }
         }
         Ok(normalized)
     }
 
-    pub fn set_last_duration_min(&self, min: u32) -> Result<(), DbError> {
-        let clamped = min.clamp(1, 120);
-        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+    fn mark_setting_dirty(conn: &Connection, key: &str, now_ms: i64) -> Result<(), DbError> {
+        let prev: Option<i64> = conn
+            .query_row(
+                "SELECT updated_at_ms FROM setting_sync_meta WHERE key = ?1",
+                params![key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let next_ts = next_updated_at(prev.unwrap_or(0), now_ms);
         conn.execute(
-            "INSERT INTO app_settings (key, value) VALUES ('last_duration_min', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![clamped.to_string()],
+            "INSERT INTO setting_sync_meta (key, updated_at_ms, sync_dirty) VALUES (?1, ?2, 1)
+             ON CONFLICT(key) DO UPDATE SET updated_at_ms = excluded.updated_at_ms, sync_dirty = 1",
+            params![key, next_ts],
         )?;
         Ok(())
     }
 
-    pub fn set_last_timer_mode(&self, mode: TimerMode) -> Result<(), DbError> {
+    pub fn set_last_duration_min(&self, min: u32) -> Result<(), DbError> {
+        let clamped = min.clamp(1, 120);
+        let value = clamped.to_string();
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let existing: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'last_duration_min'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let default_val = AppSettings::default().last_duration_min.to_string();
+        let changed = existing.as_deref().unwrap_or(&default_val) != value.as_str();
+        conn.execute(
+            "INSERT INTO app_settings (key, value) VALUES ('last_duration_min', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![value],
+        )?;
+        if changed {
+            Self::mark_setting_dirty(&conn, "last_duration_min", crate::timer::now_epoch_ms())?;
+        }
+        Ok(())
+    }
+
+    pub fn set_last_timer_mode(&self, mode: TimerMode) -> Result<(), DbError> {
+        let value = mode.as_str();
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let existing: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'last_timer_mode'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let default_val = AppSettings::default().last_timer_mode.as_str();
+        let changed = existing.as_deref().unwrap_or(default_val) != value;
         conn.execute(
             "INSERT INTO app_settings (key, value) VALUES ('last_timer_mode', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![mode.as_str()],
+            params![value],
         )?;
+        if changed {
+            Self::mark_setting_dirty(&conn, "last_timer_mode", crate::timer::now_epoch_ms())?;
+        }
         Ok(())
     }
 
@@ -372,6 +597,7 @@ impl Database {
         let mut stmt = conn.prepare(
             "SELECT id, name, color_key, created_at_ms, archived_at_ms, sort_order
              FROM tags
+             WHERE deleted_at_ms IS NULL
              ORDER BY sort_order ASC, created_at_ms ASC",
         )?;
         let rows = stmt.query_map([], Self::map_tag_row)?;
@@ -412,7 +638,7 @@ impl Database {
             .to_string();
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let next_sort: i64 = conn.query_row(
-            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM tags",
+            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM tags WHERE deleted_at_ms IS NULL",
             [],
             |row| row.get(0),
         )?;
@@ -425,15 +651,18 @@ impl Database {
             sort_order: next_sort,
         };
         let res = conn.execute(
-            "INSERT INTO tags (id, name, color_key, created_at_ms, archived_at_ms, sort_order)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO tags
+                (id, name, color_key, created_at_ms, archived_at_ms, sort_order,
+                 updated_at_ms, deleted_at_ms, sync_dirty)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, 1)",
             params![
                 tag.id,
                 tag.name,
                 tag.color_key,
                 tag.created_at_ms,
                 tag.archived_at_ms,
-                tag.sort_order
+                tag.sort_order,
+                now_ms
             ],
         );
         match res {
@@ -460,10 +689,14 @@ impl Database {
         } else {
             "stone"
         };
+        let now_ms = crate::timer::now_epoch_ms();
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let updated = conn.execute(
-            "UPDATE tags SET name = ?1, color_key = ?2 WHERE id = ?3",
-            params![trimmed, color, id],
+            "UPDATE tags
+             SET name = ?1, color_key = ?2,
+                 updated_at_ms = MAX(updated_at_ms + 1, ?4), sync_dirty = 1
+             WHERE id = ?3 AND deleted_at_ms IS NULL",
+            params![trimmed, color, id, now_ms],
         );
         match updated {
             Ok(0) => return Err(DbError::NotFound("事项不存在".to_string())),
@@ -477,7 +710,7 @@ impl Database {
         }
         let tag = conn.query_row(
             "SELECT id, name, color_key, created_at_ms, archived_at_ms, sort_order
-             FROM tags WHERE id = ?1",
+             FROM tags WHERE id = ?1 AND deleted_at_ms IS NULL",
             params![id],
             Self::map_tag_row,
         )?;
@@ -488,15 +721,18 @@ impl Database {
         let archived_at = if archived { Some(now_ms) } else { None };
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let changed = conn.execute(
-            "UPDATE tags SET archived_at_ms = ?1 WHERE id = ?2",
-            params![archived_at, id],
+            "UPDATE tags
+             SET archived_at_ms = ?1,
+                 updated_at_ms = MAX(updated_at_ms + 1, ?3), sync_dirty = 1
+             WHERE id = ?2 AND deleted_at_ms IS NULL",
+            params![archived_at, id, now_ms],
         )?;
         if changed == 0 {
             return Err(DbError::NotFound("事项不存在".to_string()));
         }
         let tag = conn.query_row(
             "SELECT id, name, color_key, created_at_ms, archived_at_ms, sort_order
-             FROM tags WHERE id = ?1",
+             FROM tags WHERE id = ?1 AND deleted_at_ms IS NULL",
             params![id],
             Self::map_tag_row,
         )?;
@@ -504,12 +740,16 @@ impl Database {
     }
 
     pub fn reorder_tags(&self, ids: &[String]) -> Result<Vec<Tag>, DbError> {
+        let now_ms = crate::timer::now_epoch_ms();
         let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let tx = conn.transaction()?;
         for (idx, id) in ids.iter().enumerate() {
             tx.execute(
-                "UPDATE tags SET sort_order = ?1 WHERE id = ?2",
-                params![idx as i64, id],
+                "UPDATE tags
+                 SET sort_order = ?1,
+                     updated_at_ms = MAX(updated_at_ms + 1, ?3), sync_dirty = 1
+                 WHERE id = ?2 AND deleted_at_ms IS NULL",
+                params![idx as i64, id, now_ms],
             )?;
         }
         tx.commit()?;
@@ -517,12 +757,33 @@ impl Database {
         self.list_tags()
     }
 
-    pub fn delete_tag(&self, id: &str) -> Result<(), DbError> {
-        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
-        let count = conn.execute("DELETE FROM tags WHERE id = ?1", params![id])?;
-        if count == 0 {
+    pub fn delete_tag(&self, id: &str, now_ms: i64) -> Result<(), DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+        let changed = tx.execute(
+            "UPDATE tags
+             SET deleted_at_ms = ?2,
+                 updated_at_ms = MAX(updated_at_ms + 1, ?2), sync_dirty = 1
+             WHERE id = ?1 AND deleted_at_ms IS NULL",
+            params![id, now_ms],
+        )?;
+        if changed == 0 {
             return Err(DbError::NotFound("事项不存在".to_string()));
         }
+        // Soft-deleting a tag clears references on live sessions and active_session while
+        // marking those sessions dirty so linked totals stay consistent across devices.
+        tx.execute(
+            "UPDATE focus_sessions
+             SET tag_id = NULL,
+                 updated_at_ms = MAX(updated_at_ms + 1, ?2), sync_dirty = 1
+             WHERE tag_id = ?1 AND deleted_at_ms IS NULL",
+            params![id, now_ms],
+        )?;
+        tx.execute(
+            "UPDATE active_session SET tag_id = NULL WHERE id = 1 AND tag_id = ?1",
+            params![id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -599,7 +860,7 @@ impl Database {
             tx.query_row(
                 "SELECT EXISTS(
                     SELECT 1 FROM focus_sessions
-                    WHERE id != ?3 AND started_at_ms < ?2 AND ended_at_ms > ?1
+                    WHERE deleted_at_ms IS NULL AND id != ?3 AND started_at_ms < ?2 AND ended_at_ms > ?1
                 )",
                 params![started_at_ms, ended_at_ms, excluded],
                 |r| r.get(0),
@@ -608,7 +869,7 @@ impl Database {
             tx.query_row(
                 "SELECT EXISTS(
                     SELECT 1 FROM focus_sessions
-                    WHERE started_at_ms < ?2 AND ended_at_ms > ?1
+                    WHERE deleted_at_ms IS NULL AND started_at_ms < ?2 AND ended_at_ms > ?1
                 )",
                 params![started_at_ms, ended_at_ms],
                 |r| r.get(0),
@@ -638,12 +899,14 @@ impl Database {
 
     pub fn insert_session(&self, session: &FocusSession) -> Result<FocusSession, DbError> {
         let note = normalize_note(session.note.as_deref())?;
+        let updated_at_ms = session.ended_at_ms.max(crate::timer::now_epoch_ms());
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         conn.execute(
             "INSERT INTO focus_sessions
                 (id, tag_id, started_at_ms, ended_at_ms, planned_sec,
-                 actual_focus_sec, overtime_sec, paused_sec, status, note)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 actual_focus_sec, overtime_sec, paused_sec, status, note,
+                 updated_at_ms, deleted_at_ms, sync_dirty)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, 1)",
             params![
                 session.id,
                 session.tag_id,
@@ -655,6 +918,7 @@ impl Database {
                 session.paused_sec as i64,
                 session.status.as_str(),
                 note,
+                updated_at_ms,
             ],
         )?;
         drop(conn);
@@ -692,7 +956,7 @@ impl Database {
 
         if let Some(tid) = tag_id {
             let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tags WHERE id = ?1)",
+                "SELECT EXISTS(SELECT 1 FROM tags WHERE id = ?1 AND deleted_at_ms IS NULL)",
                 params![tid],
                 |r| r.get(0),
             )?;
@@ -708,8 +972,9 @@ impl Database {
         tx.execute(
             "INSERT INTO focus_sessions
                 (id, tag_id, started_at_ms, ended_at_ms, planned_sec,
-                 actual_focus_sec, overtime_sec, paused_sec, status, note)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, ?8)",
+                 actual_focus_sec, overtime_sec, paused_sec, status, note,
+                 updated_at_ms, deleted_at_ms, sync_dirty)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, ?8, ?9, NULL, 1)",
             params![
                 id,
                 tag_id,
@@ -719,6 +984,7 @@ impl Database {
                 planned_sec as i64,
                 SessionStatus::Completed.as_str(),
                 normalized_note,
+                now_ms,
             ],
         )?;
         tx.commit()?;
@@ -742,7 +1008,7 @@ impl Database {
                 "SELECT started_at_ms, ended_at_ms, planned_sec, actual_focus_sec,
                         overtime_sec, paused_sec, status
                  FROM focus_sessions
-                 WHERE id = ?1",
+                 WHERE id = ?1 AND deleted_at_ms IS NULL",
                 params![input.session_id],
                 |row| {
                     Ok((
@@ -772,7 +1038,7 @@ impl Database {
 
         if let Some(ref tid) = input.tag_id {
             let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tags WHERE id = ?1)",
+                "SELECT EXISTS(SELECT 1 FROM tags WHERE id = ?1 AND deleted_at_ms IS NULL)",
                 params![tid],
                 |r| r.get(0),
             )?;
@@ -871,8 +1137,10 @@ impl Database {
                  overtime_sec = ?6,
                  paused_sec = ?7,
                  status = ?8,
-                 note = ?9
-             WHERE id = ?10",
+                 note = ?9,
+                 updated_at_ms = MAX(updated_at_ms + 1, ?11),
+                 sync_dirty = 1
+             WHERE id = ?10 AND deleted_at_ms IS NULL",
             params![
                 input.tag_id,
                 final_start,
@@ -884,6 +1152,7 @@ impl Database {
                 final_status,
                 normalized_note,
                 input.session_id,
+                now_ms,
             ],
         )?;
         tx.commit()?;
@@ -912,12 +1181,14 @@ impl Database {
         let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let tx = conn.transaction()?;
 
-        let exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM focus_sessions WHERE id = ?1)",
-            params![session.id],
-            |r| r.get(0),
-        )?;
-        if exists {
+        let existing_deleted: Option<Option<i64>> = tx
+            .query_row(
+                "SELECT deleted_at_ms FROM focus_sessions WHERE id = ?1",
+                params![session.id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if matches!(existing_deleted, Some(None)) {
             return Err(DbError::Invalid("该专注记录已存在".to_string()));
         }
 
@@ -927,7 +1198,7 @@ impl Database {
 
         let safe_tag_id = if let Some(ref tid) = session.tag_id {
             let tag_exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tags WHERE id = ?1)",
+                "SELECT EXISTS(SELECT 1 FROM tags WHERE id = ?1 AND deleted_at_ms IS NULL)",
                 params![tid],
                 |r| r.get(0),
             )?;
@@ -940,24 +1211,59 @@ impl Database {
             None
         };
 
-        tx.execute(
-            "INSERT INTO focus_sessions
-                (id, tag_id, started_at_ms, ended_at_ms, planned_sec,
-                 actual_focus_sec, overtime_sec, paused_sec, status, note)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                session.id,
-                safe_tag_id,
-                session.started_at_ms,
-                session.ended_at_ms,
-                session.planned_sec as i64,
-                session.actual_focus_sec as i64,
-                session.overtime_sec as i64,
-                session.paused_sec as i64,
-                session.status.as_str(),
-                normalized_note,
-            ],
-        )?;
+        if existing_deleted.is_some() {
+            // Resurrect soft-deleted tombstone in place with newer updated_at_ms so undo wins LWW.
+            tx.execute(
+                "UPDATE focus_sessions
+                 SET tag_id = ?2,
+                     started_at_ms = ?3,
+                     ended_at_ms = ?4,
+                     planned_sec = ?5,
+                     actual_focus_sec = ?6,
+                     overtime_sec = ?7,
+                     paused_sec = ?8,
+                     status = ?9,
+                     note = ?10,
+                     updated_at_ms = MAX(updated_at_ms + 1, ?11),
+                     deleted_at_ms = NULL,
+                     sync_dirty = 1
+                 WHERE id = ?1",
+                params![
+                    session.id,
+                    safe_tag_id,
+                    session.started_at_ms,
+                    session.ended_at_ms,
+                    session.planned_sec as i64,
+                    session.actual_focus_sec as i64,
+                    session.overtime_sec as i64,
+                    session.paused_sec as i64,
+                    session.status.as_str(),
+                    normalized_note,
+                    now_ms,
+                ],
+            )?;
+        } else {
+            tx.execute(
+                "INSERT INTO focus_sessions
+                    (id, tag_id, started_at_ms, ended_at_ms, planned_sec,
+                     actual_focus_sec, overtime_sec, paused_sec, status, note,
+                     updated_at_ms, deleted_at_ms, sync_dirty)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, 1)",
+                params![
+                    session.id,
+                    safe_tag_id,
+                    session.started_at_ms,
+                    session.ended_at_ms,
+                    session.planned_sec as i64,
+                    session.actual_focus_sec as i64,
+                    session.overtime_sec as i64,
+                    session.paused_sec as i64,
+                    session.status.as_str(),
+                    normalized_note,
+                    now_ms,
+                ],
+            )?;
+        }
         tx.commit()?;
         drop(conn);
 
@@ -969,11 +1275,13 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let session = conn
             .query_row(
-                "SELECT s.id, s.tag_id, t.name, t.color_key, s.started_at_ms, s.ended_at_ms,
+                "SELECT s.id,
+                        CASE WHEN t.id IS NOT NULL THEN s.tag_id ELSE NULL END,
+                        t.name, t.color_key, s.started_at_ms, s.ended_at_ms,
                         s.planned_sec, s.actual_focus_sec, s.overtime_sec, s.paused_sec, s.status, s.note
                  FROM focus_sessions s
-                 LEFT JOIN tags t ON s.tag_id = t.id
-                 WHERE s.id = ?1",
+                 LEFT JOIN tags t ON s.tag_id = t.id AND t.deleted_at_ms IS NULL
+                 WHERE s.id = ?1 AND s.deleted_at_ms IS NULL",
                 params![id],
                 Self::map_session_row,
             )
@@ -986,10 +1294,11 @@ impl Database {
         session_id: &str,
         tag_id: Option<&str>,
     ) -> Result<FocusSession, DbError> {
+        let now_ms = crate::timer::now_epoch_ms();
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         if let Some(tid) = tag_id {
             let exists: bool = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tags WHERE id = ?1)",
+                "SELECT EXISTS(SELECT 1 FROM tags WHERE id = ?1 AND deleted_at_ms IS NULL)",
                 params![tid],
                 |r| r.get(0),
             )?;
@@ -998,8 +1307,12 @@ impl Database {
             }
         }
         let changed = conn.execute(
-            "UPDATE focus_sessions SET tag_id = ?1 WHERE id = ?2",
-            params![tag_id, session_id],
+            "UPDATE focus_sessions
+             SET tag_id = ?1,
+                 updated_at_ms = MAX(updated_at_ms + 1, ?3),
+                 sync_dirty = 1
+             WHERE id = ?2 AND deleted_at_ms IS NULL",
+            params![tag_id, session_id, now_ms],
         )?;
         if changed == 0 {
             return Err(DbError::NotFound("专注记录不存在".to_string()));
@@ -1009,11 +1322,15 @@ impl Database {
             .ok_or_else(|| DbError::NotFound("专注记录不存在".to_string()))
     }
 
-    pub fn delete_session(&self, session_id: &str) -> Result<(), DbError> {
+    pub fn delete_session(&self, session_id: &str, now_ms: i64) -> Result<(), DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let changed = conn.execute(
-            "DELETE FROM focus_sessions WHERE id = ?1",
-            params![session_id],
+            "UPDATE focus_sessions
+             SET deleted_at_ms = ?2,
+                 updated_at_ms = MAX(updated_at_ms + 1, ?2),
+                 sync_dirty = 1
+             WHERE id = ?1 AND deleted_at_ms IS NULL",
+            params![session_id, now_ms],
         )?;
         if changed == 0 {
             return Err(DbError::NotFound("专注记录不存在".to_string()));
@@ -1029,7 +1346,7 @@ impl Database {
                     COALESCE(SUM(overtime_sec), 0),
                     COUNT(*)
              FROM focus_sessions
-             WHERE started_at_ms >= ?1",
+             WHERE deleted_at_ms IS NULL AND started_at_ms >= ?1",
             params![query.today_start_ms],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
@@ -1039,7 +1356,7 @@ impl Database {
                     COALESCE(SUM(overtime_sec), 0),
                     COUNT(*)
              FROM focus_sessions
-             WHERE started_at_ms >= ?1",
+             WHERE deleted_at_ms IS NULL AND started_at_ms >= ?1",
             params![query.week_start_ms],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
@@ -1053,7 +1370,7 @@ impl Database {
             week_sessions: week_count.max(0) as u64,
         };
 
-        let mut base_clauses: Vec<String> = Vec::new();
+        let mut base_clauses: Vec<String> = vec!["s.deleted_at_ms IS NULL".to_string()];
         let mut base_params: Vec<SqlValue> = Vec::new();
 
         if let Some(ref tid) = query.tag_id {
@@ -1134,10 +1451,12 @@ impl Database {
         };
 
         let list_sql = format!(
-            "SELECT s.id, s.tag_id, t.name, t.color_key, s.started_at_ms, s.ended_at_ms,
+            "SELECT s.id,
+                    CASE WHEN t.id IS NOT NULL THEN s.tag_id ELSE NULL END,
+                    t.name, t.color_key, s.started_at_ms, s.ended_at_ms,
                     s.planned_sec, s.actual_focus_sec, s.overtime_sec, s.paused_sec, s.status, s.note
              FROM focus_sessions s
-             LEFT JOIN tags t ON s.tag_id = t.id
+             LEFT JOIN tags t ON s.tag_id = t.id AND t.deleted_at_ms IS NULL
              {list_where}
              ORDER BY s.started_at_ms DESC, s.id DESC
              LIMIT ?"
@@ -1155,8 +1474,12 @@ impl Database {
         }
 
         // Keep used_tag_ids global so archived matters remain filterable across pages.
-        let mut used_stmt =
-            conn.prepare("SELECT DISTINCT tag_id FROM focus_sessions WHERE tag_id IS NOT NULL")?;
+        let mut used_stmt = conn.prepare(
+            "SELECT DISTINCT s.tag_id
+             FROM focus_sessions s
+             INNER JOIN tags t ON s.tag_id = t.id AND t.deleted_at_ms IS NULL
+             WHERE s.deleted_at_ms IS NULL AND s.tag_id IS NOT NULL",
+        )?;
         let used_tag_ids: Vec<String> = used_stmt
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1185,7 +1508,8 @@ impl Database {
 
         // Compute global lenient streak without LIMIT 200 so long histories stay accurate.
         // See ADR 2026-12-19-focus-statistics-view.
-        let mut all_days_stmt = conn.prepare("SELECT started_at_ms FROM focus_sessions")?;
+        let mut all_days_stmt =
+            conn.prepare("SELECT started_at_ms FROM focus_sessions WHERE deleted_at_ms IS NULL")?;
         let all_timestamps = all_days_stmt.query_map([], |row| row.get::<_, i64>(0))?;
         let mut active_days = BTreeSet::new();
         for ts in all_timestamps {
@@ -1270,11 +1594,12 @@ impl Database {
         let tz_offset_ms = i64::from(query.tz_offset_min) * 60_000;
 
         let mut stmt = conn.prepare(
-            "SELECT s.tag_id, t.name, t.color_key, t.archived_at_ms,
+            "SELECT CASE WHEN t.id IS NOT NULL THEN s.tag_id ELSE NULL END,
+                    t.name, t.color_key, t.archived_at_ms,
                     s.started_at_ms, s.actual_focus_sec, s.overtime_sec, s.status
              FROM focus_sessions s
-             LEFT JOIN tags t ON s.tag_id = t.id
-             WHERE s.started_at_ms >= ?1 AND s.started_at_ms < ?2
+             LEFT JOIN tags t ON s.tag_id = t.id AND t.deleted_at_ms IS NULL
+             WHERE s.deleted_at_ms IS NULL AND s.started_at_ms >= ?1 AND s.started_at_ms < ?2
              ORDER BY s.started_at_ms ASC",
         )?;
 
@@ -1396,6 +1721,603 @@ impl Database {
             status: SessionStatus::from_db(&status_str),
             note: row.get(11)?,
         })
+    }
+
+    pub fn get_sync_state(&self) -> Result<SyncStateRecord, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let rec = conn.query_row(
+            "SELECT server_url, allow_insecure_http, user_id, username, device_id,
+                    logged_in, session_expired, last_pulled_seq, last_synced_at_ms,
+                    last_sync_error, last_owner_key, last_owner_username
+             FROM sync_state WHERE id = 1",
+            [],
+            |r| {
+                Ok(SyncStateRecord {
+                    server_url: r.get(0)?,
+                    allow_insecure_http: r.get::<_, i64>(1)? != 0,
+                    user_id: r.get(2)?,
+                    username: r.get(3)?,
+                    device_id: r.get(4)?,
+                    logged_in: r.get::<_, i64>(5)? != 0,
+                    session_expired: r.get::<_, i64>(6)? != 0,
+                    last_pulled_seq: r.get::<_, i64>(7)?.max(0) as u64,
+                    last_synced_at_ms: r.get(8)?,
+                    last_sync_error: r.get(9)?,
+                    last_owner_key: r.get(10)?,
+                    last_owner_username: r.get(11)?,
+                })
+            },
+        )?;
+        Ok(rec)
+    }
+
+    pub fn save_sync_state(&self, state: &SyncStateRecord) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        conn.execute(
+            "INSERT INTO sync_state
+                (id, server_url, allow_insecure_http, user_id, username, device_id,
+                 logged_in, session_expired, last_pulled_seq, last_synced_at_ms,
+                 last_sync_error, last_owner_key, last_owner_username)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(id) DO UPDATE SET
+                server_url = excluded.server_url,
+                allow_insecure_http = excluded.allow_insecure_http,
+                user_id = excluded.user_id,
+                username = excluded.username,
+                device_id = excluded.device_id,
+                logged_in = excluded.logged_in,
+                session_expired = excluded.session_expired,
+                last_pulled_seq = excluded.last_pulled_seq,
+                last_synced_at_ms = excluded.last_synced_at_ms,
+                last_sync_error = excluded.last_sync_error,
+                last_owner_key = excluded.last_owner_key,
+                last_owner_username = excluded.last_owner_username",
+            params![
+                state.server_url,
+                if state.allow_insecure_http {
+                    1i64
+                } else {
+                    0i64
+                },
+                state.user_id,
+                state.username,
+                state.device_id,
+                if state.logged_in { 1i64 } else { 0i64 },
+                if state.session_expired { 1i64 } else { 0i64 },
+                state.last_pulled_seq as i64,
+                state.last_synced_at_ms,
+                state.last_sync_error,
+                state.last_owner_key,
+                state.last_owner_username,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn count_pending_changes(&self) -> Result<u64, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tags: i64 =
+            conn.query_row("SELECT COUNT(*) FROM tags WHERE sync_dirty = 1", [], |r| {
+                r.get(0)
+            })?;
+        let sessions: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM focus_sessions WHERE sync_dirty = 1",
+            [],
+            |r| r.get(0),
+        )?;
+        let settings: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM setting_sync_meta WHERE sync_dirty = 1",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok((tags + sessions + settings).max(0) as u64)
+    }
+
+    pub fn has_local_user_data(&self) -> Result<bool, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let has_tags: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tags WHERE deleted_at_ms IS NULL)",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_tags {
+            return Ok(true);
+        }
+        let has_sessions: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM focus_sessions WHERE deleted_at_ms IS NULL)",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(has_sessions)
+    }
+
+    pub fn has_active_session(&self) -> Result<bool, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM active_session WHERE id = 1)",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(exists)
+    }
+
+    pub fn mark_all_local_dirty_for_first_sync(&self, now_ms: i64) -> Result<(), DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+        tx.execute("UPDATE tags SET sync_dirty = 1", [])?;
+        tx.execute("UPDATE focus_sessions SET sync_dirty = 1", [])?;
+        for key in SYNCED_SETTING_KEYS {
+            let has_value: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = ?1)",
+                params![key],
+                |r| r.get(0),
+            )?;
+            if has_value {
+                tx.execute(
+                    "INSERT OR IGNORE INTO setting_sync_meta (key, updated_at_ms, sync_dirty)
+                     VALUES (?1, ?2, 1)",
+                    params![key, now_ms],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn collect_dirty_batch(&self, limit: usize) -> Result<SyncDirtyBatch, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let mut remaining = limit.max(1);
+
+        let mut tag_stmt = conn.prepare(
+            "SELECT id, name, color_key, created_at_ms, archived_at_ms, sort_order,
+                    updated_at_ms, deleted_at_ms
+             FROM tags
+             WHERE sync_dirty = 1
+             ORDER BY updated_at_ms ASC, id ASC
+             LIMIT ?1",
+        )?;
+        let tags: Vec<SyncTagRecord> = tag_stmt
+            .query_map(params![remaining as i64], |r| {
+                Ok(SyncTagRecord {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    color_key: r.get(2)?,
+                    created_at_ms: r.get(3)?,
+                    archived_at_ms: r.get(4)?,
+                    sort_order: r.get(5)?,
+                    updated_at_ms: r.get(6)?,
+                    deleted_at_ms: r.get(7)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(tag_stmt);
+        remaining = remaining.saturating_sub(tags.len());
+
+        let sessions = if remaining > 0 {
+            let mut s_stmt = conn.prepare(
+                "SELECT id, tag_id, started_at_ms, ended_at_ms, planned_sec, actual_focus_sec,
+                        overtime_sec, paused_sec, status, note, updated_at_ms, deleted_at_ms
+                 FROM focus_sessions
+                 WHERE sync_dirty = 1
+                 ORDER BY updated_at_ms ASC, id ASC
+                 LIMIT ?1",
+            )?;
+            let collected: Vec<SyncSessionRecord> = s_stmt
+                .query_map(params![remaining as i64], |r| {
+                    Ok(SyncSessionRecord {
+                        id: r.get(0)?,
+                        tag_id: r.get(1)?,
+                        started_at_ms: r.get(2)?,
+                        ended_at_ms: r.get(3)?,
+                        planned_sec: r.get::<_, i64>(4)?.max(0) as u64,
+                        actual_focus_sec: r.get::<_, i64>(5)?.max(0) as u64,
+                        overtime_sec: r.get::<_, i64>(6)?.max(0) as u64,
+                        paused_sec: r.get::<_, i64>(7)?.max(0) as u64,
+                        status: r.get(8)?,
+                        note: r.get(9)?,
+                        updated_at_ms: r.get(10)?,
+                        deleted_at_ms: r.get(11)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(s_stmt);
+            remaining = remaining.saturating_sub(collected.len());
+            collected
+        } else {
+            Vec::new()
+        };
+
+        let settings = if remaining > 0 {
+            let mut st_stmt = conn.prepare(
+                "SELECT m.key, s.value, m.updated_at_ms
+                 FROM setting_sync_meta m
+                 INNER JOIN app_settings s ON s.key = m.key
+                 WHERE m.sync_dirty = 1
+                 ORDER BY m.updated_at_ms ASC
+                 LIMIT ?1",
+            )?;
+            let collected: Vec<SyncSettingRecord> = st_stmt
+                .query_map(params![remaining as i64], |r| {
+                    Ok(SyncSettingRecord {
+                        key: r.get(0)?,
+                        value: r.get(1)?,
+                        updated_at_ms: r.get(2)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            collected
+        } else {
+            Vec::new()
+        };
+
+        Ok(SyncDirtyBatch {
+            tags,
+            sessions,
+            settings,
+        })
+    }
+
+    // Only clears sync_dirty when updated_at_ms still matches the pushed revision so concurrent
+    // local edits performed while a push is in flight are never silently dropped.
+    // See ADR 2026-12-19-self-hosted-account-and-sync.
+    pub fn mark_pushed_clean(
+        &self,
+        tags: &[(String, i64)],
+        sessions: &[(String, i64)],
+        settings: &[(String, i64)],
+    ) -> Result<(), DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+        for (id, updated_at_ms) in tags {
+            tx.execute(
+                "UPDATE tags SET sync_dirty = 0 WHERE id = ?1 AND updated_at_ms = ?2",
+                params![id, updated_at_ms],
+            )?;
+        }
+        for (id, updated_at_ms) in sessions {
+            tx.execute(
+                "UPDATE focus_sessions SET sync_dirty = 0 WHERE id = ?1 AND updated_at_ms = ?2",
+                params![id, updated_at_ms],
+            )?;
+        }
+        for (key, updated_at_ms) in settings {
+            tx.execute(
+                "UPDATE setting_sync_meta SET sync_dirty = 0 WHERE key = ?1 AND updated_at_ms = ?2",
+                params![key, updated_at_ms],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn apply_remote_changes(
+        &self,
+        batch: &SyncChangesBatch,
+        is_initial_pull: bool,
+        now_ms: i64,
+    ) -> Result<u64, DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+        let mut applied_count: u64 = 0;
+
+        // 1. Apply remote tags first (LWW). Temporarily resolving active name collisions so
+        // partial unique index idx_tags_active_name never aborts the sync batch.
+        for remote in &batch.tags {
+            let trimmed_name = remote.name.trim();
+            if remote.id.trim().is_empty() || trimmed_name.is_empty() {
+                continue;
+            }
+            let color = if VALID_TAG_COLORS.contains(&remote.color_key.as_str()) {
+                remote.color_key.as_str()
+            } else {
+                "stone"
+            };
+            let local: Option<(i64, Option<i64>)> = tx
+                .query_row(
+                    "SELECT updated_at_ms, deleted_at_ms FROM tags WHERE id = ?1",
+                    params![remote.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+
+            let should_apply = match local {
+                None => true,
+                Some((local_updated, _)) => remote.updated_at_ms >= local_updated,
+            };
+            if !should_apply {
+                continue;
+            }
+
+            if remote.deleted_at_ms.is_none() {
+                // Canonical name merge if a different active local tag shares the same name.
+                let colliding: Option<(String, i64, i64)> = tx
+                    .query_row(
+                        "SELECT id, created_at_ms, updated_at_ms FROM tags
+                         WHERE LOWER(name) = LOWER(?1) AND id != ?2 AND deleted_at_ms IS NULL",
+                        params![trimmed_name, remote.id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some((local_id, local_created, local_updated)) = colliding {
+                    let remote_wins_canonical = (remote.created_at_ms, remote.id.as_str())
+                        < (local_created, local_id.as_str());
+                    if remote_wins_canonical {
+                        let loser_ts = next_updated_at(local_updated, now_ms);
+                        tx.execute(
+                            "UPDATE tags SET deleted_at_ms = ?1, updated_at_ms = ?1, sync_dirty = 1
+                             WHERE id = ?2",
+                            params![loser_ts, local_id],
+                        )?;
+                        Self::upsert_clean_tag(&tx, remote, trimmed_name, color)?;
+                        tx.execute(
+                            "UPDATE focus_sessions
+                             SET tag_id = ?1, updated_at_ms = MAX(updated_at_ms + 1, ?3), sync_dirty = 1
+                             WHERE tag_id = ?2",
+                            params![remote.id, local_id, now_ms],
+                        )?;
+                        tx.execute(
+                            "UPDATE active_session SET tag_id = ?1 WHERE id = 1 AND tag_id = ?2",
+                            params![remote.id, local_id],
+                        )?;
+                    } else {
+                        // Local tag is canonical winner: store remote as soft-deleted tombstone
+                        // dirty so server converges on the same winner on the next push.
+                        let mut loser = remote.clone();
+                        let loser_ts = next_updated_at(remote.updated_at_ms, now_ms);
+                        loser.deleted_at_ms = Some(loser_ts);
+                        loser.updated_at_ms = loser_ts;
+                        tx.execute(
+                            "INSERT INTO tags
+                                (id, name, color_key, created_at_ms, archived_at_ms, sort_order,
+                                 updated_at_ms, deleted_at_ms, sync_dirty)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1)
+                             ON CONFLICT(id) DO UPDATE SET
+                                name = excluded.name,
+                                color_key = excluded.color_key,
+                                created_at_ms = excluded.created_at_ms,
+                                archived_at_ms = excluded.archived_at_ms,
+                                sort_order = excluded.sort_order,
+                                updated_at_ms = excluded.updated_at_ms,
+                                deleted_at_ms = excluded.deleted_at_ms,
+                                sync_dirty = 1",
+                            params![
+                                loser.id,
+                                trimmed_name,
+                                color,
+                                loser.created_at_ms,
+                                loser.archived_at_ms,
+                                loser.sort_order,
+                                loser.updated_at_ms,
+                                loser.deleted_at_ms,
+                            ],
+                        )?;
+                        tx.execute(
+                            "UPDATE focus_sessions
+                             SET tag_id = ?1, updated_at_ms = MAX(updated_at_ms + 1, ?3), sync_dirty = 1
+                             WHERE tag_id = ?2",
+                            params![local_id, remote.id, now_ms],
+                        )?;
+                        tx.execute(
+                            "UPDATE active_session SET tag_id = ?1 WHERE id = 1 AND tag_id = ?2",
+                            params![local_id, remote.id],
+                        )?;
+                    }
+                    applied_count += 1;
+                    continue;
+                }
+            }
+
+            Self::upsert_clean_tag(&tx, remote, trimmed_name, color)?;
+            if remote.deleted_at_ms.is_some() {
+                tx.execute(
+                    "UPDATE focus_sessions
+                     SET tag_id = NULL, updated_at_ms = MAX(updated_at_ms + 1, ?2), sync_dirty = 0
+                     WHERE tag_id = ?1 AND deleted_at_ms IS NULL",
+                    params![remote.id, remote.updated_at_ms],
+                )?;
+                tx.execute(
+                    "UPDATE active_session SET tag_id = NULL WHERE id = 1 AND tag_id = ?1",
+                    params![remote.id],
+                )?;
+            }
+            applied_count += 1;
+        }
+
+        // 2. Apply remote sessions (LWW). Intentionally bypasses check_interval_overlap so
+        // concurrent manual backfills across devices never deadlock sync.
+        // See ADR 2026-12-19-self-hosted-account-and-sync.
+        for remote in &batch.sessions {
+            if remote.id.trim().is_empty()
+                || remote.started_at_ms <= 0
+                || remote.ended_at_ms < remote.started_at_ms
+            {
+                continue;
+            }
+            let local_updated: Option<i64> = tx
+                .query_row(
+                    "SELECT updated_at_ms FROM focus_sessions WHERE id = ?1",
+                    params![remote.id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if local_updated.is_some_and(|cur| remote.updated_at_ms < cur) {
+                continue;
+            }
+
+            let safe_tag_id = if let Some(ref tid) = remote.tag_id {
+                let live: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tags WHERE id = ?1 AND deleted_at_ms IS NULL)",
+                    params![tid],
+                    |r| r.get(0),
+                )?;
+                if live {
+                    Some(tid.as_str())
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let normalized_note = normalize_note(remote.note.as_deref()).unwrap_or(None);
+            let status = SessionStatus::from_db(&remote.status);
+            tx.execute(
+                "INSERT INTO focus_sessions
+                    (id, tag_id, started_at_ms, ended_at_ms, planned_sec,
+                     actual_focus_sec, overtime_sec, paused_sec, status, note,
+                     updated_at_ms, deleted_at_ms, sync_dirty)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0)
+                 ON CONFLICT(id) DO UPDATE SET
+                    tag_id = excluded.tag_id,
+                    started_at_ms = excluded.started_at_ms,
+                    ended_at_ms = excluded.ended_at_ms,
+                    planned_sec = excluded.planned_sec,
+                    actual_focus_sec = excluded.actual_focus_sec,
+                    overtime_sec = excluded.overtime_sec,
+                    paused_sec = excluded.paused_sec,
+                    status = excluded.status,
+                    note = excluded.note,
+                    updated_at_ms = excluded.updated_at_ms,
+                    deleted_at_ms = excluded.deleted_at_ms,
+                    sync_dirty = 0",
+                params![
+                    remote.id,
+                    safe_tag_id,
+                    remote.started_at_ms,
+                    remote.ended_at_ms,
+                    remote.planned_sec as i64,
+                    remote.actual_focus_sec as i64,
+                    remote.overtime_sec as i64,
+                    remote.paused_sec as i64,
+                    status.as_str(),
+                    normalized_note,
+                    remote.updated_at_ms,
+                    remote.deleted_at_ms,
+                ],
+            )?;
+            applied_count += 1;
+        }
+
+        // 3. Apply portable settings only (cloud wins on initial pull; LWW thereafter).
+        for remote in &batch.settings {
+            if !SYNCED_SETTING_KEYS.contains(&remote.key.as_str()) {
+                continue;
+            }
+            let local_meta: Option<i64> = tx
+                .query_row(
+                    "SELECT updated_at_ms FROM setting_sync_meta WHERE key = ?1",
+                    params![remote.key],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if !is_initial_pull && local_meta.is_some_and(|cur| remote.updated_at_ms < cur) {
+                continue;
+            }
+            let Some(normalized_value) =
+                Self::normalize_portable_setting(&remote.key, &remote.value)
+            else {
+                continue;
+            };
+            tx.execute(
+                "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![remote.key, normalized_value],
+            )?;
+            tx.execute(
+                "INSERT INTO setting_sync_meta (key, updated_at_ms, sync_dirty)
+                 VALUES (?1, ?2, 0)
+                 ON CONFLICT(key) DO UPDATE SET updated_at_ms = excluded.updated_at_ms, sync_dirty = 0",
+                params![remote.key, remote.updated_at_ms],
+            )?;
+            applied_count += 1;
+        }
+
+        // 4. Advance pull cursor atomically inside the same transaction.
+        tx.execute(
+            "UPDATE sync_state SET last_pulled_seq = ?1 WHERE id = 1",
+            params![batch.latest_seq as i64],
+        )?;
+        tx.commit()?;
+        Ok(applied_count)
+    }
+
+    fn upsert_clean_tag(
+        tx: &rusqlite::Transaction<'_>,
+        remote: &SyncTagRecord,
+        trimmed_name: &str,
+        color: &str,
+    ) -> Result<(), DbError> {
+        tx.execute(
+            "INSERT INTO tags
+                (id, name, color_key, created_at_ms, archived_at_ms, sort_order,
+                 updated_at_ms, deleted_at_ms, sync_dirty)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                color_key = excluded.color_key,
+                created_at_ms = excluded.created_at_ms,
+                archived_at_ms = excluded.archived_at_ms,
+                sort_order = excluded.sort_order,
+                updated_at_ms = excluded.updated_at_ms,
+                deleted_at_ms = excluded.deleted_at_ms,
+                sync_dirty = 0",
+            params![
+                remote.id,
+                trimmed_name,
+                color,
+                remote.created_at_ms,
+                remote.archived_at_ms,
+                remote.sort_order,
+                remote.updated_at_ms,
+                remote.deleted_at_ms,
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn normalize_portable_setting(key: &str, raw: &str) -> Option<String> {
+        match key {
+            "grace_sec" => raw
+                .parse::<u64>()
+                .ok()
+                .map(|s| s.min(MAX_GRACE_SEC).to_string()),
+            "last_duration_min" => raw
+                .parse::<u32>()
+                .ok()
+                .map(|m| m.clamp(MIN_DURATION_MIN, MAX_DURATION_MIN).to_string()),
+            "last_timer_mode" => Some(TimerMode::from_db(raw).as_str().to_string()),
+            "cue_mode" => Some(CueMode::from_db(raw).as_str().to_string()),
+            "quick_durations_min" => serde_json::from_str::<Vec<u32>>(raw)
+                .ok()
+                .and_then(|v| serde_json::to_string(&normalize_quick_durations(&v)).ok()),
+            _ => None,
+        }
+    }
+
+    pub fn wipe_local_user_data(&self) -> Result<(), DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let active: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM active_session WHERE id = 1)",
+            [],
+            |r| r.get(0),
+        )?;
+        if active {
+            return Err(DbError::Invalid(
+                "当前有进行中的专注，请先结束专注后再清除本机数据".to_string(),
+            ));
+        }
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM focus_sessions", [])?;
+        tx.execute("DELETE FROM tags", [])?;
+        tx.execute("DELETE FROM setting_sync_meta", [])?;
+        tx.execute(
+            "UPDATE sync_state
+             SET last_pulled_seq = 0, last_synced_at_ms = NULL, last_sync_error = NULL,
+                 last_owner_key = NULL, last_owner_username = NULL
+             WHERE id = 1",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 }
 
@@ -1576,7 +2498,7 @@ mod tests {
             SessionStatus::EarlyEnded,
         ))
         .unwrap();
-        db.delete_tag(&deleted_tag.id).unwrap();
+        db.delete_tag(&deleted_tag.id, 5_000).unwrap();
 
         let payload = db
             .get_stats(&StatsQuery {
@@ -1913,8 +2835,8 @@ mod tests {
         let created = db
             .create_manual_session(base + 10 * 60_000, 25, Some(&tag.id), Some("复盘记录"), now)
             .unwrap();
-        db.delete_session(&created.id).unwrap();
-        db.delete_tag(&tag.id).unwrap();
+        db.delete_session(&created.id, now).unwrap();
+        db.delete_tag(&tag.id, now + 1).unwrap();
 
         // Restoring after the tag was deleted keeps session intact with tag_id = None.
         let restored = db.restore_session(&created, now).unwrap();
@@ -1923,7 +2845,7 @@ mod tests {
         assert_eq!(restored.note.as_deref(), Some("复盘记录"));
 
         // Delete again and backfill an overlapping slot -> restore must reject.
-        db.delete_session(&created.id).unwrap();
+        db.delete_session(&created.id, now + 2).unwrap();
         db.create_manual_session(base + 20 * 60_000, 20, None, None, now)
             .unwrap();
         assert!(db.restore_session(&created, now).is_err());
@@ -2014,5 +2936,197 @@ mod tests {
         assert_eq!(status_res.total_count, 1);
         assert_eq!(status_res.sessions[0].id, "s-ot");
         assert_eq!(status_res.used_tag_ids, vec![t1.id]);
+    }
+
+    #[test]
+    fn sync_migration_rebuilds_legacy_tags_and_allows_recreate_after_soft_delete() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE tags (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                color_key TEXT NOT NULL DEFAULT 'stone',
+                created_at_ms INTEGER NOT NULL,
+                archived_at_ms INTEGER NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE focus_sessions (
+                id TEXT PRIMARY KEY,
+                tag_id TEXT NULL REFERENCES tags(id) ON DELETE SET NULL,
+                started_at_ms INTEGER NOT NULL,
+                ended_at_ms INTEGER NOT NULL,
+                planned_sec INTEGER NOT NULL,
+                actual_focus_sec INTEGER NOT NULL,
+                overtime_sec INTEGER NOT NULL,
+                paused_sec INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                note TEXT NULL
+            );
+            INSERT INTO tags VALUES ('t1', '写作', 'amber', 1000, NULL, 0);
+            INSERT INTO focus_sessions VALUES ('s1', 't1', 2000, 1502000, 1500, 1500, 0, 0, 'completed', NULL);
+            ",
+        )
+        .unwrap();
+
+        let db = Database::from_connection_for_test(conn).unwrap();
+        assert_eq!(db.count_pending_changes().unwrap(), 2);
+
+        // Soft-delete t1 and recreate same name "写作" cleanly.
+        db.delete_tag("t1", 3000).unwrap();
+        assert!(db.list_tags().unwrap().is_empty());
+        let recreated = db.create_tag("写作", Some("sage"), 4000).unwrap();
+        assert_ne!(recreated.id, "t1");
+        assert_eq!(db.list_tags().unwrap().len(), 1);
+
+        // Linked session stays intact with tag_id = None.
+        let s1 = db.get_session_by_id("s1").unwrap().unwrap();
+        assert_eq!(s1.tag_id, None);
+        assert_eq!(s1.actual_focus_sec, 1500);
+    }
+
+    #[test]
+    fn mark_pushed_clean_preserves_concurrent_local_edit() {
+        let db = Database::open_in_memory().unwrap();
+        let tag = db.create_tag("编码", Some("slate"), 1_000).unwrap();
+        let dirty = db.collect_dirty_batch(100).unwrap();
+        assert_eq!(dirty.tags.len(), 1);
+        let pushed_ts = dirty.tags[0].updated_at_ms;
+
+        // Simulate concurrent local edit before push ACK returns.
+        db.update_tag(&tag.id, "深度编码", "sage").unwrap();
+        db.mark_pushed_clean(&[(tag.id.clone(), pushed_ts)], &[], &[])
+            .unwrap();
+        assert_eq!(db.count_pending_changes().unwrap(), 1);
+
+        let dirty_after = db.collect_dirty_batch(100).unwrap();
+        assert_eq!(dirty_after.tags[0].name, "深度编码");
+        let new_ts = dirty_after.tags[0].updated_at_ms;
+        db.mark_pushed_clean(&[(tag.id, new_ts)], &[], &[]).unwrap();
+        assert_eq!(db.count_pending_changes().unwrap(), 0);
+    }
+
+    #[test]
+    fn apply_remote_changes_merges_canonical_tags_and_accepts_overlap() {
+        let db = Database::open_in_memory().unwrap();
+        let local_tag = db.create_tag("阅读", Some("sage"), 2_000).unwrap();
+        db.create_manual_session(10_000, 30, Some(&local_tag.id), None, 2_000_000)
+            .unwrap();
+
+        // Remote tag with earlier created_at_ms wins canonical name "阅读",
+        // and remote session overlaps local session (must be accepted without error!).
+        let batch = SyncChangesBatch {
+            server_time_ms: 5_000,
+            latest_seq: 10,
+            has_more: false,
+            tags: vec![SyncTagRecord {
+                id: "remote-older-tag".to_string(),
+                name: "阅读".to_string(),
+                color_key: "amber".to_string(),
+                created_at_ms: 1_000,
+                archived_at_ms: None,
+                sort_order: 0,
+                updated_at_ms: 3_000,
+                deleted_at_ms: None,
+            }],
+            sessions: vec![SyncSessionRecord {
+                id: "remote-overlap-sess".to_string(),
+                tag_id: Some("remote-older-tag".to_string()),
+                started_at_ms: 20_000,
+                ended_at_ms: 1_820_000,
+                planned_sec: 1800,
+                actual_focus_sec: 1800,
+                overtime_sec: 0,
+                paused_sec: 0,
+                status: "completed".to_string(),
+                note: Some("来自另一台设备".to_string()),
+                updated_at_ms: 4_000,
+                deleted_at_ms: None,
+            }],
+            settings: vec![
+                SyncSettingRecord {
+                    key: "grace_sec".to_string(),
+                    value: "60".to_string(),
+                    updated_at_ms: 4_000,
+                },
+                // Device-local setting must be ignored even if server sends it.
+                SyncSettingRecord {
+                    key: "theme_mode".to_string(),
+                    value: "dark".to_string(),
+                    updated_at_ms: 9_999,
+                },
+            ],
+        };
+
+        let applied = db.apply_remote_changes(&batch, true, 5_000).unwrap();
+        assert_eq!(applied, 3);
+        let tags = db.list_tags().unwrap();
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].id, "remote-older-tag");
+
+        let history = db
+            .get_history(&HistoryQuery {
+                today_start_ms: 0,
+                week_start_ms: 0,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(history.total_count, 2);
+        assert!(history
+            .sessions
+            .iter()
+            .all(|s| s.tag_id.as_deref() == Some("remote-older-tag")));
+
+        let settings = db.get_settings().unwrap();
+        assert_eq!(settings.grace_sec, 60);
+        assert_eq!(settings.theme_mode, ThemeMode::System);
+        assert_eq!(db.get_sync_state().unwrap().last_pulled_seq, 10);
+    }
+
+    #[test]
+    fn wipe_local_user_data_blocks_during_active_session_and_splits_settings() {
+        let db = Database::open_in_memory().unwrap();
+        db.save_settings(&AppSettings {
+            theme_mode: ThemeMode::Dark,
+            keep_screen_on: true,
+            focus_mode_enabled: true,
+            focus_mode_dnd: true,
+            auto_check_updates: false,
+            ..Default::default()
+        })
+        .unwrap();
+        // Device-local settings must NOT mark setting_sync_meta dirty.
+        assert_eq!(db.count_pending_changes().unwrap(), 0);
+
+        db.save_settings(&AppSettings {
+            theme_mode: ThemeMode::Dark,
+            keep_screen_on: true,
+            focus_mode_enabled: true,
+            focus_mode_dnd: true,
+            auto_check_updates: false,
+            grace_sec: 90,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(db.count_pending_changes().unwrap(), 1);
+
+        db.create_tag("工作", Some("slate"), 1000).unwrap();
+        db.save_active_session(&ActiveSessionRecord {
+            session_id: "act".to_string(),
+            tag_id: None,
+            started_at_ms: 1000,
+            planned_sec: 1500,
+            grace_sec: 30,
+            paused_total_ms: 0,
+            paused_at_ms: None,
+            cue_fired: false,
+        })
+        .unwrap();
+        assert!(db.wipe_local_user_data().is_err());
+
+        db.clear_active_session().unwrap();
+        db.wipe_local_user_data().unwrap();
+        assert!(!db.has_local_user_data().unwrap());
     }
 }

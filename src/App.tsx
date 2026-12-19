@@ -6,6 +6,7 @@ import {
   resolveActiveSnackbar,
 } from "./components/SnackbarHost";
 import { TopBar, type AppRoute } from "./components/TopBar";
+import { useAccountSync } from "./hooks/useAccountSync";
 import { useAndroidBack } from "./hooks/useAndroidBack";
 import { useAppUpdater } from "./hooks/useAppUpdater";
 import { useFocusEngine } from "./hooks/useFocusEngine";
@@ -17,6 +18,7 @@ import {
   DECK_ROOT_SCREEN_VARIANTS,
 } from "./lib/motion";
 import { AboutView } from "./views/AboutView";
+import { AccountView } from "./views/AccountView";
 import { HistoryView } from "./views/HistoryView";
 import { MattersView } from "./views/MattersView";
 import { SettingsView } from "./views/SettingsView";
@@ -32,6 +34,7 @@ function readInitialRoute(): AppRoute {
   if (hashBase === "#stats") return "stats";
   if (hashBase === "#settings") return "settings";
   if (hashBase === "#about") return "about";
+  if (hashBase === "#account") return "account";
   return "timer";
 }
 
@@ -39,6 +42,7 @@ function buildInitialStack(): AppRoute[] {
   const initial = readInitialRoute();
   if (initial === "timer") return ["timer"];
   if (initial === "about") return ["timer", "settings", "about"];
+  if (initial === "account") return ["timer", "settings", "account"];
   return ["timer", initial];
 }
 
@@ -124,6 +128,15 @@ export default function App() {
   );
 
   const isActiveFocus = engine.snapshot.phase !== "idle";
+  const accountSync = useAccountSync({
+    bridge: engine.bridge,
+    settingsLoaded: !engine.loading && !engine.error,
+    isActiveFocus,
+    onRemoteDataApplied: () => {
+      void engine.refreshLocalData();
+      setHistoryRefreshTick((tick) => tick + 1);
+    },
+  });
   const updater = useAppUpdater({
     bridge: engine.bridge,
     autoCheckEnabled: engine.settings.autoCheckUpdates,
@@ -161,6 +174,7 @@ export default function App() {
       await engine.bridge.restoreSession(target);
       setUndoError(null);
       setHistoryRefreshTick((tick) => tick + 1);
+      accountSync.scheduleMutationSync();
     } catch (err) {
       setUndoError(
         err instanceof Error ? err.message : "撤销删除失败，请重试"
@@ -270,7 +284,13 @@ export default function App() {
               onStart={engine.start}
               onPause={engine.pause}
               onResume={engine.resume}
-              onFinish={engine.finish}
+              onFinish={async () => {
+                const res = await engine.finish();
+                if (res?.saved) {
+                  accountSync.scheduleMutationSync();
+                }
+                return res;
+              }}
               onSelectTag={engine.selectTag}
               onToggleFocusMode={engine.toggleFocusMode}
               onToggleKeepScreenOn={engine.toggleKeepScreenOn}
@@ -329,11 +349,30 @@ export default function App() {
                       tags={engine.tags}
                       loading={engine.loading}
                       error={engine.error}
-                      onCreateTag={engine.createTag}
-                      onUpdateTag={engine.updateTag}
-                      onArchiveTag={engine.archiveTag}
-                      onReorderTags={engine.reorderTags}
-                      onDeleteTag={engine.deleteTag}
+                      onCreateTag={async (name, colorKey) => {
+                        const created = await engine.createTag(name, colorKey);
+                        accountSync.scheduleMutationSync();
+                        return created;
+                      }}
+                      onUpdateTag={async (id, name, colorKey) => {
+                        const updated = await engine.updateTag(id, name, colorKey);
+                        accountSync.scheduleMutationSync();
+                        return updated;
+                      }}
+                      onArchiveTag={async (id, archived) => {
+                        const updated = await engine.archiveTag(id, archived);
+                        accountSync.scheduleMutationSync();
+                        return updated;
+                      }}
+                      onReorderTags={async (ids) => {
+                        const reordered = await engine.reorderTags(ids);
+                        accountSync.scheduleMutationSync();
+                        return reordered;
+                      }}
+                      onDeleteTag={async (id) => {
+                        await engine.deleteTag(id);
+                        accountSync.scheduleMutationSync();
+                      }}
                       onReload={engine.reload}
                     />
                   ) : route === "history" ? (
@@ -348,6 +387,7 @@ export default function App() {
                       onOpenBackfill={() => setHistoryBackfillOpen(true)}
                       onCloseBackfill={() => setHistoryBackfillOpen(false)}
                       onSessionDeleted={handleSessionDeleted}
+                      onDataMutated={accountSync.scheduleMutationSync}
                       onOpenMatters={() => pushRoute("matters")}
                       onOpenStats={() => pushRoute("stats")}
                       onGoToTimer={() => pushRoute("timer")}
@@ -383,6 +423,24 @@ export default function App() {
                       onOpenPermissionSettings={updater.openPermissionSettings}
                       onOpenExternalUrl={updater.openExternalUrl}
                     />
+                  ) : route === "account" ? (
+                    <AccountView
+                      bridge={engine.bridge}
+                      accountState={accountSync.accountState}
+                      syncing={accountSync.syncing}
+                      syncError={accountSync.syncError}
+                      previewState={accountSync.previewState}
+                      isActiveFocus={isActiveFocus}
+                      onProbeServer={accountSync.probeServer}
+                      onRegister={accountSync.register}
+                      onLogin={accountSync.login}
+                      onSyncNow={accountSync.syncNow}
+                      onLogout={accountSync.logout}
+                      onChangePassword={accountSync.changePassword}
+                      onListSessions={accountSync.listSessions}
+                      onRevokeSession={accountSync.revokeSession}
+                      onDeleteAccount={accountSync.deleteAccount}
+                    />
                   ) : (
                     <SettingsView
                       bridge={engine.bridge}
@@ -391,9 +449,15 @@ export default function App() {
                       error={engine.error}
                       appVersion={updater.appVersion}
                       hasUpdate={updater.hasUpdate}
-                      onSave={engine.saveSettings}
+                      accountState={accountSync.accountState}
+                      accountSyncing={accountSync.syncing}
+                      onSave={async (next) => {
+                        await engine.saveSettings(next);
+                        accountSync.scheduleMutationSync();
+                      }}
                       onReload={engine.reload}
                       onOpenAbout={() => pushRoute("about")}
+                      onOpenAccount={() => pushRoute("account")}
                     />
                   )}
                 </div>
@@ -432,6 +496,7 @@ export default function App() {
                 engine.postFinish.session.id,
                 tagId
               );
+              accountSync.scheduleMutationSync();
             }
           }}
           onOpenManage={() => {

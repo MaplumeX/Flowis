@@ -1,11 +1,14 @@
 pub mod commands;
+pub mod credentials;
 pub mod db;
 pub mod models;
+pub mod sync;
 pub mod timer;
 
 use tauri::Manager;
 
 use crate::db::Database;
+use crate::sync::SyncManager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -18,7 +21,9 @@ pub fn run() {
                 .expect("failed to resolve app data dir");
             let db_path = data_dir.join("flowis.db");
             let database = Database::open(&db_path).expect("failed to initialize flowis sqlite db");
+            let sync_manager = SyncManager::from_data_dir(&data_dir);
             app.manage(database);
+            app.manage(sync_manager);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -59,6 +64,16 @@ pub fn run() {
             commands::cancel_update_download,
             commands::open_unknown_sources_settings,
             commands::open_external_url,
+            commands::get_account_state,
+            commands::probe_sync_server,
+            commands::register_account,
+            commands::login_account,
+            commands::sync_now,
+            commands::logout_account,
+            commands::change_account_password,
+            commands::list_account_sessions,
+            commands::revoke_account_session,
+            commands::delete_account,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Flowis application");

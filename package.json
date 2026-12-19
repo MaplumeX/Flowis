@@ -12,7 +12,7 @@
     "test:watch": "vitest",
     "version:check": "node scripts/version.mjs check",
     "version:bump": "node scripts/version.mjs bump",
-    "check:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo fmt --manifest-path src-tauri/plugins/tauri-plugin-focus-service/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml",
+    "check:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo fmt --manifest-path src-tauri/plugins/tauri-plugin-focus-service/Cargo.toml --check && cargo fmt --manifest-path server/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo clippy --manifest-path server/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path server/Cargo.toml",
     "check": "pnpm version:check && pnpm typecheck && pnpm test && pnpm build && pnpm check:rust",
     "android:build:debug": "tauri android build --debug --apk --target aarch64",
     "android:build:release": "tauri android build --apk --target aarch64",

@@ -1,0 +1,2 @@
+fn(axum::extract::State<AppState>, axum::http::HeaderMap, std::option::Option<axum::extract::ConnectInfo<std::net::SocketAddr>>, axum::Json<LoginRequest>) -> impl std::future::Future<Output = std::result::Result<axum::Json<AuthResponse>, ApiError>> {login}
+fn(axum::extract::State<AppState>, axum::http::HeaderMap, std::option::Option<axum::extract::ConnectInfo<std::net::SocketAddr>>, axum::Json<LoginRequest>) -> impl std::future::Future<Output = std::result::Result<axum::Json<AuthResponse>, ApiError>> {login}: axum::handler::Handler<_, _>

@@ -412,4 +412,49 @@ describe("createMockBridge state machine parity", () => {
     await bridge.startFocus(25, null);
     expect((await bridge.getSettings()).lastTimerMode).toBe("countdown");
   });
+
+  it("supports mock account probe, HTTP classification, login/logout, and switch guard", async () => {
+    const bridge = createMockBridge({ richHistory: true });
+
+    await expect(
+      bridge.probeSyncServer("http://192.168.1.20:8080", false)
+    ).rejects.toThrow("局域网未加密 HTTP");
+    const info = await bridge.probeSyncServer("http://192.168.1.20:8080/", true);
+    expect(info.httpSecurity).toBe("lan_http");
+    expect(info.normalizedUrl).toBe("http://192.168.1.20:8080");
+
+    const reg = await bridge.registerAccount({
+      serverUrl: "https://flowis.example.com",
+      allowInsecureHttp: false,
+      username: "alice",
+      password: "password-123",
+    });
+    expect(reg.status).toBe("ok");
+    expect(reg.accountState?.loggedIn).toBe(true);
+
+    // Logout keeping local data
+    const afterLogout = await bridge.logoutAccount(false);
+    expect(afterLogout.loggedIn).toBe(false);
+    expect(afterLogout.lastOwnerUsername).toBe("alice");
+
+    // Switching to another account triggers wipe confirmation guard
+    const guarded = await bridge.loginAccount({
+      serverUrl: "https://flowis.example.com",
+      allowInsecureHttp: false,
+      username: "bob",
+      password: "password-123",
+    });
+    expect(guarded.status).toBe("requires_local_wipe_confirmation");
+    expect(guarded.previousUsername).toBe("alice");
+
+    const confirmed = await bridge.loginAccount({
+      serverUrl: "https://flowis.example.com",
+      allowInsecureHttp: false,
+      username: "bob",
+      password: "password-123",
+      confirmLocalWipe: true,
+    });
+    expect(confirmed.status).toBe("ok");
+    expect(confirmed.accountState?.username).toBe("bob");
+  });
 });

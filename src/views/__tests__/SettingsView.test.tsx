@@ -373,4 +373,40 @@ describe("SettingsView", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByText("至少保留 1 个")).toBeInTheDocument();
   });
+
+  it("renders account & sync entry row when onOpenAccount is provided", async () => {
+    const bridge = createMockBridge();
+    const onOpenAccount = vi.fn();
+
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={DEFAULT_SETTINGS}
+        accountState={{
+          loggedIn: true,
+          serverUrl: "https://flowis.example.com",
+          httpSecurity: "https",
+          allowInsecureHttp: false,
+          userId: "u1",
+          username: "maplume",
+          deviceId: "d1",
+          pendingChanges: 2,
+          lastSyncedAtMs: null,
+          lastSyncError: null,
+          sessionExpired: false,
+          lastOwnerUsername: "maplume",
+        }}
+        onSave={vi.fn()}
+        onOpenAccount={onOpenAccount}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("外观主题")).toBeInTheDocument();
+    });
+    expect(screen.getByText("maplume")).toBeInTheDocument();
+    expect(screen.getByText("2 条变更待同步")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /maplume/ }));
+    expect(onOpenAccount).toHaveBeenCalledTimes(1);
+  });
 });

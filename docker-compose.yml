@@ -1,0 +1,25 @@
+services:
+  flowis-server:
+    image: ghcr.io/maplumex/flowis-server:latest
+    # 如需本地源码构建，取消下方注释：
+    # build:
+    #   context: .
+    #   dockerfile: server/Dockerfile
+    container_name: flowis-server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      FLOWIS_BIND: "0.0.0.0:8080"
+      FLOWIS_DATA_DIR: "/data"
+      # 默认开放注册；创建完个人账号后可改为 "false" 关闭注册并重启容器。
+      FLOWIS_ALLOW_REGISTRATION: "true"
+      # 可选：填写后新用户注册时必须提供匹配的邀请码。
+      # FLOWIS_INVITE_CODE: "change-me-invite-code"
+      # 可选：留空时服务会自动在 /data/.jwt_secret 生成并持久化随机签名密钥。
+      # FLOWIS_JWT_SECRET: "replace-with-long-random-secret"
+    volumes:
+      - flowis_data:/data
+
+volumes:
+  flowis_data:

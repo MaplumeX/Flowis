@@ -52,6 +52,7 @@ interface HistoryViewProps {
   onOpenBackfill?: () => void;
   onCloseBackfill?: () => void;
   onSessionDeleted?: (session: FocusSession) => void;
+  onDataMutated?: () => void;
   onOpenMatters: () => void;
   onOpenStats?: () => void;
   onGoToTimer: () => void;
@@ -91,6 +92,7 @@ export function HistoryView({
   onOpenBackfill,
   onCloseBackfill,
   onSessionDeleted,
+  onDataMutated,
   onOpenMatters,
   onOpenStats,
   onGoToTimer,
@@ -317,6 +319,7 @@ export function HistoryView({
       setPendingDeleteSession(null);
       setEditingSession(null);
       onSessionDeleted?.(deleted);
+      onDataMutated?.();
       await loadHistory();
     } catch (e) {
       setError(e instanceof Error ? e.message : "删除记录失败，请重试");
@@ -332,6 +335,7 @@ export function HistoryView({
     note: string | null
   ) => {
     await bridge.createManualSession(startedAtMs, durationMin, tagId, note);
+    onDataMutated?.();
     const filterExcludesNew =
       (selectedFilter === "__untagged__" && tagId !== null) ||
       (selectedFilter !== null &&
@@ -347,6 +351,7 @@ export function HistoryView({
 
   const handleUpdateSession = async (input: UpdateSessionInput) => {
     await bridge.updateSession(input);
+    onDataMutated?.();
     await loadHistory();
   };
 
