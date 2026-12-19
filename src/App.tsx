@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { MatterPickerDialog } from "./components/MatterPickerDialog";
+import {
+  SnackbarHost,
+  resolveActiveSnackbar,
+} from "./components/SnackbarHost";
 import { TopBar, type AppRoute } from "./components/TopBar";
 import { useAndroidBack } from "./hooks/useAndroidBack";
 import { useAppUpdater } from "./hooks/useAppUpdater";
@@ -56,6 +61,10 @@ export default function App() {
   const engine = useFocusEngine();
   const [stack, setStack] = useState<AppRoute[]>(buildInitialStack);
   const [historyInitialFilter, setHistoryInitialFilter] = useState<
+    string | null
+  >(null);
+  const [postFinishPickerOpen, setPostFinishPickerOpen] = useState(false);
+  const [updateAutoHiddenVersion, setUpdateAutoHiddenVersion] = useState<
     string | null
   >(null);
 
@@ -116,9 +125,56 @@ export default function App() {
     isActiveFocus,
   });
   const topIndex = stack.length - 1;
+  const topRoute = stack[topIndex];
   const pushedRoutes = stack.slice(1);
   const showImmersive =
     engine.immersiveActive && topIndex === 0 && isActiveFocus;
+
+  useEffect(() => {
+    if (!engine.postFinish?.session && postFinishPickerOpen) {
+      setPostFinishPickerOpen(false);
+    }
+  }, [engine.postFinish?.session, postFinishPickerOpen]);
+
+  const activeUpdateVersion =
+    updater.showIdleBanner &&
+    updater.availableUpdate?.version !== updateAutoHiddenVersion
+      ? (updater.availableUpdate?.version ?? null)
+      : null;
+
+  const activeSnackbar = resolveActiveSnackbar({
+    error: engine.error,
+    onReloadError: () => {
+      void engine.reload();
+    },
+    postFinish: engine.postFinish,
+    onAssignPostFinishTag: () => setPostFinishPickerOpen(true),
+    onDismissPostFinish: engine.dismissPostFinish,
+    updateVersion: activeUpdateVersion,
+    suppressUpdate: topRoute === "about" || showImmersive,
+    onOpenUpdate: () => {
+      if (updater.availableUpdate?.version) {
+        setUpdateAutoHiddenVersion(updater.availableUpdate.version);
+      }
+      pushRoute("about");
+    },
+    onAutoHideUpdate: () => {
+      if (updater.availableUpdate?.version) {
+        setUpdateAutoHiddenVersion(updater.availableUpdate.version);
+      }
+    },
+    onDismissUpdate: updater.dismissBanner,
+  });
+
+  // Clear TimerView's bottom CTA bar (idle toggle + CTA ~128px; active/paused CTA ~74px)
+  // while hugging safe-area bottom on pushed secondary routes.
+  // See ADR 2026-12-19-floating-snackbar-host.
+  const snackbarBottomOffset =
+    topIndex === 0 && !showImmersive
+      ? !engine.loading && !isActiveFocus
+        ? "calc(max(24px, env(safe-area-inset-bottom)) + 140px)"
+        : "calc(max(24px, env(safe-area-inset-bottom)) + 86px)"
+      : "max(16px, env(safe-area-inset-bottom))";
 
   useAndroidBack(stack.length > 1, popRoute, engine.bridge);
   // Register immersive exit above root so Android Back leaves fullscreen before exiting Flowis.
@@ -164,14 +220,12 @@ export default function App() {
           <div className="app-screen-body">
             <TimerView
               loading={engine.loading}
-              error={engine.error}
               tags={engine.tags}
               snapshot={engine.snapshot}
               selectedDurationMin={engine.selectedDurationMin}
               quickDurationsMin={engine.settings.quickDurationsMin}
               selectedTagId={engine.selectedTagId}
               busyAction={engine.busyAction}
-              postFinish={engine.postFinish}
               focusModeEnabled={engine.settings.focusModeEnabled}
               keepScreenOn={engine.settings.keepScreenOn}
               immersiveActive={showImmersive}
@@ -182,18 +236,10 @@ export default function App() {
               onResume={engine.resume}
               onFinish={engine.finish}
               onSelectTag={engine.selectTag}
-              onAssignPostFinishTag={engine.assignPostFinishTag}
               onToggleFocusMode={engine.toggleFocusMode}
               onToggleKeepScreenOn={engine.toggleKeepScreenOn}
               onExitImmersive={engine.exitImmersive}
               onOpenMatters={() => pushRoute("matters")}
-              onReload={engine.reload}
-              onDismissPostFinish={engine.dismissPostFinish}
-              updateAvailableVersion={
-                updater.showIdleBanner ? updater.availableUpdate?.version ?? null : null
-              }
-              onOpenAbout={() => pushRoute("about")}
-              onDismissUpdateBanner={updater.dismissBanner}
             />
           </div>
 
@@ -320,6 +366,34 @@ export default function App() {
             );
           })}
         </AnimatePresence>
+
+        {/* Root-level floating Material 3 Snackbar host (z-40, below z-50 modals) */}
+        <SnackbarHost
+          item={activeSnackbar}
+          bottomOffset={snackbarBottomOffset}
+          timerPaused={postFinishPickerOpen}
+        />
+
+        {/* Post-finish matter picker sits at z-50 above the floating Snackbar and pauses its timer */}
+        <MatterPickerDialog
+          open={postFinishPickerOpen && Boolean(engine.postFinish?.session)}
+          title="为刚才的专注补选事项"
+          tags={engine.tags}
+          selectedTagId={engine.postFinish?.session?.tagId ?? null}
+          onSelect={async (tagId) => {
+            if (engine.postFinish?.session) {
+              await engine.assignPostFinishTag(
+                engine.postFinish.session.id,
+                tagId
+              );
+            }
+          }}
+          onOpenManage={() => {
+            setPostFinishPickerOpen(false);
+            pushRoute("matters");
+          }}
+          onClose={() => setPostFinishPickerOpen(false)}
+        />
       </main>
     </MotionConfig>
   );

@@ -90,6 +90,14 @@
   --success-border: var(--success-200);
   --success-fg: var(--success-700);
 
+  /* Floating Material 3 inverted Snackbar (never reuses --flow-* lime) */
+  /* See ADR 2026-12-19-floating-snackbar-host. */
+  --snackbar-bg: var(--neutral-900);
+  --snackbar-fg: var(--neutral-100);
+  --snackbar-muted: var(--neutral-300);
+  --snackbar-success: var(--success-200);
+  --snackbar-danger: var(--danger-200);
+
   --focus-ring: var(--neutral-800);
   --disabled-bg: var(--neutral-150);
   --disabled-fg: var(--neutral-400);
@@ -155,6 +163,12 @@
   --success-subtle: var(--success-900);
   --success-border: var(--success-700);
   --success-fg: var(--success-200);
+
+  --snackbar-bg: var(--neutral-100);
+  --snackbar-fg: var(--neutral-950);
+  --snackbar-muted: var(--neutral-700);
+  --snackbar-success: var(--success-700);
+  --snackbar-danger: var(--danger-700);
 
   --focus-ring: var(--neutral-200);
   --disabled-bg: #292d33;

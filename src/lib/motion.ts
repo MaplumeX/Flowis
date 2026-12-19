@@ -121,8 +121,10 @@ export const BADGE_SWAP_VARIANTS: Variants = {
   },
 };
 
+// Bottom-anchored Material 3 Snackbar enter/exit (transform & opacity only).
+// See ADR 2026-12-19-floating-snackbar-host.
 export const TOAST_VARIANTS: Variants = {
-  initial: { opacity: 0, y: -14, scale: 0.97 },
+  initial: { opacity: 0, y: 16, scale: 0.96 },
   animate: {
     opacity: 1,
     y: 0,
@@ -131,9 +133,9 @@ export const TOAST_VARIANTS: Variants = {
   },
   exit: {
     opacity: 0,
-    y: -14,
+    y: 12,
     scale: 0.97,
-    transition: { duration: 0.18, ease: EMPHASIZED_ACCEL },
+    transition: { duration: 0.16, ease: EMPHASIZED_ACCEL },
   },
 };
 
