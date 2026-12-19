@@ -40,7 +40,11 @@ describe("createMockBridge state machine parity", () => {
 
     // Deleting tag keeps historical session intact
     await bridge.deleteTag(tag.id);
-    const history = await bridge.getHistory(null, 0, 0);
+    const history = await bridge.getHistory({
+      tagId: null,
+      todayStartMs: 0,
+      weekStartMs: 0,
+    });
     expect(history.sessions).toHaveLength(1);
     expect(history.sessions[0].tagId).toBeNull();
     expect(history.sessions[0].actualFocusSec).toBe(1590);
@@ -93,7 +97,11 @@ describe("createMockBridge state machine parity", () => {
     expect(archived.archivedAtMs).not.toBeNull();
 
     // Even when filtering by `b`, `usedTagIds` still includes archived `a`
-    const history = await bridge.getHistory(b.id, 0, 0);
+    const history = await bridge.getHistory({
+      tagId: b.id,
+      todayStartMs: 0,
+      weekStartMs: 0,
+    });
     expect(history.sessions).toHaveLength(0);
     expect(history.usedTagIds).toEqual([a.id]);
 
@@ -250,5 +258,99 @@ describe("createMockBridge state machine parity", () => {
     await expect(
       live.createManualSession(base + 60 * 60_000, 10, null)
     ).rejects.toThrow("进行中的专注重叠");
+  });
+
+  it("supports note updates, start-time shifting, duration normalization, pagination, search, and undo restore", async () => {
+    const base = new Date(2026, 11, 19, 9, 0, 0).getTime();
+    let clock = base + 300 * 60_000;
+    const bridge = createMockBridge({ empty: true, now: () => clock });
+    const t1 = await bridge.createTag("深度阅读", "sage");
+
+    // Seed a real overtime session via live timer (25m + 10m = 35m)
+    clock = base;
+    await bridge.startFocus(25, t1.id);
+    clock += 35 * 60_000;
+    const finished = await bridge.finishFocus();
+    const otId = finished.session!.id;
+    clock = base + 300 * 60_000;
+
+    // 1) Update note only -> preserves overtime/status
+    const noteUpdated = await bridge.updateSession({
+      sessionId: otId,
+      tagId: t1.id,
+      note: "  核心结论笔记  ",
+    });
+    expect(noteUpdated.note).toBe("核心结论笔记");
+    expect(noteUpdated.overtimeSec).toBe(600);
+    expect(noteUpdated.status).toBe("overtime");
+
+    // 2) Shift start time only -> keeps overtime/status and shifts end
+    const shifted = await bridge.updateSession({
+      sessionId: otId,
+      tagId: t1.id,
+      note: "核心结论笔记",
+      newStartedAtMs: base + 10 * 60_000,
+    });
+    expect(shifted.endedAtMs).toBe(base + 45 * 60_000);
+    expect(shifted.overtimeSec).toBe(600);
+
+    // 3) Explicitly change duration -> normalizes to completed
+    const normalized = await bridge.updateSession({
+      sessionId: otId,
+      tagId: null,
+      note: "",
+      newStartedAtMs: base + 10 * 60_000,
+      newDurationMin: 40,
+    });
+    expect(normalized.status).toBe("completed");
+    expect(normalized.actualFocusSec).toBe(2400);
+    expect(normalized.overtimeSec).toBe(0);
+    expect(normalized.note).toBeNull();
+
+    // 4) Backfill sessions for pagination & search
+    clock = base + 300 * 60_000;
+    await bridge.createManualSession(base + 100 * 60_000, 20, t1.id, "项目 A 复盘");
+    await bridge.createManualSession(base + 140 * 60_000, 25, t1.id, "项目 B 复盘");
+    const page1 = await bridge.getHistory({
+      tagId: null,
+      todayStartMs: base,
+      weekStartMs: base,
+      limit: 2,
+    });
+    expect(page1.totalCount).toBe(3);
+    expect(page1.hasMore).toBe(true);
+    const last = page1.sessions[page1.sessions.length - 1];
+    const page2 = await bridge.getHistory({
+      tagId: null,
+      todayStartMs: base,
+      weekStartMs: base,
+      cursorStartedAtMs: last.startedAtMs,
+      cursorId: last.id,
+      limit: 2,
+    });
+    expect(page2.hasMore).toBe(false);
+    expect(page2.sessions).toHaveLength(1);
+
+    const searchRes = await bridge.getHistory({
+      tagId: null,
+      search: "项目 a",
+      todayStartMs: base,
+      weekStartMs: base,
+    });
+    expect(searchRes.totalCount).toBe(1);
+    expect(searchRes.sessions[0].note).toBe("项目 A 复盘");
+
+    // 5) Delete & restore with deleted tag nulled; overlapping restore rejected
+    const target = searchRes.sessions[0];
+    await bridge.deleteSession(target.id);
+    await bridge.deleteTag(t1.id);
+    const restored = await bridge.restoreSession(target);
+    expect(restored.id).toBe(target.id);
+    expect(restored.tagId).toBeNull();
+    expect(restored.note).toBe("项目 A 复盘");
+
+    await bridge.deleteSession(target.id);
+    await bridge.createManualSession(base + 105 * 60_000, 10, null, null);
+    await expect(bridge.restoreSession(target)).rejects.toThrow("重叠");
   });
 });

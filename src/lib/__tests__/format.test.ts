@@ -4,10 +4,13 @@ import {
   formatDurationZh,
   formatGraceRemaining,
   formatTimerDigits,
+  getHistoryDatePresetLabel,
+  getHistoryDateRangeBounds,
   getLocalDayAndWeekBounds,
   groupSessionsByDate,
   parseLocalDateTimeMs,
   toLocalDateInputValue,
+  toLocalMonthInputValue,
   toLocalTimeInputValue,
 } from "../format";
 import type { FocusSession } from "../../types/focus";
@@ -63,6 +66,7 @@ describe("format utilities", () => {
       overtimeSec: 0,
       pausedSec: 0,
       status: "completed",
+      note: null,
     });
 
     const groups = groupSessionsByDate(
@@ -91,5 +95,31 @@ describe("format utilities", () => {
     expect(parseLocalDateTimeMs("2026-02-30", "10:00")).toBeNull();
     expect(parseLocalDateTimeMs("2026-12-19", "25:00")).toBeNull();
     expect(parseLocalDateTimeMs("", "10:00")).toBeNull();
+  });
+
+  it("computes local history date-range presets and labels accurately", () => {
+    const now = new Date(2026, 11, 19, 15, 0, 0); // Dec 19, 2026
+    expect(getHistoryDateRangeBounds("all", "2026-12", now)).toEqual({
+      rangeStartMs: null,
+      rangeEndMs: null,
+    });
+    expect(getHistoryDateRangeBounds("today", "2026-12", now)).toEqual({
+      rangeStartMs: new Date(2026, 11, 19).getTime(),
+      rangeEndMs: new Date(2026, 11, 20).getTime(),
+    });
+    expect(getHistoryDateRangeBounds("last_7d", "2026-12", now)).toEqual({
+      rangeStartMs: new Date(2026, 11, 13).getTime(),
+      rangeEndMs: new Date(2026, 11, 20).getTime(),
+    });
+    expect(getHistoryDateRangeBounds("last_30d", "2026-12", now)).toEqual({
+      rangeStartMs: new Date(2026, 10, 20).getTime(),
+      rangeEndMs: new Date(2026, 11, 20).getTime(),
+    });
+    expect(getHistoryDateRangeBounds("month", "2026-11", now)).toEqual({
+      rangeStartMs: new Date(2026, 10, 1).getTime(),
+      rangeEndMs: new Date(2026, 11, 1).getTime(),
+    });
+    expect(toLocalMonthInputValue(now.getTime())).toBe("2026-12");
+    expect(getHistoryDatePresetLabel("month", "2026-03")).toBe("2026年3月");
   });
 });

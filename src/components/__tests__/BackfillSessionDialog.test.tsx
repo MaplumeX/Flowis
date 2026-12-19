@@ -60,7 +60,8 @@ describe("BackfillSessionDialog", () => {
       expect(onSubmit).toHaveBeenCalledWith(
         new Date(2026, 11, 18, 23, 45, 0).getTime(),
         15,
-        "t-active"
+        "t-active",
+        null
       );
       expect(onClose).toHaveBeenCalledTimes(1);
     });

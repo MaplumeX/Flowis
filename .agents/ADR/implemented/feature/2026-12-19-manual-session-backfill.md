@@ -29,8 +29,8 @@ Flowis provides a create-only manual session backfill flow anchored strictly in 
      - Verify `tag_id` exists in `tags` when provided.
      - Reject strict open-interval overlap against existing `focus_sessions` (`started_at_ms < new_end AND ended_at_ms > new_start`; back-to-back boundaries are allowed) and against any running `active_session` (`started_at_ms < new_end`).
    - When saving under an incompatible `#history` matter filter, `HistoryView` resets the filter to `全部` so the new record is immediately visible.
-5. **Create-only scope**:
-   - Editing existing sessions and optional session notes are deferred; mistakes use the existing delete confirmation sheet followed by a new backfill entry.
+5. **Create-only scope (later evolved)**:
+   - Initially deferred editing existing sessions and optional session notes; both (along with `focus_sessions.note`, multi-filter cursor pagination, and 6s delete undo) are now implemented in [focus record management](2026-12-19-focus-record-management.md), while the `#history`-scoped entry, `1–120m` manual bounds, strict open-interval overlap checks, and no-`is_manual`-badge invariants remain active.
 
 ## Alternatives considered
 

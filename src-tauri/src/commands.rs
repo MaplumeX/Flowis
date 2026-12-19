@@ -8,8 +8,8 @@ use tauri_plugin_focus_service::{
 
 use crate::db::Database;
 use crate::models::{
-    AppSettings, FinishResult, FocusSession, HistoryPayload, StatsPayload, StatsQuery, Tag,
-    TimerPhase, TimerSnapshot,
+    AppSettings, FinishResult, FocusSession, HistoryPayload, HistoryQuery, StatsPayload,
+    StatsQuery, Tag, TimerPhase, TimerSnapshot, UpdateSessionInput,
 };
 use crate::timer::{now_epoch_ms, FocusEngine};
 
@@ -204,14 +204,8 @@ pub fn delete_tag(db: State<'_, Database>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn get_history(
-    db: State<'_, Database>,
-    tag_id: Option<String>,
-    today_start_ms: i64,
-    week_start_ms: i64,
-) -> Result<HistoryPayload, String> {
-    db.get_history(tag_id.as_deref(), today_start_ms, week_start_ms)
-        .map_err(err_str)
+pub fn get_history(db: State<'_, Database>, query: HistoryQuery) -> Result<HistoryPayload, String> {
+    db.get_history(&query).map_err(err_str)
 }
 
 #[tauri::command]
@@ -225,14 +219,33 @@ pub fn create_manual_session(
     started_at_ms: i64,
     duration_min: u32,
     tag_id: Option<String>,
+    note: Option<String>,
 ) -> Result<FocusSession, String> {
     db.create_manual_session(
         started_at_ms,
         duration_min,
         tag_id.as_deref(),
+        note.as_deref(),
         now_epoch_ms(),
     )
     .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn update_session(
+    db: State<'_, Database>,
+    input: UpdateSessionInput,
+) -> Result<FocusSession, String> {
+    db.update_session(&input, now_epoch_ms()).map_err(err_str)
+}
+
+#[tauri::command]
+pub fn restore_session(
+    db: State<'_, Database>,
+    session: FocusSession,
+) -> Result<FocusSession, String> {
+    db.restore_session(&session, now_epoch_ms())
+        .map_err(err_str)
 }
 
 #[tauri::command]

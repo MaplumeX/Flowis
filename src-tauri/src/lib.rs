@@ -38,6 +38,8 @@ pub fn run() {
             commands::get_history,
             commands::get_stats,
             commands::create_manual_session,
+            commands::update_session,
+            commands::restore_session,
             commands::delete_session,
             commands::get_settings,
             commands::update_settings,

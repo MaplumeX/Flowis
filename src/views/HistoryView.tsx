@@ -1,11 +1,28 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutGroup, motion } from "motion/react";
-import { AlertCircle, Archive, Clock, SlidersHorizontal } from "lucide-react";
-import { BackfillSessionDialog } from "../components/BackfillSessionDialog";
+import {
+  AlertCircle,
+  Archive,
+  Clock,
+  ListFilter,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { DeleteSessionConfirmSheet } from "../components/DeleteSessionConfirmSheet";
+import {
+  HistoryFilterDialog,
+  createDefaultHistoryFilters,
+  hasActiveHistoryFilters,
+  type HistoryFilterState,
+} from "../components/HistoryFilterDialog";
+import { SessionFormDialog } from "../components/SessionFormDialog";
 import { SessionTimeline } from "../components/SessionTimeline";
 import { SummaryCard } from "../components/SummaryCard";
-import { getLocalDayAndWeekBounds } from "../lib/format";
+import {
+  getHistoryDatePresetLabel,
+  getHistoryDateRangeBounds,
+  getLocalDayAndWeekBounds,
+} from "../lib/format";
 import { hapticTap } from "../lib/haptics";
 import { INDICATOR_SPRING, SNAPPY_TAP } from "../lib/motion";
 import {
@@ -14,10 +31,13 @@ import {
 } from "../lib/tauriBridge";
 import {
   DEFAULT_QUICK_DURATIONS_MIN,
+  HISTORY_PAGE_SIZE,
   TAG_COLOR_VAR,
   type FocusSession,
   type HistoryPayload,
+  type SessionStatusFilter,
   type Tag,
+  type UpdateSessionInput,
 } from "../types/focus";
 
 interface HistoryViewProps {
@@ -28,8 +48,10 @@ interface HistoryViewProps {
   defaultDurationMin?: number;
   quickDurationsMin?: readonly number[];
   backfillOpen?: boolean;
+  refreshTick?: number;
   onOpenBackfill?: () => void;
   onCloseBackfill?: () => void;
+  onSessionDeleted?: (session: FocusSession) => void;
   onOpenMatters: () => void;
   onOpenStats?: () => void;
   onGoToTimer: () => void;
@@ -46,6 +68,15 @@ const EMPTY_HISTORY: HistoryPayload = {
   },
   sessions: [],
   usedTagIds: [],
+  hasMore: false,
+  totalCount: 0,
+};
+
+const STATUS_LABEL: Record<SessionStatusFilter, string> = {
+  all: "全部状态",
+  completed: "已完成",
+  overtime: "含心流",
+  early_ended: "提前结束",
 };
 
 export function HistoryView({
@@ -56,8 +87,10 @@ export function HistoryView({
   defaultDurationMin = 25,
   quickDurationsMin = DEFAULT_QUICK_DURATIONS_MIN,
   backfillOpen: controlledBackfillOpen,
+  refreshTick = 0,
   onOpenBackfill,
   onCloseBackfill,
+  onSessionDeleted,
   onOpenMatters,
   onOpenStats,
   onGoToTimer,
@@ -81,20 +114,29 @@ export function HistoryView({
   const [selectedFilter, setSelectedFilter] = useState<string | null>(
     initialFilter ?? null
   );
+  const [extraFilters, setExtraFilters] = useState<HistoryFilterState>(() =>
+    createDefaultHistoryFilters()
+  );
+  const [filterDialogOpen, setFilterDialogOpen] = useState(false);
 
   useEffect(() => {
     if (initialFilter !== undefined) {
       setSelectedFilter(initialFilter);
     }
   }, [initialFilter]);
+
   const [data, setData] = useState<HistoryPayload>(EMPTY_HISTORY);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [editingSession, setEditingSession] = useState<FocusSession | null>(null);
   const [pendingDeleteSession, setPendingDeleteSession] =
     useState<FocusSession | null>(null);
   const [deletingSession, setDeletingSession] = useState(false);
   const [localBackfillOpen, setLocalBackfillOpen] = useState(false);
+  const requestSeqRef = useRef(0);
 
   const isBackfillOpen =
     controlledBackfillOpen !== undefined
@@ -117,7 +159,34 @@ export function HistoryView({
     }
   }, [onCloseBackfill]);
 
+  const buildQuery = useCallback(
+    (cursor?: { startedAtMs: number; id: string }) => {
+      const now = new Date();
+      const { todayStartMs, weekStartMs } = getLocalDayAndWeekBounds(now);
+      const { rangeStartMs, rangeEndMs } = getHistoryDateRangeBounds(
+        extraFilters.datePreset,
+        extraFilters.monthValue,
+        now
+      );
+      return {
+        tagId: selectedFilter,
+        statusFilter: extraFilters.statusFilter,
+        rangeStartMs,
+        rangeEndMs,
+        search: extraFilters.search.trim() || null,
+        todayStartMs,
+        weekStartMs,
+        cursorStartedAtMs: cursor?.startedAtMs ?? null,
+        cursorId: cursor?.id ?? null,
+        limit: HISTORY_PAGE_SIZE,
+      };
+    },
+    [extraFilters, selectedFilter]
+  );
+
   const loadHistory = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
+    setLoadMoreError(null);
     if (previewState === "loading") {
       setLoading(true);
       setError(null);
@@ -137,23 +206,56 @@ export function HistoryView({
     setLoading(true);
     setError(null);
     try {
-      const { todayStartMs, weekStartMs } = getLocalDayAndWeekBounds();
-      const payload = await bridge.getHistory(
-        selectedFilter,
-        todayStartMs,
-        weekStartMs
-      );
+      const payload = await bridge.getHistory(buildQuery());
+      if (seq !== requestSeqRef.current) return;
       setData(payload);
     } catch (e) {
+      if (seq !== requestSeqRef.current) return;
       setError(e instanceof Error ? e.message : "暂时无法读取本地数据");
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [bridge, previewState, selectedFilter]);
+  }, [bridge, buildQuery, previewState]);
+
+  const handleLoadMore = useCallback(async () => {
+    if (loading || loadingMore || !data.hasMore || data.sessions.length === 0) {
+      return;
+    }
+    const seq = requestSeqRef.current;
+    const last = data.sessions[data.sessions.length - 1];
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const next = await bridge.getHistory(
+        buildQuery({ startedAtMs: last.startedAtMs, id: last.id })
+      );
+      if (seq !== requestSeqRef.current) return;
+      setData((prev) => {
+        const seen = new Set(prev.sessions.map((s) => s.id));
+        const merged = [
+          ...prev.sessions,
+          ...next.sessions.filter((s) => !seen.has(s.id)),
+        ];
+        return {
+          ...next,
+          sessions: merged,
+        };
+      });
+    } catch (e) {
+      if (seq !== requestSeqRef.current) return;
+      setLoadMoreError(e instanceof Error ? e.message : "加载更多记录失败");
+    } finally {
+      if (seq === requestSeqRef.current) {
+        setLoadingMore(false);
+      }
+    }
+  }, [bridge, buildQuery, data.hasMore, data.sessions, loading, loadingMore]);
 
   useEffect(() => {
     void loadHistory();
-  }, [loadHistory, tags]);
+  }, [loadHistory, tags, refreshTick]);
 
   useEffect(() => {
     if (
@@ -178,12 +280,43 @@ export function HistoryView({
     return tags.filter((t) => t.archivedAtMs !== null && usedSet.has(t.id));
   }, [tags, data.usedTagIds]);
 
+  const hasExtraFilters = hasActiveHistoryFilters(extraFilters);
+  const hasAnyFilter = selectedFilter !== null || hasExtraFilters;
+
+  const activeFilterChips = useMemo(() => {
+    const chips: string[] = [];
+    if (extraFilters.datePreset !== "all") {
+      chips.push(
+        getHistoryDatePresetLabel(
+          extraFilters.datePreset,
+          extraFilters.monthValue
+        )
+      );
+    }
+    if (extraFilters.statusFilter !== "all") {
+      chips.push(STATUS_LABEL[extraFilters.statusFilter]);
+    }
+    const trimmedSearch = extraFilters.search.trim();
+    if (trimmedSearch) {
+      chips.push(`备注含“${trimmedSearch}”`);
+    }
+    return chips;
+  }, [extraFilters]);
+
+  const clearAllFilters = () => {
+    setSelectedFilter(null);
+    setExtraFilters(createDefaultHistoryFilters());
+  };
+
   const handleConfirmDeleteSession = async () => {
     if (!pendingDeleteSession) return;
+    const deleted = pendingDeleteSession;
     setDeletingSession(true);
     try {
-      await bridge.deleteSession(pendingDeleteSession.id);
+      await bridge.deleteSession(deleted.id);
       setPendingDeleteSession(null);
+      setEditingSession(null);
+      onSessionDeleted?.(deleted);
       await loadHistory();
     } catch (e) {
       setError(e instanceof Error ? e.message : "删除记录失败，请重试");
@@ -195,19 +328,26 @@ export function HistoryView({
   const handleSubmitBackfill = async (
     startedAtMs: number,
     durationMin: number,
-    tagId: string | null
+    tagId: string | null,
+    note: string | null
   ) => {
-    await bridge.createManualSession(startedAtMs, durationMin, tagId);
+    await bridge.createManualSession(startedAtMs, durationMin, tagId, note);
     const filterExcludesNew =
       (selectedFilter === "__untagged__" && tagId !== null) ||
       (selectedFilter !== null &&
         selectedFilter !== "__untagged__" &&
-        selectedFilter !== tagId);
+        selectedFilter !== tagId) ||
+      hasExtraFilters;
     if (filterExcludesNew) {
-      setSelectedFilter(null);
+      clearAllFilters();
     } else {
       await loadHistory();
     }
+  };
+
+  const handleUpdateSession = async (input: UpdateSessionInput) => {
+    await bridge.updateSession(input);
+    await loadHistory();
   };
 
   const initialBackfillTagId = useMemo(() => {
@@ -222,16 +362,10 @@ export function HistoryView({
   }, [selectedFilter, activeFilterTags]);
 
   const isGlobalEmpty =
-    !loading &&
-    !error &&
-    selectedFilter === null &&
-    data.sessions.length === 0;
+    !loading && !error && !hasAnyFilter && data.sessions.length === 0;
 
   const isFilteredEmpty =
-    !loading &&
-    !error &&
-    selectedFilter !== null &&
-    data.sessions.length === 0;
+    !loading && !error && hasAnyFilter && data.sessions.length === 0;
 
   return (
     <div className="flex flex-1 flex-col gap-6 pt-4 pb-8">
@@ -316,165 +450,227 @@ export function HistoryView({
             }
           />
 
-          {/* Matter Filter Bar (visible once there are sessions or active filters) */}
+          {/* Matter Filter Bar + Filter Dialog & Matters Management Triggers */}
           {!loading && (
-            <div className="flex items-center gap-2">
-              <LayoutGroup id="history-tag-filters">
-                <div
-                  className="no-scrollbar flex flex-1 items-center gap-2 overflow-x-auto py-0.5"
-                  role="tablist"
-                  aria-label="按事项筛选专注记录"
-                >
-                  <motion.button
-                    type="button"
-                    role="tab"
-                    aria-selected={selectedFilter === null}
-                    whileTap={SNAPPY_TAP}
-                    onClick={() => {
-                      hapticTap(bridge);
-                      setSelectedFilter(null);
-                    }}
-                    className={`relative inline-flex min-h-[40px] shrink-0 items-center rounded-full px-3.5 text-xs transition-colors duration-150 ${
-                      selectedFilter === null
-                        ? "font-semibold text-accent-fg"
-                        : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
-                    }`}
+            <div className="flex flex-col gap-2.5">
+              <div className="flex items-center gap-1.5">
+                <LayoutGroup id="history-tag-filters">
+                  <div
+                    className="no-scrollbar flex flex-1 items-center gap-2 overflow-x-auto py-0.5"
+                    role="tablist"
+                    aria-label="按事项筛选专注记录"
                   >
-                    {selectedFilter === null && (
-                      <motion.span
-                        layout="position"
-                        layoutId="history-filter-active"
-                        transition={INDICATOR_SPRING}
-                        aria-hidden="true"
-                        className="absolute inset-0 rounded-full bg-accent"
-                      />
-                    )}
-                    <span className="relative z-10">全部</span>
-                  </motion.button>
+                    <motion.button
+                      type="button"
+                      role="tab"
+                      aria-selected={selectedFilter === null}
+                      whileTap={SNAPPY_TAP}
+                      onClick={() => {
+                        hapticTap(bridge);
+                        setSelectedFilter(null);
+                      }}
+                      className={`relative inline-flex min-h-[40px] shrink-0 items-center rounded-full px-3.5 text-xs transition-colors duration-150 ${
+                        selectedFilter === null
+                          ? "font-semibold text-accent-fg"
+                          : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
+                      }`}
+                    >
+                      {selectedFilter === null && (
+                        <motion.span
+                          layout="position"
+                          layoutId="history-filter-active"
+                          transition={INDICATOR_SPRING}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-full bg-accent"
+                        />
+                      )}
+                      <span className="relative z-10">全部</span>
+                    </motion.button>
 
-                  <motion.button
-                    type="button"
-                    role="tab"
-                    aria-selected={selectedFilter === "__untagged__"}
-                    whileTap={SNAPPY_TAP}
-                    onClick={() => {
-                      hapticTap(bridge);
-                      setSelectedFilter("__untagged__");
-                    }}
-                    className={`relative inline-flex min-h-[40px] shrink-0 items-center rounded-full px-3.5 text-xs transition-colors duration-150 ${
-                      selectedFilter === "__untagged__"
-                        ? "font-semibold text-accent-fg"
-                        : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
-                    }`}
-                  >
-                    {selectedFilter === "__untagged__" && (
-                      <motion.span
-                        layout="position"
-                        layoutId="history-filter-active"
-                        transition={INDICATOR_SPRING}
-                        aria-hidden="true"
-                        className="absolute inset-0 rounded-full bg-accent"
-                      />
-                    )}
-                    <span className="relative z-10">无事项</span>
-                  </motion.button>
+                    <motion.button
+                      type="button"
+                      role="tab"
+                      aria-selected={selectedFilter === "__untagged__"}
+                      whileTap={SNAPPY_TAP}
+                      onClick={() => {
+                        hapticTap(bridge);
+                        setSelectedFilter("__untagged__");
+                      }}
+                      className={`relative inline-flex min-h-[40px] shrink-0 items-center rounded-full px-3.5 text-xs transition-colors duration-150 ${
+                        selectedFilter === "__untagged__"
+                          ? "font-semibold text-accent-fg"
+                          : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
+                      }`}
+                    >
+                      {selectedFilter === "__untagged__" && (
+                        <motion.span
+                          layout="position"
+                          layoutId="history-filter-active"
+                          transition={INDICATOR_SPRING}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-full bg-accent"
+                        />
+                      )}
+                      <span className="relative z-10">无事项</span>
+                    </motion.button>
 
-                  {activeFilterTags.map((tag) => {
-                    const active = selectedFilter === tag.id;
-                    return (
-                      <motion.button
-                        key={tag.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        title={tag.name}
-                        whileTap={SNAPPY_TAP}
-                        onClick={() => {
-                          hapticTap(bridge);
-                          setSelectedFilter(tag.id);
-                        }}
-                        className={`relative inline-flex min-h-[40px] max-w-[140px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs transition-colors duration-150 ${
-                          active
-                            ? "font-semibold text-accent-fg"
-                            : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
-                        }`}
-                      >
-                        {active && (
-                          <motion.span
-                            layout="position"
-                            layoutId="history-filter-active"
-                            transition={INDICATOR_SPRING}
-                            aria-hidden="true"
-                            className="absolute inset-0 rounded-full bg-accent"
-                          />
-                        )}
-                        <span
-                          className="relative z-10 h-2 w-2 shrink-0 rounded-full"
-                          style={{
-                            backgroundColor: active
-                              ? "currentColor"
-                              : TAG_COLOR_VAR[tag.colorKey],
+                    {activeFilterTags.map((tag) => {
+                      const active = selectedFilter === tag.id;
+                      return (
+                        <motion.button
+                          key={tag.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          title={tag.name}
+                          whileTap={SNAPPY_TAP}
+                          onClick={() => {
+                            hapticTap(bridge);
+                            setSelectedFilter(tag.id);
                           }}
-                          aria-hidden="true"
-                        />
-                        <span className="relative z-10 truncate">{tag.name}</span>
-                      </motion.button>
-                    );
-                  })}
-
-                  {archivedFilterTags.map((tag) => {
-                    const active = selectedFilter === tag.id;
-                    return (
-                      <motion.button
-                        key={tag.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        title={`${tag.name}（已归档）`}
-                        whileTap={SNAPPY_TAP}
-                        onClick={() => {
-                          hapticTap(bridge);
-                          setSelectedFilter(tag.id);
-                        }}
-                        className={`relative inline-flex min-h-[40px] max-w-[152px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs transition-colors duration-150 ${
-                          active
-                            ? "font-semibold text-accent-fg"
-                            : "border border-border bg-surface font-medium text-text-muted hover:text-text-secondary"
-                        }`}
-                      >
-                        {active && (
-                          <motion.span
-                            layout="position"
-                            layoutId="history-filter-active"
-                            transition={INDICATOR_SPRING}
+                          className={`relative inline-flex min-h-[40px] max-w-[140px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs transition-colors duration-150 ${
+                            active
+                              ? "font-semibold text-accent-fg"
+                              : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layout="position"
+                              layoutId="history-filter-active"
+                              transition={INDICATOR_SPRING}
+                              aria-hidden="true"
+                              className="absolute inset-0 rounded-full bg-accent"
+                            />
+                          )}
+                          <span
+                            className="relative z-10 h-2 w-2 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor: active
+                                ? "currentColor"
+                                : TAG_COLOR_VAR[tag.colorKey],
+                            }}
                             aria-hidden="true"
-                            className="absolute inset-0 rounded-full bg-accent"
                           />
-                        )}
-                        <Archive
-                          className="relative z-10 h-3 w-3 shrink-0"
-                          strokeWidth={1.75}
-                          aria-hidden="true"
-                        />
-                        <span className="relative z-10 truncate">{tag.name}</span>
-                      </motion.button>
-                    );
-                  })}
-                </div>
-              </LayoutGroup>
+                          <span className="relative z-10 truncate">{tag.name}</span>
+                        </motion.button>
+                      );
+                    })}
 
-              <motion.button
-                type="button"
-                whileTap={SNAPPY_TAP}
-                onClick={() => {
-                  hapticTap(bridge);
-                  onOpenMatters();
-                }}
-                aria-label="管理事项"
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
-              >
-                <SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} />
-              </motion.button>
+                    {archivedFilterTags.map((tag) => {
+                      const active = selectedFilter === tag.id;
+                      return (
+                        <motion.button
+                          key={tag.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          title={`${tag.name}（已归档）`}
+                          whileTap={SNAPPY_TAP}
+                          onClick={() => {
+                            hapticTap(bridge);
+                            setSelectedFilter(tag.id);
+                          }}
+                          className={`relative inline-flex min-h-[40px] max-w-[152px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs transition-colors duration-150 ${
+                            active
+                              ? "font-semibold text-accent-fg"
+                              : "border border-border bg-surface font-medium text-text-muted hover:text-text-secondary"
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layout="position"
+                              layoutId="history-filter-active"
+                              transition={INDICATOR_SPRING}
+                              aria-hidden="true"
+                              className="absolute inset-0 rounded-full bg-accent"
+                            />
+                          )}
+                          <Archive
+                            className="relative z-10 h-3 w-3 shrink-0"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                          <span className="relative z-10 truncate">{tag.name}</span>
+                        </motion.button>
+                      );
+                    })}
+                  </div>
+                </LayoutGroup>
+
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <motion.button
+                    type="button"
+                    whileTap={SNAPPY_TAP}
+                    onClick={() => {
+                      hapticTap(bridge);
+                      setFilterDialogOpen(true);
+                    }}
+                    aria-label={
+                      hasExtraFilters ? "筛选记录（已启用筛选条件）" : "筛选记录"
+                    }
+                    title="筛选"
+                    className={`relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-accent-subtle hover:text-text ${
+                      hasExtraFilters ? "text-text" : "text-text-muted"
+                    }`}
+                  >
+                    <ListFilter className="h-4 w-4" strokeWidth={1.85} />
+                    {hasExtraFilters && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accent ring-2 ring-surface"
+                      />
+                    )}
+                  </motion.button>
+
+                  <motion.button
+                    type="button"
+                    whileTap={SNAPPY_TAP}
+                    onClick={() => {
+                      hapticTap(bridge);
+                      onOpenMatters();
+                    }}
+                    aria-label="管理事项"
+                    title="管理事项"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+                  >
+                    <SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} />
+                  </motion.button>
+                </div>
+              </div>
+
+              {activeFilterChips.length > 0 && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-surface-sunken px-3 py-2 text-xs text-text-secondary"
+                  aria-label="当前已启用的筛选条件"
+                >
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    {activeFilterChips.map((chip) => (
+                      <span
+                        key={chip}
+                        className="truncate rounded-full bg-surface-raised px-2.5 py-0.5 font-medium text-text-secondary"
+                      >
+                        {chip}
+                      </span>
+                    ))}
+                    <span className="tabular-digits text-text-muted">
+                      共 {data.totalCount} 条
+                    </span>
+                  </div>
+                  <motion.button
+                    type="button"
+                    whileTap={SNAPPY_TAP}
+                    onClick={() => {
+                      hapticTap(bridge);
+                      setExtraFilters(createDefaultHistoryFilters());
+                    }}
+                    className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-full px-2 font-medium text-text-secondary transition-colors duration-150 hover:text-text"
+                  >
+                    <X className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                    <span>清除</span>
+                  </motion.button>
+                </div>
+              )}
             </div>
           )}
 
@@ -489,22 +685,59 @@ export function HistoryView({
                 whileTap={SNAPPY_TAP}
                 onClick={() => {
                   hapticTap(bridge);
-                  setSelectedFilter(null);
+                  clearAllFilters();
                 }}
                 className="mt-4 inline-flex min-h-[40px] items-center rounded-full bg-accent-subtle px-5 text-xs font-semibold text-text transition-colors duration-150 hover:bg-border"
               >
-                查看全部记录
+                清除全部筛选
               </motion.button>
             </div>
           ) : (
             <SessionTimeline
               sessions={data.sessions}
               loading={loading}
-              onRequestDelete={setPendingDeleteSession}
+              hasMore={data.hasMore}
+              totalCount={data.totalCount}
+              loadingMore={loadingMore}
+              loadMoreError={loadMoreError}
+              onSelectSession={setEditingSession}
+              onLoadMore={() => void handleLoadMore()}
             />
           )}
         </>
       ) : null}
+
+      {/* Manual Backfill Session Dialog */}
+      <SessionFormDialog
+        mode="create"
+        open={isBackfillOpen}
+        tags={tags}
+        defaultDurationMin={defaultDurationMin}
+        quickDurationsMin={quickDurationsMin}
+        initialTagId={initialBackfillTagId}
+        onCreate={handleSubmitBackfill}
+        onClose={closeBackfill}
+      />
+
+      {/* Edit Session Dialog */}
+      <SessionFormDialog
+        mode="edit"
+        open={editingSession !== null}
+        session={editingSession}
+        tags={tags}
+        quickDurationsMin={quickDurationsMin}
+        onUpdate={handleUpdateSession}
+        onRequestDelete={(session) => setPendingDeleteSession(session)}
+        onClose={() => setEditingSession(null)}
+      />
+
+      {/* Multi-dimensional Filter Dialog */}
+      <HistoryFilterDialog
+        open={filterDialogOpen}
+        value={extraFilters}
+        onApply={setExtraFilters}
+        onClose={() => setFilterDialogOpen(false)}
+      />
 
       {/* Delete Session Confirmation Sheet */}
       <DeleteSessionConfirmSheet
@@ -512,17 +745,6 @@ export function HistoryView({
         deleting={deletingSession}
         onConfirm={() => void handleConfirmDeleteSession()}
         onCancel={() => setPendingDeleteSession(null)}
-      />
-
-      {/* Manual Backfill Session Dialog */}
-      <BackfillSessionDialog
-        open={isBackfillOpen}
-        tags={tags}
-        defaultDurationMin={defaultDurationMin}
-        quickDurationsMin={quickDurationsMin}
-        initialTagId={initialBackfillTagId}
-        onSubmit={handleSubmitBackfill}
-        onClose={closeBackfill}
       />
     </div>
   );

@@ -4,19 +4,20 @@ import { createMockBridge } from "../../lib/tauriBridge";
 import { HistoryView } from "../HistoryView";
 
 describe("HistoryView", () => {
-  it("renders today/week summary, overtime badges, matter filtering, archived filter visibility, and delete confirmation", async () => {
+  it("renders today/week summary, overtime badges, matter filtering, archived filter visibility, and edit->delete flow", async () => {
     const bridge = createMockBridge({ empty: false });
-    // Archive one matter WITH sessions (tag-reading) and one WITHOUT sessions (tag-code)
     await bridge.setTagArchived("tag-reading", true);
     await bridge.setTagArchived("tag-code", true);
     const tags = await bridge.listTags();
     const onOpenMatters = vi.fn();
+    const onSessionDeleted = vi.fn();
 
     render(
       <HistoryView
         bridge={bridge}
         tags={tags}
         previewStateOverride={null}
+        onSessionDeleted={onSessionDeleted}
         onOpenMatters={onOpenMatters}
         onGoToTimer={vi.fn()}
       />
@@ -27,8 +28,10 @@ describe("HistoryView", () => {
       expect(screen.getByText("本周累计")).toBeInTheDocument();
     });
 
-    // Shows seeded sessions & overtime badge
+    // Shows seeded sessions, note preview & overtime badge (no permanent inline delete buttons)
     expect(screen.getByText("+13m")).toBeInTheDocument();
+    expect(screen.getByText(/完成需求大纲/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("删除这条专注记录")).not.toBeInTheDocument();
 
     // Archived matter with sessions stays filterable; archived matter without sessions is hidden
     expect(screen.getByRole("tab", { name: "深度阅读" })).toBeInTheDocument();
@@ -44,18 +47,69 @@ describe("HistoryView", () => {
     fireEvent.click(screen.getByRole("button", { name: "管理事项" }));
     expect(onOpenMatters).toHaveBeenCalledTimes(1);
 
-    // Switch back to all and delete a session through confirmation dialog
+    // Switch back to all, tap a session card to edit note, then delete via dialog -> confirm sheet
     fireEvent.click(screen.getByRole("tab", { name: "全部" }));
     await waitFor(() => {
-      expect(screen.getAllByLabelText("删除这条专注记录")).toHaveLength(3);
+      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(3);
     });
 
-    fireEvent.click(screen.getAllByLabelText("删除这条专注记录")[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^编辑专注记录/ })[0]);
+    expect(screen.getByRole("heading", { name: "编辑专注记录" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("备注（可选）"), {
+      target: { value: "已更新复盘备注" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => {
+      expect(screen.getByText("已更新复盘备注")).toBeInTheDocument();
+    });
+
+    // Reopen and delete
+    fireEvent.click(screen.getAllByRole("button", { name: /^编辑专注记录/ })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
     expect(screen.getByText("删除这条专注记录？")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
 
     await waitFor(() => {
-      expect(screen.getAllByLabelText("删除这条专注记录")).toHaveLength(2);
+      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(2);
+      expect(onSessionDeleted).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("supports multi-dimensional filter dialog, active summary strip, and one-tap clear", async () => {
+    const bridge = createMockBridge({ richHistory: true });
+    const tags = await bridge.listTags();
+
+    render(
+      <HistoryView
+        bridge={bridge}
+        tags={tags}
+        previewStateOverride={null}
+        onOpenMatters={vi.fn()}
+        onGoToTimer={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(7);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "筛选记录" }));
+    fireEvent.click(screen.getByRole("button", { name: "含心流" }));
+    fireEvent.change(screen.getByLabelText("备注关键词"), {
+      target: { value: "需求大纲" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(1);
+      expect(screen.getByText("共 1 条")).toBeInTheDocument();
+    });
+    expect(screen.getByText("备注含“需求大纲”")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "清除" }));
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(7);
     });
   });
 
@@ -128,7 +182,7 @@ describe("HistoryView", () => {
         "true"
       );
     });
-    expect(screen.getAllByLabelText("删除这条专注记录")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: /统计/ }));
     expect(onOpenStats).toHaveBeenCalledTimes(1);
@@ -175,7 +229,7 @@ describe("HistoryView", () => {
 
       await waitFor(() => {
         expect(screen.getByText("今日专注")).toBeInTheDocument();
-        expect(screen.getAllByLabelText("删除这条专注记录")).toHaveLength(1);
+        expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(1);
       });
       expect(screen.getByText("10:00 – 10:30 · 目标 30m")).toBeInTheDocument();
 
@@ -219,5 +273,35 @@ describe("HistoryView", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("paginates beyond 50 sessions with cursor-based load more without duplicates", async () => {
+    const base = new Date(2026, 11, 19, 0, 0, 0).getTime();
+    const fixedNow = base + 80 * 3_600_000;
+    const bridge = createMockBridge({ empty: true, now: () => fixedNow });
+    for (let i = 0; i < 55; i += 1) {
+      await bridge.createManualSession(base + i * 30 * 60_000, 20, null, `记录 ${i}`);
+    }
+
+    render(
+      <HistoryView
+        bridge={bridge}
+        tags={[]}
+        previewStateOverride={null}
+        onOpenMatters={vi.fn()}
+        onGoToTimer={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(50);
+    });
+    expect(screen.getByRole("button", { name: "加载更多" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(55);
+      expect(screen.getByText("已显示全部 55 条记录")).toBeInTheDocument();
+    });
   });
 });

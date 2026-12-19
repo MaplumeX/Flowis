@@ -21,12 +21,13 @@ Flowis uses a single-slot root-level floating Snackbar layer (`src/components/Sn
 - `.snackbar-panel` applies `--shadow-md` in light mode and `1px solid var(--border)` plus `--shadow-md` in dark mode; `.snackbar-action:hover` uses `color-mix(in srgb, var(--snackbar-fg) 12%, transparent)` so hover feedback works on both inverted polarities.
 
 ### 2. Single-slot priority arbitration & tiered auto-dismiss
-- `resolveActiveSnackbar` arbitrates one active Snackbar at a time in priority order:
-  1. `error` (`role="alert"`): persistent (never auto-dismisses), with `重新加载` recovery action.
-  2. `post_finish` / `discarded_short` (`role="status"`):
+- `resolveActiveSnackbar` arbitrates one active Snackbar at a time in priority order (extended with `session_deleted` undo in [focus record management](../feature/2026-12-19-focus-record-management.md)):
+  1. `error` (`role="alert"`): persistent (never auto-dismisses), with `重新加载` recovery action (or `知道了` for dismissible undo-conflict errors).
+  2. `session_deleted` (`role="status"`): `已删除 X 专注记录` + `撤销` action, auto-dismisses after `6000ms` (takes precedence over `post_finish` so reversing an explicit delete stays reachable).
+  3. `post_finish` / `discarded_short` (`role="status"`):
      - `discarded_short` (`不足 1 分钟，已直接放弃未记入记录`): pure pill without `X`, auto-dismisses after `3500ms`.
      - `post_finish` (`已专注 ...` + `补选事项` / `换事项`): no `X`, auto-dismisses after `6000ms`; pauses timer on pointer hover/press and while `MatterPickerDialog` is open (resuming with at least `2500ms` remaining so updated matter feedback remains visible).
-  3. `update` (`role="status"`): displays `发现新版本 vX` + `查看` + lightweight `X`; auto-hides in memory only after `6000ms`, whereas explicit `X` click or swipe dismisses permanently via `useAppUpdater.dismissBanner()`. Suppressed on `#about` and during immersive focus.
+  4. `update` (`role="status"`): displays `发现新版本 vX` + `查看` + lightweight `X`; auto-hides in memory only after `6000ms`, whereas explicit `X` click or swipe dismisses permanently via `useAppUpdater.dismissBanner()`. Suppressed on `#about` and during immersive focus.
 - Dismissible kinds support downward (`offset.y > 28` or `velocity.y > 300`) and horizontal (`|offset.x| > 64` or `|velocity.x| > 400`) swipe-to-dismiss with `hapticTap()` and `dragDirectionLock`. `TOAST_VARIANTS` enters/exits from the bottom animating `transform` and `opacity` only.
 
 ### 3. Safe CTA avoidance & TimerView cleanup
