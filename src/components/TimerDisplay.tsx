@@ -1,6 +1,10 @@
 import { AnimatePresence, motion } from "motion/react";
 import { CheckCircle2, Pause, Sparkles } from "lucide-react";
-import { formatCompactDuration, formatTimerDigits } from "../lib/format";
+import {
+  formatCompactDuration,
+  formatGraceRemaining,
+  formatTimerDigits,
+} from "../lib/format";
 import { BADGE_SWAP_VARIANTS, EMPHASIZED_DECEL } from "../lib/motion";
 import type { TimerSnapshot } from "../types/focus";
 
@@ -58,6 +62,14 @@ export function TimerDisplay({
     isIdle || snapshot.plannedSec <= 0
       ? 0
       : Math.min(1, snapshot.elapsedFocusSec / snapshot.plannedSec);
+  const graceRemainingSec = isGrace
+    ? Math.max(0, snapshot.graceSec - snapshot.overtimeSec)
+    : 0;
+  const graceProgressRatio =
+    isGrace && snapshot.graceSec > 0
+      ? Math.min(1, graceRemainingSec / snapshot.graceSec)
+      : 0;
+  const graceRemainingLabel = formatGraceRemaining(graceRemainingSec);
 
   const badgeKey = isPaused
     ? isOvertime
@@ -97,11 +109,19 @@ export function TimerDisplay({
               <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-sunken px-3 py-1 text-xs font-medium text-text-secondary">
                 <Pause className="h-3.5 w-3.5" strokeWidth={2} />
                 <span>
-                  {isOvertime
-                    ? "心流已暂停"
-                    : isGrace
-                      ? "已达目标 · 已暂停"
-                      : "已暂停"}
+                  {isOvertime ? (
+                    "心流已暂停"
+                  ) : isGrace ? (
+                    <>
+                      已达目标 · 已暂停（剩{" "}
+                      <span className="tabular-digits">
+                        {graceRemainingLabel}
+                      </span>
+                      ）
+                    </>
+                  ) : (
+                    "已暂停"
+                  )}
                 </span>
               </span>
             ) : isOvertime ? (
@@ -113,8 +133,11 @@ export function TimerDisplay({
               </span>
             ) : isGrace ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-flow-border bg-flow-subtle px-3 py-1 text-xs font-medium text-flow-fg">
-                <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={2} />
-                <span>已达目标 · 暂停可按时结束，否则继续心流</span>
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                <span>
+                  已达目标 · 缓冲剩余{" "}
+                  <span className="tabular-digits">{graceRemainingLabel}</span>
+                </span>
               </span>
             ) : !isIdle ? (
               <span className="text-xs font-medium tracking-wide text-text-muted">
@@ -173,7 +196,13 @@ export function TimerDisplay({
                     isOvertime || isGrace ? "bg-flow-cta" : "bg-accent"
                   }`}
                   style={{
-                    transform: `scaleX(${isOvertime || isGrace ? 1 : progressRatio})`,
+                    transform: `scaleX(${
+                      isOvertime
+                        ? 1
+                        : isGrace
+                          ? graceProgressRatio
+                          : progressRatio
+                    })`,
                   }}
                 />
               </div>

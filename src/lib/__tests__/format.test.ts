@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatCompactDuration,
   formatDurationZh,
+  formatGraceRemaining,
   formatTimerDigits,
   getLocalDayAndWeekBounds,
   groupSessionsByDate,
@@ -28,6 +29,16 @@ describe("format utilities", () => {
     expect(formatDurationZh(1500)).toBe("25 分钟");
     expect(formatDurationZh(3600)).toBe("1 小时");
     expect(formatDurationZh(5400)).toBe("1 小时 30 分钟");
+  });
+
+  it("formats grace remaining seconds concisely and clamps negatives", () => {
+    expect(formatGraceRemaining(-5)).toBe("0s");
+    expect(formatGraceRemaining(0)).toBe("0s");
+    expect(formatGraceRemaining(23.9)).toBe("23s");
+    expect(formatGraceRemaining(59)).toBe("59s");
+    expect(formatGraceRemaining(60)).toBe("01:00");
+    expect(formatGraceRemaining(90)).toBe("01:30");
+    expect(formatGraceRemaining(3600)).toBe("60:00");
   });
 
   it("computes local Monday-based week bounds and groups sessions by date", () => {
