@@ -2,20 +2,23 @@ import { useCallback, useRef, useState } from "react";
 import { LayoutGroup, motion } from "motion/react";
 import { hapticTap, hapticTick } from "../lib/haptics";
 import { INDICATOR_SPRING, SNAPPY_TAP } from "../lib/motion";
+import {
+  DEFAULT_QUICK_DURATIONS_MIN,
+  MAX_DURATION_MIN,
+  MIN_DURATION_MIN,
+} from "../types/focus";
 
-const MIN_MINUTES = 1;
-const MAX_MINUTES = 120;
 const TICK_GAP_PX = 14;
-const QUICK_ANCHORS = [15, 25, 45, 60] as const;
 
 interface DurationRulerProps {
   value: number;
+  quickAnchors?: readonly number[];
   onChange: (nextMinutes: number) => void;
   disabled?: boolean;
 }
 
 function clampMinutes(n: number): number {
-  return Math.max(MIN_MINUTES, Math.min(MAX_MINUTES, Math.round(n)));
+  return Math.max(MIN_DURATION_MIN, Math.min(MAX_DURATION_MIN, Math.round(n)));
 }
 
 // Explicit horizontal pointer capture with `touch-action: pan-y` prevents Android WebView
@@ -23,6 +26,7 @@ function clampMinutes(n: number): number {
 // See ADR 2026-12-18-flowis-core-and-overtime-engine.
 export function DurationRuler({
   value,
+  quickAnchors = DEFAULT_QUICK_DURATIONS_MIN,
   onChange,
   disabled = false,
 }: DurationRulerProps) {
@@ -113,16 +117,16 @@ export function DurationRuler({
       commitMinutes(value - 5, "tick");
     } else if (e.key === "Home") {
       e.preventDefault();
-      commitMinutes(MIN_MINUTES, "tap");
+      commitMinutes(MIN_DURATION_MIN, "tap");
     } else if (e.key === "End") {
       e.preventDefault();
-      commitMinutes(MAX_MINUTES, "tap");
+      commitMinutes(MAX_DURATION_MIN, "tap");
     }
   };
 
   const windowHalf = 18;
-  const startTick = Math.max(MIN_MINUTES, value - windowHalf);
-  const endTick = Math.min(MAX_MINUTES, value + windowHalf);
+  const startTick = Math.max(MIN_DURATION_MIN, value - windowHalf);
+  const endTick = Math.min(MAX_DURATION_MIN, value + windowHalf);
   const ticks: number[] = [];
   for (let m = startTick; m <= endTick; m++) {
     ticks.push(m);
@@ -135,8 +139,8 @@ export function DurationRuler({
         role="slider"
         tabIndex={disabled ? -1 : 0}
         aria-label="选择专注时长（分钟）"
-        aria-valuemin={MIN_MINUTES}
-        aria-valuemax={MAX_MINUTES}
+        aria-valuemin={MIN_DURATION_MIN}
+        aria-valuemax={MAX_DURATION_MIN}
         aria-valuenow={value}
         aria-valuetext={`${value} 分钟`}
         aria-disabled={disabled}
@@ -228,14 +232,18 @@ export function DurationRuler({
         />
       </div>
 
-      {/* Quick anchor buttons (min 44px touch targets, >= 8px gap) */}
+      {/* Quick anchor buttons (min 44px touch targets, >= 8px gap, balanced 3x2 grid for 6 items) */}
       <LayoutGroup id="duration-ruler-anchors">
         <div
-          className="mt-3 flex items-center justify-center gap-2"
+          className={
+            quickAnchors.length === 6
+              ? "mx-auto mt-3 grid max-w-[260px] grid-cols-3 gap-2"
+              : "mt-3 flex flex-wrap items-center justify-center gap-2"
+          }
           role="group"
           aria-label="常用时长快捷选择"
         >
-          {QUICK_ANCHORS.map((anchor) => {
+          {quickAnchors.map((anchor) => {
             const active = value === anchor;
             return (
               <motion.button

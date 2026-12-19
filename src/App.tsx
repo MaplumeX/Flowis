@@ -156,6 +156,7 @@ export default function App() {
               tags={engine.tags}
               snapshot={engine.snapshot}
               selectedDurationMin={engine.selectedDurationMin}
+              quickDurationsMin={engine.settings.quickDurationsMin}
               selectedTagId={engine.selectedTagId}
               busyAction={engine.busyAction}
               postFinish={engine.postFinish}

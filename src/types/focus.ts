@@ -31,6 +31,33 @@ export type HapticKind = "tick" | "tap" | "confirm" | "heavy";
 
 export const DEFAULT_GRACE_SEC = 30;
 export const MAX_GRACE_SEC = 3600;
+export const MIN_DURATION_MIN = 1;
+export const MAX_DURATION_MIN = 120;
+export const MAX_QUICK_DURATIONS = 6;
+export const DEFAULT_QUICK_DURATIONS_MIN: readonly number[] = [15, 25, 45, 60];
+
+// Keeps quick anchors valid for the 1-120m ruler and prevents duplicate keys/layoutId collisions.
+// See ADR 2026-12-19-configurable-quick-durations.
+export function normalizeQuickDurations(raw: readonly number[]): number[] {
+  const unique = new Set<number>();
+  for (const value of raw) {
+    if (!Number.isFinite(value)) continue;
+    const rounded = Math.round(value);
+    if (rounded <= 0) continue;
+    unique.add(Math.max(MIN_DURATION_MIN, Math.min(MAX_DURATION_MIN, rounded)));
+  }
+  const normalized = Array.from(unique)
+    .sort((a, b) => a - b)
+    .slice(0, MAX_QUICK_DURATIONS);
+  return normalized.length > 0 ? normalized : [...DEFAULT_QUICK_DURATIONS_MIN];
+}
+
+export function isDefaultQuickDurations(values: readonly number[]): boolean {
+  return (
+    values.length === DEFAULT_QUICK_DURATIONS_MIN.length &&
+    values.every((v, i) => v === DEFAULT_QUICK_DURATIONS_MIN[i])
+  );
+}
 
 export interface AppSettings {
   themeMode: ThemeMode;
@@ -38,6 +65,7 @@ export interface AppSettings {
   cueMode: CueMode;
   keepScreenOn: boolean;
   lastDurationMin: number;
+  quickDurationsMin: number[];
   focusModeEnabled: boolean;
   focusModeDnd: boolean;
 }

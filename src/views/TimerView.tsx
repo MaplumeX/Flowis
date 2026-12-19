@@ -33,6 +33,7 @@ interface TimerViewProps {
   tags: Tag[];
   snapshot: TimerSnapshot;
   selectedDurationMin: number;
+  quickDurationsMin?: readonly number[];
   selectedTagId: string | null;
   busyAction: boolean;
   postFinish: {
@@ -67,6 +68,7 @@ export function TimerView({
   tags,
   snapshot,
   selectedDurationMin,
+  quickDurationsMin,
   selectedTagId,
   busyAction,
   postFinish,
@@ -392,6 +394,7 @@ export function TimerView({
               >
                 <DurationRuler
                   value={selectedDurationMin}
+                  quickAnchors={quickDurationsMin}
                   onChange={onChangeDuration}
                   disabled={busyAction}
                 />
