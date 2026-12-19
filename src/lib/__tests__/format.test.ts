@@ -6,6 +6,9 @@ import {
   formatTimerDigits,
   getLocalDayAndWeekBounds,
   groupSessionsByDate,
+  parseLocalDateTimeMs,
+  toLocalDateInputValue,
+  toLocalTimeInputValue,
 } from "../format";
 import type { FocusSession } from "../../types/focus";
 
@@ -75,5 +78,18 @@ describe("format utilities", () => {
     expect(groups[0].label).toBe("今天");
     expect(groups[1].label).toBe("昨天");
     expect(groups[2].label).toContain("12月10日");
+  });
+
+  it("formats and parses local date/time inputs including midnight rollover", () => {
+    const afterMidnight = new Date(2026, 11, 19, 0, 10, 0).getTime();
+    const rolledBack = afterMidnight - 25 * 60_000;
+
+    expect(toLocalDateInputValue(rolledBack)).toBe("2026-12-18");
+    expect(toLocalTimeInputValue(rolledBack)).toBe("23:45");
+    expect(parseLocalDateTimeMs("2026-12-18", "23:45")).toBe(rolledBack);
+
+    expect(parseLocalDateTimeMs("2026-02-30", "10:00")).toBeNull();
+    expect(parseLocalDateTimeMs("2026-12-19", "25:00")).toBeNull();
+    expect(parseLocalDateTimeMs("", "10:00")).toBeNull();
   });
 });

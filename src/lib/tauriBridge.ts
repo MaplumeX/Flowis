@@ -2,7 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   DEFAULT_GRACE_SEC,
   DEFAULT_QUICK_DURATIONS_MIN,
+  MAX_DURATION_MIN,
   MAX_GRACE_SEC,
+  MIN_DURATION_MIN,
   normalizeQuickDurations,
   type AppSettings,
   type BackgroundReminderStatus,
@@ -43,6 +45,11 @@ export interface FocusBridge {
     weekStartMs: number
   ): Promise<HistoryPayload>;
   getStats(query: StatsQuery): Promise<StatsPayload>;
+  createManualSession(
+    startedAtMs: number,
+    durationMin: number,
+    tagId: string | null
+  ): Promise<FocusSession>;
   deleteSession(sessionId: string): Promise<void>;
   getSettings(): Promise<AppSettings>;
   updateSettings(settings: AppSettings): Promise<AppSettings>;
@@ -105,6 +112,8 @@ function createTauriBridge(): FocusBridge {
     getHistory: (tagId, todayStartMs, weekStartMs) =>
       invoke("get_history", { tagId, todayStartMs, weekStartMs }),
     getStats: (query) => invoke("get_stats", { query }),
+    createManualSession: (startedAtMs, durationMin, tagId) =>
+      invoke("create_manual_session", { startedAtMs, durationMin, tagId }),
     deleteSession: (sessionId) => invoke("delete_session", { sessionId }),
     getSettings: () => invoke("get_settings"),
     updateSettings: (settings) => invoke("update_settings", { settings }),
@@ -790,6 +799,57 @@ export function createMockBridge(options?: {
           activeToday,
         },
       };
+    },
+    async createManualSession(startedAtMs, durationMin, tagId) {
+      if (
+        !Number.isInteger(durationMin) ||
+        durationMin < MIN_DURATION_MIN ||
+        durationMin > MAX_DURATION_MIN
+      ) {
+        throw new Error(
+          `时长需在 ${MIN_DURATION_MIN}–${MAX_DURATION_MIN} 分钟之间`
+        );
+      }
+      if (!Number.isFinite(startedAtMs) || startedAtMs <= 0) {
+        throw new Error("开始时间无效");
+      }
+      const endedAtMs = startedAtMs + durationMin * 60_000;
+      if (endedAtMs > nowFn()) {
+        throw new Error("补记结束时间不能晚于当前时间");
+      }
+      if (tagId !== null && !tags.some((t) => t.id === tagId)) {
+        throw new Error("事项不存在");
+      }
+      // Mirror Rust strict open-interval overlap rejection.
+      // See ADR 2026-12-19-manual-session-backfill.
+      if (
+        sessions.some(
+          (s) => s.startedAtMs < endedAtMs && s.endedAtMs > startedAtMs
+        )
+      ) {
+        throw new Error("该时间段与已有专注记录重叠，请调整开始时间或时长");
+      }
+      if (active && active.startedAtMs < endedAtMs) {
+        throw new Error("该时间段与当前进行中的专注重叠，请调整开始时间或时长");
+      }
+      const plannedSec = durationMin * 60;
+      const created = hydrateSession({
+        id: `manual-${++seq}`,
+        tagId,
+        tagName: null,
+        tagColorKey: null,
+        startedAtMs,
+        endedAtMs,
+        plannedSec,
+        actualFocusSec: plannedSec,
+        overtimeSec: 0,
+        pausedSec: 0,
+        status: "completed",
+      });
+      sessions = [created, ...sessions].sort(
+        (a, b) => b.startedAtMs - a.startedAtMs
+      );
+      return created;
     },
     async deleteSession(sessionId) {
       sessions = sessions.filter((s) => s.id !== sessionId);

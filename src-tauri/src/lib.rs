@@ -37,6 +37,7 @@ pub fn run() {
             commands::delete_tag,
             commands::get_history,
             commands::get_stats,
+            commands::create_manual_session,
             commands::delete_session,
             commands::get_settings,
             commands::update_settings,

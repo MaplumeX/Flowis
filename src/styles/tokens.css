@@ -54,6 +54,7 @@
   --tag-plum: #7d6a94;
 
   /* Light Mode Semantic Aliases */
+  color-scheme: light;
   --surface: var(--neutral-100);
   --surface-raised: var(--neutral-50);
   --surface-sunken: var(--neutral-150);
@@ -128,6 +129,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --surface: var(--neutral-950);
   --surface-raised: var(--neutral-900);
   --surface-sunken: #292d33;
