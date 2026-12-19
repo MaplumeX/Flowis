@@ -167,7 +167,7 @@ class FocusForegroundService : Service() {
     }
 
     private fun syncExactAlarm() {
-        if (isPaused || cueFired || cueMode == "silent" || lastFiredSessionStartedAtMs == startedAtMs) {
+        if (isPaused || cueFired || lastFiredSessionStartedAtMs == startedAtMs) {
             cancelExactAlarm(this)
             return
         }
@@ -497,19 +497,27 @@ class FocusForegroundService : Service() {
             }
 
             ensureChannels(context)
-            postCueNotification(context, tagName, cueMode)
+            // Keep the CPU awake briefly so the silent lockscreen notification finishes posting after alarm wakeup.
+            if (cueMode == "silent") {
+                runCatching {
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    val wl = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Flowis:SilentCueNotifyLock")
+                    wl?.setReferenceCounted(false)
+                    wl?.acquire(2_000L)
+                }
+            }
+            postCueNotification(context, tagName)
             playGentleCue(context, cueMode)
             mainHandler.post { runningInstance?.refreshNotification() }
         }
 
-        private fun postCueNotification(context: Context, tagName: String?, cueMode: String) {
-            if (cueMode == "silent") return
+        private fun postCueNotification(context: Context, tagName: String?) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val tagSuffix = tagName?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
             val notification = NotificationCompat.Builder(context, CUE_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_flowis)
                 .setContentTitle("专注目标已达成$tagSuffix")
-                .setContentText("轻触结束，或继续保持心流")
+                .setContentText("暂停可结束，或继续保持心流")
                 .setAutoCancel(true)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)

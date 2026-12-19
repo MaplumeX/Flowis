@@ -156,6 +156,12 @@ class FocusServicePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun stopForegroundTimer(invoke: Invoke) {
+        // Cancel alarm and cue notification directly because stopService bypasses onStartCommand(ACTION_STOP)
+        // and calling startService(ACTION_STOP) is disallowed from background on Android 8+.
+        FocusForegroundService.cancelExactAlarm(activity)
+        FocusForegroundService.cancelCueNotification(activity)
+        FocusForegroundService.activeStartedAtMs = -1L
+        FocusForegroundService.activeTagName = null
         val intent = Intent(activity, FocusForegroundService::class.java).apply {
             action = FocusForegroundService.ACTION_STOP
         }
