@@ -30,6 +30,27 @@ pub struct Database {
 
 const VALID_TAG_COLORS: [&str; 6] = ["stone", "amber", "sage", "slate", "clay", "plum"];
 pub const MAX_GRACE_SEC: u64 = 3600;
+pub const MIN_DURATION_MIN: u32 = 1;
+pub const MAX_DURATION_MIN: u32 = 120;
+pub const MAX_QUICK_DURATIONS: usize = 6;
+
+// Keeps quick anchors valid for the 1-120m ruler and prevents duplicate keys/layoutId collisions.
+// See ADR 2026-12-19-configurable-quick-durations.
+pub fn normalize_quick_durations(raw: &[u32]) -> Vec<u32> {
+    let mut unique = BTreeSet::new();
+    for &min in raw {
+        if min == 0 {
+            continue;
+        }
+        unique.insert(min.clamp(MIN_DURATION_MIN, MAX_DURATION_MIN));
+    }
+    let normalized: Vec<u32> = unique.into_iter().take(MAX_QUICK_DURATIONS).collect();
+    if normalized.is_empty() {
+        crate::models::default_quick_durations_min()
+    } else {
+        normalized
+    }
+}
 
 impl Database {
     pub fn open(path: &Path) -> Result<Self, DbError> {
@@ -178,7 +199,12 @@ impl Database {
                 "keep_screen_on" => settings.keep_screen_on = v == "true",
                 "last_duration_min" => {
                     if let Ok(min) = v.parse::<u32>() {
-                        settings.last_duration_min = min.clamp(1, 120);
+                        settings.last_duration_min = min.clamp(MIN_DURATION_MIN, MAX_DURATION_MIN);
+                    }
+                }
+                "quick_durations_min" => {
+                    if let Ok(parsed) = serde_json::from_str::<Vec<u32>>(&v) {
+                        settings.quick_durations_min = normalize_quick_durations(&parsed);
                     }
                 }
                 "focus_mode_enabled" => settings.focus_mode_enabled = v == "true",
@@ -196,11 +222,16 @@ impl Database {
             grace_sec: settings.grace_sec.min(MAX_GRACE_SEC),
             cue_mode: settings.cue_mode.clone(),
             keep_screen_on: settings.keep_screen_on,
-            last_duration_min: settings.last_duration_min.clamp(1, 120),
+            last_duration_min: settings
+                .last_duration_min
+                .clamp(MIN_DURATION_MIN, MAX_DURATION_MIN),
+            quick_durations_min: normalize_quick_durations(&settings.quick_durations_min),
             focus_mode_enabled: settings.focus_mode_enabled,
             focus_mode_dnd: settings.focus_mode_dnd,
             auto_check_updates: settings.auto_check_updates,
         };
+        let quick_durations_json = serde_json::to_string(&normalized.quick_durations_min)
+            .map_err(|e| DbError::Invalid(format!("failed to serialize quick durations: {e}")))?;
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let pairs = [
             ("theme_mode", normalized.theme_mode.as_str().to_string()),
@@ -219,6 +250,7 @@ impl Database {
                 "last_duration_min",
                 normalized.last_duration_min.to_string(),
             ),
+            ("quick_durations_min", quick_durations_json),
             (
                 "focus_mode_enabled",
                 if normalized.focus_mode_enabled {
@@ -1130,5 +1162,22 @@ mod tests {
 
         let reloaded = db.get_settings().unwrap();
         assert!(!reloaded.auto_check_updates);
+    }
+
+    #[test]
+    fn corrupt_quick_durations_json_falls_back_to_default() {
+        let db = Database::open_in_memory().unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO app_settings (key, value) VALUES ('quick_durations_min', '{not-json')",
+                [],
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            db.get_settings().unwrap().quick_durations_min,
+            vec![15, 25, 45, 60]
+        );
     }
 }

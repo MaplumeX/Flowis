@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   DEFAULT_GRACE_SEC,
+  DEFAULT_QUICK_DURATIONS_MIN,
   MAX_GRACE_SEC,
+  normalizeQuickDurations,
   type AppSettings,
   type BackgroundReminderStatus,
   type FinishResult,
@@ -178,6 +180,7 @@ export function createMockBridge(options?: {
     cueMode: "sound_vibrate",
     keepScreenOn: false,
     lastDurationMin: 25,
+    quickDurationsMin: [...DEFAULT_QUICK_DURATIONS_MIN],
     focusModeEnabled: Boolean(options?.immersive),
     focusModeDnd: false,
     autoCheckUpdates: true,
@@ -792,14 +795,27 @@ export function createMockBridge(options?: {
       sessions = sessions.filter((s) => s.id !== sessionId);
     },
     async getSettings() {
-      return { ...settings };
+      return {
+        ...settings,
+        quickDurationsMin: [...settings.quickDurationsMin],
+      };
     },
     async updateSettings(next) {
       const normalizedGrace = Number.isFinite(next.graceSec)
         ? Math.max(0, Math.min(MAX_GRACE_SEC, Math.round(next.graceSec)))
         : DEFAULT_GRACE_SEC;
-      settings = { ...next, graceSec: normalizedGrace };
-      return { ...settings };
+      const normalizedQuickDurations = Array.isArray(next.quickDurationsMin)
+        ? normalizeQuickDurations(next.quickDurationsMin)
+        : [...DEFAULT_QUICK_DURATIONS_MIN];
+      settings = {
+        ...next,
+        graceSec: normalizedGrace,
+        quickDurationsMin: normalizedQuickDurations,
+      };
+      return {
+        ...settings,
+        quickDurationsMin: [...settings.quickDurationsMin],
+      };
     },
     async getBackgroundReminderStatus() {
       return { ...reminderStatus };

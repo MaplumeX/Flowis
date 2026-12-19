@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { LayoutGroup, motion } from "motion/react";
-import { AlertCircle, Check, ChevronRight } from "lucide-react";
+import { AlertCircle, Check, ChevronRight, Plus, X } from "lucide-react";
 import { hapticTap } from "../lib/haptics";
 import { CONTROL_SPRING, INDICATOR_SPRING, SNAPPY_TAP } from "../lib/motion";
 import type { FocusBridge } from "../lib/tauriBridge";
 import {
   DEFAULT_GRACE_SEC,
+  DEFAULT_QUICK_DURATIONS_MIN,
+  MAX_DURATION_MIN,
   MAX_GRACE_SEC,
+  MAX_QUICK_DURATIONS,
+  MIN_DURATION_MIN,
+  isDefaultQuickDurations,
+  normalizeQuickDurations,
   type AppSettings,
   type BackgroundReminderStatus,
   type CueMode,
@@ -155,12 +161,22 @@ export function SettingsView({
   const [saving, setSaving] = useState(false);
   const [graceDraft, setGraceDraft] = useState(() => String(settings.graceSec));
   const [graceError, setGraceError] = useState<string | null>(null);
+  const [quickDraft, setQuickDraft] = useState("");
+  const [quickError, setQuickError] = useState<string | null>(null);
   const [reminderStatus, setReminderStatus] =
     useState<BackgroundReminderStatus | null>(null);
 
   const graceInputId = useId();
   const graceHintId = useId();
   const graceErrorId = useId();
+  const quickInputId = useId();
+  const quickHintId = useId();
+  const quickErrorId = useId();
+
+  const quickDurations = normalizeQuickDurations(settings.quickDurationsMin);
+  const isQuickDefault = isDefaultQuickDurations(quickDurations);
+  const isQuickFull = quickDurations.length >= MAX_QUICK_DURATIONS;
+  const isQuickAtMin = quickDurations.length <= 1;
 
   const latestSettingsRef = useRef(settings);
   const graceDraftRef = useRef(graceDraft);
@@ -272,6 +288,64 @@ export function SettingsView({
     graceDraftRef.current = normalizedText;
     setGraceError(null);
     void updateField("graceSec", clamped);
+  };
+
+  const handleQuickDraftChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const digits = e.target.value.replace(/\D/g, "");
+    setQuickDraft(digits);
+    if (quickError) {
+      setQuickError(null);
+    }
+  };
+
+  const handleAddQuickDuration = () => {
+    if (saving) return;
+    if (isQuickFull) {
+      setQuickError(`最多保留 ${MAX_QUICK_DURATIONS} 个快捷时长，请先移除一个`);
+      return;
+    }
+    const trimmed = quickDraft.trim();
+    if (!trimmed) return;
+    const parsed = Number.parseInt(trimmed, 10);
+    if (
+      Number.isNaN(parsed) ||
+      parsed < MIN_DURATION_MIN ||
+      parsed > MAX_DURATION_MIN
+    ) {
+      setQuickError(`请输入 ${MIN_DURATION_MIN}–${MAX_DURATION_MIN} 之间的分钟数`);
+      return;
+    }
+    const current = normalizeQuickDurations(
+      latestSettingsRef.current.quickDurationsMin
+    );
+    if (current.includes(parsed)) {
+      setQuickError(`已存在 ${parsed} 分钟`);
+      return;
+    }
+    const next = normalizeQuickDurations([...current, parsed]);
+    setQuickDraft("");
+    setQuickError(null);
+    void updateField("quickDurationsMin", next);
+  };
+
+  const handleRemoveQuickDuration = (targetMin: number) => {
+    if (saving) return;
+    const current = normalizeQuickDurations(
+      latestSettingsRef.current.quickDurationsMin
+    );
+    if (current.length <= 1) return;
+    const next = normalizeQuickDurations(
+      current.filter((item) => item !== targetMin)
+    );
+    setQuickError(null);
+    void updateField("quickDurationsMin", next);
+  };
+
+  const handleResetQuickDurations = () => {
+    if (saving || isQuickDefault) return;
+    setQuickDraft("");
+    setQuickError(null);
+    void updateField("quickDurationsMin", [...DEFAULT_QUICK_DURATIONS_MIN]);
   };
 
   if (loading) {
@@ -399,6 +473,133 @@ export function SettingsView({
                 className="mt-2 text-xs font-medium text-danger-fg"
               >
                 {graceError}
+              </p>
+            )}
+          </div>
+
+          <div className="p-4">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <label
+                  htmlFor={quickInputId}
+                  className="block text-sm font-medium text-text"
+                >
+                  快捷时长
+                </label>
+                <p id={quickHintId} className="mt-1 text-xs text-text-muted">
+                  标尺下方快捷按钮，支持 1–{MAX_QUICK_DURATIONS} 个（{MIN_DURATION_MIN}–{MAX_DURATION_MIN} 分钟），自动升序。
+                </p>
+              </div>
+              {!isQuickDefault && (
+                <motion.button
+                  type="button"
+                  whileTap={SNAPPY_TAP}
+                  disabled={saving}
+                  onClick={handleResetQuickDurations}
+                  className="inline-flex min-h-[36px] shrink-0 items-center rounded-full px-3 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-sunken hover:text-text disabled:opacity-50"
+                >
+                  恢复默认
+                </motion.button>
+              )}
+            </div>
+
+            <div
+              className="mt-3 flex flex-wrap gap-2"
+              role="list"
+              aria-label="已配置的快捷时长"
+            >
+              {quickDurations.map((minutes) => (
+                <span
+                  key={minutes}
+                  role="listitem"
+                  className={`inline-flex min-h-[36px] items-center gap-1 rounded-full bg-surface-sunken pl-3.5 text-xs font-semibold text-text ${
+                    isQuickAtMin ? "pr-3.5" : "pr-1"
+                  }`}
+                >
+                  <span className="tabular-digits">{minutes}m</span>
+                  {!isQuickAtMin && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      aria-label={`移除 ${minutes} 分钟`}
+                      onClick={() => handleRemoveQuickDuration(minutes)}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-border hover:text-text disabled:opacity-50"
+                    >
+                      <X className="h-3.5 w-3.5" strokeWidth={2} />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <div
+                className={`flex h-11 w-[124px] shrink-0 items-center rounded-md border bg-surface px-3 transition-colors duration-150 focus-within:border-text has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-text ${
+                  quickError ? "border-danger-border" : "border-border-strong"
+                } ${isQuickFull ? "opacity-60" : ""}`}
+                style={{ boxShadow: "var(--shadow-inset)" }}
+              >
+                <input
+                  id={quickInputId}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  aria-label="新增快捷时长（分钟）"
+                  aria-describedby={
+                    quickError ? `${quickHintId} ${quickErrorId}` : quickHintId
+                  }
+                  aria-invalid={quickError ? "true" : "false"}
+                  value={quickDraft}
+                  placeholder="如 20"
+                  maxLength={3}
+                  disabled={saving || isQuickFull}
+                  onChange={handleQuickDraftChange}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddQuickDuration();
+                    }
+                  }}
+                  className="tabular-digits w-full min-w-0 bg-transparent text-right text-sm font-semibold text-text focus-visible:outline-none placeholder:font-normal placeholder:text-text-muted disabled:cursor-not-allowed"
+                />
+                <span
+                  aria-hidden="true"
+                  className="ml-1.5 shrink-0 select-none text-xs font-medium text-text-muted"
+                >
+                  分
+                </span>
+              </div>
+              <motion.button
+                type="button"
+                whileTap={SNAPPY_TAP}
+                disabled={saving || isQuickFull || !quickDraft.trim()}
+                onClick={handleAddQuickDuration}
+                className={
+                  saving || isQuickFull || !quickDraft.trim()
+                    ? "inline-flex h-11 shrink-0 cursor-not-allowed items-center gap-1 rounded-full bg-surface-sunken px-4 text-xs font-semibold text-text-muted"
+                    : "inline-flex h-11 shrink-0 items-center gap-1 rounded-full bg-accent px-4 text-xs font-semibold text-accent-fg transition-opacity duration-150 hover:opacity-90"
+                }
+              >
+                <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                添加
+              </motion.button>
+              {isQuickFull && (
+                <span className="text-xs text-text-muted">
+                  已达上限（{MAX_QUICK_DURATIONS} 个）
+                </span>
+              )}
+              {isQuickAtMin && (
+                <span className="text-xs text-text-muted">至少保留 1 个</span>
+              )}
+            </div>
+
+            {quickError && (
+              <p
+                id={quickErrorId}
+                role="alert"
+                className="mt-2 text-xs font-medium text-danger-fg"
+              >
+                {quickError}
               </p>
             )}
           </div>
