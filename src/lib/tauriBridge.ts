@@ -1556,6 +1556,15 @@ export function getFocusBridge(): FocusBridge {
         empty: override === "empty",
         immersive: override === "immersive",
         richHistory: override !== "empty",
+        backgroundReminderStatus:
+          override === "android"
+            ? {
+                supported: true,
+                notificationGranted: false,
+                batteryOptimizationIgnored: true,
+                dndGranted: false,
+              }
+            : undefined,
         updateCheckResult:
           override === "update-available" ||
           override === "update-checking" ||

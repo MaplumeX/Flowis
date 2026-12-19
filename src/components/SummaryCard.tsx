@@ -1,20 +1,15 @@
-import { motion } from "motion/react";
-import { ChevronRight, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { formatCompactDuration } from "../lib/format";
-import { SNAPPY_TAP } from "../lib/motion";
 import type { HistorySummary } from "../types/focus";
 
 interface SummaryCardProps {
   summary: HistorySummary;
   loading: boolean;
-  onOpenStats?: () => void;
 }
 
-export function SummaryCard({
-  summary,
-  loading,
-  onOpenStats,
-}: SummaryCardProps) {
+// Duplicate "专注统计 >" footer removed once Stats became a sibling root tab in BottomNav.
+// See ADR 2026-12-19-bottom-tab-navigation-and-me-hub.
+export function SummaryCard({ summary, loading }: SummaryCardProps) {
   if (loading) {
     return (
       <div
@@ -85,18 +80,6 @@ export function SummaryCard({
           )}
         </div>
       </div>
-
-      {onOpenStats && (
-        <motion.button
-          type="button"
-          whileTap={SNAPPY_TAP}
-          onClick={onOpenStats}
-          className="flex min-h-[44px] w-full items-center justify-between border-t border-border px-5 text-xs font-semibold text-text transition-colors duration-150 hover:bg-surface-sunken/60"
-        >
-          <span>专注统计</span>
-          <ChevronRight className="h-3.5 w-3.5 text-text-muted" strokeWidth={2} aria-hidden="true" />
-        </motion.button>
-      )}
     </section>
   );
 }

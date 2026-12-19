@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { BottomNav, type RootTab } from "./components/BottomNav";
 import { MatterPickerDialog } from "./components/MatterPickerDialog";
 import {
   SnackbarHost,
   resolveActiveSnackbar,
 } from "./components/SnackbarHost";
-import { TopBar, type AppRoute } from "./components/TopBar";
+import { TopBar, type PushedRoute } from "./components/TopBar";
 import { useAccountSync } from "./hooks/useAccountSync";
 import { useAndroidBack } from "./hooks/useAndroidBack";
 import { useAppUpdater } from "./hooks/useAppUpdater";
@@ -16,39 +17,68 @@ import {
   DECK_PUSHED_SCREEN_VARIANTS,
   DECK_PUSH_TRANSITION,
   DECK_ROOT_SCREEN_VARIANTS,
+  TAB_SWAP_VARIANTS,
 } from "./lib/motion";
 import { AboutView } from "./views/AboutView";
 import { AccountView } from "./views/AccountView";
 import { HistoryView } from "./views/HistoryView";
 import { MattersView } from "./views/MattersView";
-import { SettingsView } from "./views/SettingsView";
+import { MeView } from "./views/MeView";
+import { SettingsDisplayView } from "./views/SettingsDisplayView";
+import { SettingsFocusView } from "./views/SettingsFocusView";
+import { SettingsSystemView } from "./views/SettingsSystemView";
 import { StatsView } from "./views/StatsView";
 import type { FocusSession } from "./types/focus";
 import { TimerView } from "./views/TimerView";
 
-function readInitialRoute(): AppRoute {
-  if (typeof window === "undefined") return "timer";
+interface NavigationState {
+  tab: RootTab;
+  stack: PushedRoute[];
+}
+
+function readInitialNavigation(): NavigationState {
+  if (typeof window === "undefined") {
+    return { tab: "timer", stack: [] };
+  }
   const hashBase = window.location.hash.split("?")[0];
-  if (hashBase === "#matters") return "matters";
-  if (hashBase === "#history") return "history";
-  if (hashBase === "#stats") return "stats";
-  if (hashBase === "#settings") return "settings";
-  if (hashBase === "#about") return "about";
-  if (hashBase === "#account") return "account";
-  return "timer";
+  if (hashBase === "#history") return { tab: "history", stack: [] };
+  if (hashBase === "#stats") return { tab: "stats", stack: [] };
+  if (hashBase === "#me" || hashBase === "#settings") {
+    return { tab: "me", stack: [] };
+  }
+  if (hashBase === "#matters") return { tab: "me", stack: ["matters"] };
+  if (hashBase === "#account") return { tab: "me", stack: ["account"] };
+  if (hashBase === "#about") return { tab: "me", stack: ["about"] };
+  if (hashBase === "#settings/focus") {
+    return { tab: "me", stack: ["settings-focus"] };
+  }
+  if (hashBase === "#settings/display") {
+    return { tab: "me", stack: ["settings-display"] };
+  }
+  if (hashBase === "#settings/system") {
+    return { tab: "me", stack: ["settings-system"] };
+  }
+  return { tab: "timer", stack: [] };
 }
 
-function buildInitialStack(): AppRoute[] {
-  const initial = readInitialRoute();
-  if (initial === "timer") return ["timer"];
-  if (initial === "about") return ["timer", "settings", "about"];
-  if (initial === "account") return ["timer", "settings", "account"];
-  return ["timer", initial];
+function hashForDestination(destination: RootTab | PushedRoute): string {
+  switch (destination) {
+    case "timer":
+      return "";
+    case "settings-focus":
+      return "#settings/focus";
+    case "settings-display":
+      return "#settings/display";
+    case "settings-system":
+      return "#settings/system";
+    default:
+      return `#${destination}`;
+  }
 }
 
-function syncHashForRoute(route: AppRoute) {
+function syncHashForDestination(destination: RootTab | PushedRoute) {
   if (typeof window === "undefined") return;
-  const targetHash = route === "timer" ? "" : `#${route}`;
+  const targetHash = hashForDestination(destination);
   const currentBase = window.location.hash.split("?")[0];
   if (currentBase !== targetHash) {
     const querySuffix = window.location.hash.includes("?")
@@ -64,11 +94,13 @@ function syncHashForRoute(route: AppRoute) {
 
 export default function App() {
   const engine = useFocusEngine();
-  const [stack, setStack] = useState<AppRoute[]>(buildInitialStack);
-  const [historyInitialFilter, setHistoryInitialFilter] = useState<
+  const [nav, setNav] = useState<NavigationState>(readInitialNavigation);
+  const [drilldownHistoryFilter, setDrilldownHistoryFilter] = useState<
     string | null
   >(null);
-  const [historyBackfillOpen, setHistoryBackfillOpen] = useState(false);
+  const [tabHistoryBackfillOpen, setTabHistoryBackfillOpen] = useState(false);
+  const [pushedHistoryBackfillOpen, setPushedHistoryBackfillOpen] =
+    useState(false);
   const [postFinishPickerOpen, setPostFinishPickerOpen] = useState(false);
   const [updateAutoHiddenVersion, setUpdateAutoHiddenVersion] = useState<
     string | null
@@ -78,32 +110,47 @@ export default function App() {
   const [undoError, setUndoError] = useState<string | null>(null);
   const [historyRefreshTick, setHistoryRefreshTick] = useState(0);
 
+  const activeTab = nav.tab;
+  const pushedStack = nav.stack;
+
   useEffect(() => {
     const onHashChange = () => {
-      const next = readInitialRoute();
-      setStack((prev) => {
-        const cur = prev[prev.length - 1];
-        if (cur === next) return prev;
-        if (next === "timer") return ["timer"];
-        return ["timer", next];
+      const next = readInitialNavigation();
+      setNav((prev) => {
+        if (
+          prev.tab === next.tab &&
+          prev.stack.length === next.stack.length &&
+          prev.stack.every((item, idx) => item === next.stack[idx])
+        ) {
+          return prev;
+        }
+        return next;
       });
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
-  const pushRoute = useCallback(
-    (next: AppRoute) => {
+  const switchTab = useCallback(
+    (nextTab: RootTab) => {
       hapticTap(engine.bridge);
-      setStack((prev) => {
-        const cur = prev[prev.length - 1];
+      setNav((prev) => {
+        if (prev.tab === nextTab && prev.stack.length === 0) return prev;
+        syncHashForDestination(nextTab);
+        return { tab: nextTab, stack: [] };
+      });
+    },
+    [engine.bridge]
+  );
+
+  const pushRoute = useCallback(
+    (next: PushedRoute) => {
+      hapticTap(engine.bridge);
+      setNav((prev) => {
+        const cur = prev.stack[prev.stack.length - 1];
         if (cur === next) return prev;
-        if (next === "timer") {
-          syncHashForRoute("timer");
-          return ["timer"];
-        }
-        syncHashForRoute(next);
-        return [...prev, next];
+        syncHashForDestination(next);
+        return { ...prev, stack: [...prev.stack, next] };
       });
     },
     [engine.bridge]
@@ -111,17 +158,20 @@ export default function App() {
 
   const popRoute = useCallback(() => {
     hapticTap(engine.bridge);
-    setStack((prev) => {
-      if (prev.length <= 1) return prev;
-      const nextStack = prev.slice(0, -1);
-      syncHashForRoute(nextStack[nextStack.length - 1]);
-      return nextStack;
+    setNav((prev) => {
+      if (prev.stack.length === 0) return prev;
+      const nextStack = prev.stack.slice(0, -1);
+      const nextDestination =
+        nextStack.length > 0 ? nextStack[nextStack.length - 1] : prev.tab;
+      syncHashForDestination(nextDestination);
+      return { ...prev, stack: nextStack };
     });
   }, [engine.bridge]);
 
-  const openHistoryWithFilter = useCallback(
+  const openHistoryDrilldown = useCallback(
     (tagId: string | null) => {
-      setHistoryInitialFilter(tagId);
+      setDrilldownHistoryFilter(tagId);
+      setPushedHistoryBackfillOpen(false);
       pushRoute("history");
     },
     [pushRoute]
@@ -143,11 +193,17 @@ export default function App() {
     settingsLoaded: !engine.loading && !engine.error,
     isActiveFocus,
   });
-  const topIndex = stack.length - 1;
-  const topRoute = stack[topIndex];
-  const pushedRoutes = stack.slice(1);
+
+  const hasAccountAttention = Boolean(
+    accountSync.accountState.loggedIn &&
+      (accountSync.accountState.sessionExpired ||
+        accountSync.accountState.lastSyncError)
+  );
+  const topIndex = pushedStack.length;
+  const topRoute: RootTab | PushedRoute =
+    topIndex > 0 ? pushedStack[topIndex - 1] : activeTab;
   const showImmersive =
-    engine.immersiveActive && topIndex === 0 && isActiveFocus;
+    engine.immersiveActive && topIndex === 0 && activeTab === "timer" && isActiveFocus;
 
   useEffect(() => {
     if (!engine.postFinish?.session && postFinishPickerOpen) {
@@ -180,7 +236,7 @@ export default function App() {
         err instanceof Error ? err.message : "撤销删除失败，请重试"
       );
     }
-  }, [deletedSessionUndo, engine.bridge]);
+  }, [deletedSessionUndo, engine.bridge, accountSync]);
 
   const activeSnackbar = resolveActiveSnackbar({
     error: engine.error ?? undoError,
@@ -214,17 +270,26 @@ export default function App() {
     onDismissUpdate: updater.dismissBanner,
   });
 
-  // Clear TimerView's bottom CTA bar (idle toggle + CTA ~128px; active/paused CTA ~74px)
-  // while hugging safe-area bottom on pushed secondary routes.
-  // See ADR 2026-12-19-floating-snackbar-host.
+  // Clear BottomNav (65px with top hairline) plus TimerView's bottom CTA stack on root tabs,
+  // and hug safe-area bottom on pushed routes or immersive fullscreen.
+  // See ADR 2026-12-19-floating-snackbar-host and ADR 2026-12-19-bottom-tab-navigation-and-me-hub.
   const snackbarBottomOffset =
-    topIndex === 0 && !showImmersive
-      ? !engine.loading && !isActiveFocus
-        ? "calc(max(24px, env(safe-area-inset-bottom)) + 140px)"
-        : "calc(max(24px, env(safe-area-inset-bottom)) + 86px)"
-      : "max(16px, env(safe-area-inset-bottom))";
+    topIndex > 0 || showImmersive
+      ? "max(16px, env(safe-area-inset-bottom))"
+      : activeTab === "timer"
+        ? !engine.loading && !isActiveFocus
+          ? "calc(env(safe-area-inset-bottom) + 218px)"
+          : "calc(env(safe-area-inset-bottom) + 164px)"
+        : "calc(env(safe-area-inset-bottom) + 77px)";
 
-  useAndroidBack(stack.length > 1, popRoute, engine.bridge);
+  // LIFO back priority: modal/sheet > immersive fullscreen > pushed route > non-timer tab -> timer.
+  // See ADR 2026-12-19-bottom-tab-navigation-and-me-hub.
+  useAndroidBack(
+    pushedStack.length === 0 && activeTab !== "timer",
+    () => switchTab("timer"),
+    engine.bridge
+  );
+  useAndroidBack(pushedStack.length > 0, popRoute, engine.bridge);
   // Register immersive exit above root so Android Back leaves fullscreen before exiting Flowis.
   // See ADR 2026-12-18-immersive-focus-mode-and-dnd.
   useAndroidBack(showImmersive, engine.exitImmersive, engine.bridge);
@@ -238,13 +303,21 @@ export default function App() {
     };
   }, [engine.bridge, showImmersive]);
 
+  const handleSaveSettings = useCallback(
+    async (next: typeof engine.settings) => {
+      await engine.saveSettings(next);
+      accountSync.scheduleMutationSync();
+    },
+    [engine.saveSettings, accountSync]
+  );
+
   return (
     <MotionConfig reducedMotion="user">
       <main
         className="app-viewport"
         data-immersive={showImmersive ? "true" : undefined}
       >
-        {/* Root Timer screen stays mounted underneath for zero-flash, zero-ghosting parallax */}
+        {/* Root 4-tab shell stays mounted underneath pushed screens for smooth parallax */}
         <motion.div
           variants={DECK_ROOT_SCREEN_VARIANTS}
           initial={false}
@@ -254,50 +327,125 @@ export default function App() {
         >
           {!showImmersive && (
             <TopBar
-              view="timer"
-              receded={isActiveFocus}
-              activeFocus={isActiveFocus}
-              hasUpdate={updater.hasUpdate}
+              view={activeTab}
+              variant="root"
+              receded={activeTab === "timer" && isActiveFocus}
+              activeFocus={activeTab === "timer" && isActiveFocus}
               onEnterImmersive={engine.enterImmersive}
-              onNavigateMatters={() => pushRoute("matters")}
-              onNavigateHistory={() => openHistoryWithFilter(null)}
-              onNavigateStats={() => pushRoute("stats")}
-              onNavigateSettings={() => pushRoute("settings")}
+              onBackfill={
+                activeTab === "history"
+                  ? () => {
+                      hapticTap(engine.bridge);
+                      setTabHistoryBackfillOpen(true);
+                    }
+                  : undefined
+              }
             />
           )}
-          <div className="app-screen-body">
-            <TimerView
-              loading={engine.loading}
-              tags={engine.tags}
-              snapshot={engine.snapshot}
-              selectedDurationMin={engine.selectedDurationMin}
-              selectedTimerMode={engine.selectedTimerMode}
-              quickDurationsMin={engine.settings.quickDurationsMin}
-              selectedTagId={engine.selectedTagId}
-              busyAction={engine.busyAction}
-              focusModeEnabled={engine.settings.focusModeEnabled}
-              keepScreenOn={engine.settings.keepScreenOn}
-              immersiveActive={showImmersive}
-              dndActive={engine.dndActive}
-              onChangeDuration={engine.setSelectedDurationMin}
-              onChangeTimerMode={engine.setSelectedTimerMode}
-              onStart={engine.start}
-              onPause={engine.pause}
-              onResume={engine.resume}
-              onFinish={async () => {
-                const res = await engine.finish();
-                if (res?.saved) {
-                  accountSync.scheduleMutationSync();
-                }
-                return res;
-              }}
-              onSelectTag={engine.selectTag}
-              onToggleFocusMode={engine.toggleFocusMode}
-              onToggleKeepScreenOn={engine.toggleKeepScreenOn}
-              onExitImmersive={engine.exitImmersive}
-              onOpenMatters={() => pushRoute("matters")}
-            />
+          <div
+            className={
+              showImmersive
+                ? "app-screen-body"
+                : "app-screen-body app-screen-body-tab"
+            }
+          >
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={activeTab}
+                variants={TAB_SWAP_VARIANTS}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="flex flex-1 flex-col"
+              >
+                {activeTab === "timer" ? (
+                  <TimerView
+                    loading={engine.loading}
+                    tags={engine.tags}
+                    snapshot={engine.snapshot}
+                    selectedDurationMin={engine.selectedDurationMin}
+                    selectedTimerMode={engine.selectedTimerMode}
+                    quickDurationsMin={engine.settings.quickDurationsMin}
+                    selectedTagId={engine.selectedTagId}
+                    busyAction={engine.busyAction}
+                    focusModeEnabled={engine.settings.focusModeEnabled}
+                    keepScreenOn={engine.settings.keepScreenOn}
+                    immersiveActive={showImmersive}
+                    dndActive={engine.dndActive}
+                    onChangeDuration={engine.setSelectedDurationMin}
+                    onChangeTimerMode={engine.setSelectedTimerMode}
+                    onStart={engine.start}
+                    onPause={engine.pause}
+                    onResume={engine.resume}
+                    onFinish={async () => {
+                      const res = await engine.finish();
+                      if (res?.saved) {
+                        accountSync.scheduleMutationSync();
+                      }
+                      return res;
+                    }}
+                    onSelectTag={engine.selectTag}
+                    onToggleFocusMode={engine.toggleFocusMode}
+                    onToggleKeepScreenOn={engine.toggleKeepScreenOn}
+                    onExitImmersive={engine.exitImmersive}
+                    onOpenMatters={() => pushRoute("matters")}
+                  />
+                ) : activeTab === "history" ? (
+                  <HistoryView
+                    bridge={engine.bridge}
+                    tags={engine.tags}
+                    defaultDurationMin={engine.settings.lastDurationMin}
+                    quickDurationsMin={engine.settings.quickDurationsMin}
+                    backfillOpen={tabHistoryBackfillOpen}
+                    refreshTick={historyRefreshTick}
+                    onOpenBackfill={() => setTabHistoryBackfillOpen(true)}
+                    onCloseBackfill={() => setTabHistoryBackfillOpen(false)}
+                    onSessionDeleted={handleSessionDeleted}
+                    onDataMutated={accountSync.scheduleMutationSync}
+                    onOpenMatters={() => pushRoute("matters")}
+                    onGoToTimer={() => switchTab("timer")}
+                  />
+                ) : activeTab === "stats" ? (
+                  <StatsView
+                    bridge={engine.bridge}
+                    onSelectMatterHistory={(tagId) =>
+                      openHistoryDrilldown(tagId)
+                    }
+                    onGoToTimer={() => switchTab("timer")}
+                  />
+                ) : (
+                  <MeView
+                    bridge={engine.bridge}
+                    settings={engine.settings}
+                    tags={engine.tags}
+                    loading={engine.loading}
+                    error={engine.error}
+                    appVersion={updater.appVersion}
+                    hasUpdate={updater.hasUpdate}
+                    accountState={accountSync.accountState}
+                    accountSyncing={accountSync.syncing}
+                    onReload={engine.reload}
+                    onOpenAccount={() => pushRoute("account")}
+                    onOpenMatters={() => pushRoute("matters")}
+                    onOpenSettingsFocus={() => pushRoute("settings-focus")}
+                    onOpenSettingsDisplay={() => pushRoute("settings-display")}
+                    onOpenSettingsSystem={() => pushRoute("settings-system")}
+                    onOpenAbout={() => pushRoute("about")}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
           </div>
+
+          {!showImmersive && (
+            <BottomNav
+              activeTab={activeTab}
+              receded={isActiveFocus}
+              hasUpdate={updater.hasUpdate}
+              hasAccountAttention={hasAccountAttention}
+              onSelectTab={switchTab}
+            />
+          )}
 
           {/* Subtle dim scrim over root when covered by a pushed secondary screen */}
           <motion.div
@@ -310,9 +458,9 @@ export default function App() {
           />
         </motion.div>
 
-        {/* Pushed opaque secondary screens (History, Settings) */}
+        {/* Pushed opaque secondary screens covering BottomNav */}
         <AnimatePresence initial={false}>
-          {pushedRoutes.map((route, offset) => {
+          {pushedStack.map((route, offset) => {
             const stackIndex = offset + 1;
             const isCovered = stackIndex < topIndex;
             const screenKey = `${stackIndex}-${route}`;
@@ -332,12 +480,13 @@ export default function App() {
               >
                 <TopBar
                   view={route}
+                  variant="pushed"
                   onBack={popRoute}
                   onBackfill={
                     route === "history"
                       ? () => {
                           hapticTap(engine.bridge);
-                          setHistoryBackfillOpen(true);
+                          setPushedHistoryBackfillOpen(true);
                         }
                       : undefined
                   }
@@ -379,26 +528,17 @@ export default function App() {
                     <HistoryView
                       bridge={engine.bridge}
                       tags={engine.tags}
-                      initialFilter={historyInitialFilter}
+                      initialFilter={drilldownHistoryFilter}
                       defaultDurationMin={engine.settings.lastDurationMin}
                       quickDurationsMin={engine.settings.quickDurationsMin}
-                      backfillOpen={historyBackfillOpen}
+                      backfillOpen={pushedHistoryBackfillOpen}
                       refreshTick={historyRefreshTick}
-                      onOpenBackfill={() => setHistoryBackfillOpen(true)}
-                      onCloseBackfill={() => setHistoryBackfillOpen(false)}
+                      onOpenBackfill={() => setPushedHistoryBackfillOpen(true)}
+                      onCloseBackfill={() => setPushedHistoryBackfillOpen(false)}
                       onSessionDeleted={handleSessionDeleted}
                       onDataMutated={accountSync.scheduleMutationSync}
                       onOpenMatters={() => pushRoute("matters")}
-                      onOpenStats={() => pushRoute("stats")}
-                      onGoToTimer={() => pushRoute("timer")}
-                    />
-                  ) : route === "stats" ? (
-                    <StatsView
-                      bridge={engine.bridge}
-                      onSelectMatterHistory={(tagId) =>
-                        openHistoryWithFilter(tagId)
-                      }
-                      onGoToTimer={() => pushRoute("timer")}
+                      onGoToTimer={() => switchTab("timer")}
                     />
                   ) : route === "about" ? (
                     <AboutView
@@ -441,24 +581,26 @@ export default function App() {
                       onRevokeSession={accountSync.revokeSession}
                       onDeleteAccount={accountSync.deleteAccount}
                     />
-                  ) : (
-                    <SettingsView
+                  ) : route === "settings-focus" ? (
+                    <SettingsFocusView
                       bridge={engine.bridge}
                       settings={engine.settings}
                       loading={engine.loading}
                       error={engine.error}
-                      appVersion={updater.appVersion}
-                      hasUpdate={updater.hasUpdate}
-                      accountState={accountSync.accountState}
-                      accountSyncing={accountSync.syncing}
-                      onSave={async (next) => {
-                        await engine.saveSettings(next);
-                        accountSync.scheduleMutationSync();
-                      }}
+                      onSave={handleSaveSettings}
                       onReload={engine.reload}
-                      onOpenAbout={() => pushRoute("about")}
-                      onOpenAccount={() => pushRoute("account")}
                     />
+                  ) : route === "settings-display" ? (
+                    <SettingsDisplayView
+                      bridge={engine.bridge}
+                      settings={engine.settings}
+                      loading={engine.loading}
+                      error={engine.error}
+                      onSave={handleSaveSettings}
+                      onReload={engine.reload}
+                    />
+                  ) : (
+                    <SettingsSystemView bridge={engine.bridge} />
                   )}
                 </div>
 

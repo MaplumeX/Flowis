@@ -159,10 +159,9 @@ describe("HistoryView", () => {
     ).toBeInTheDocument();
   });
 
-  it("supports initialFilter drill-down and opens stats via SummaryCard shortcut", async () => {
+  it("supports initialFilter drill-down and omits duplicate stats shortcut inside SummaryCard", async () => {
     const bridge = createMockBridge({ richHistory: true });
     const tags = await bridge.listTags();
-    const onOpenStats = vi.fn();
 
     render(
       <HistoryView
@@ -171,7 +170,6 @@ describe("HistoryView", () => {
         initialFilter="tag-archive-demo"
         previewStateOverride={null}
         onOpenMatters={vi.fn()}
-        onOpenStats={onOpenStats}
         onGoToTimer={vi.fn()}
       />
     );
@@ -183,9 +181,9 @@ describe("HistoryView", () => {
       );
     });
     expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(1);
-
-    fireEvent.click(screen.getByRole("button", { name: /统计/ }));
-    expect(onOpenStats).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByRole("button", { name: /专注统计/ })
+    ).not.toBeInTheDocument();
   });
 
   it("opens backfill dialog from empty state and resets incompatible filter after saving", async () => {

@@ -23,7 +23,7 @@ import {
   type UpdateProgressPayload,
   type UpdaterStatus,
 } from "../lib/updater";
-import { SettingSwitch } from "./SettingsView";
+import { SettingSwitch } from "../components/SettingsControls";
 
 interface AboutViewProps {
   bridge: FocusBridge;

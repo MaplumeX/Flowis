@@ -101,7 +101,7 @@ HOST_CFLAGS = None
 CFLAGS_x86_64_unknown_linux_gnu = None
 CFLAGS_x86_64-unknown-linux-gnu = None
 cargo:rustc-link-lib=static=ring_core_0_17_14__test
-cargo:rustc-link-search=native=/home/maplume/.t3/worktrees/Flowis/t3-ca3f91df-9a95f75e77c8bcca/server/target/debug/build/ring/895e567b413dd922/out
+cargo:rustc-link-search=native=/home/maplume/.t3/worktrees/Flowis/t3-e82da088-d8ee80e4cd581707/server/target/debug/build/ring/895e567b413dd922/out
 cargo:rerun-if-changed=crypto/fipsmodule/bn/montgomery.c
 cargo:rerun-if-changed=crypto/fipsmodule/bn/montgomery_inv.c
 cargo:rerun-if-changed=crypto/fipsmodule/bn/asm/x86_64-mont5.pl
