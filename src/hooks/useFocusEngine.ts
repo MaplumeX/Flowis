@@ -9,6 +9,8 @@ import { playGentleCue } from "../lib/sound";
 import {
   DEFAULT_GRACE_SEC,
   DEFAULT_QUICK_DURATIONS_MIN,
+  MAX_DURATION_MIN,
+  MIN_DURATION_MIN,
   type AppSettings,
   type FinishResult,
   type FocusSession,
@@ -106,7 +108,17 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     pausedFromPhase: null,
     cueJustTriggered: false,
   });
-  const [selectedDurationMin, setSelectedDurationMin] = useState<number>(25);
+  const [selectedDurationMin, setSelectedDurationMinState] = useState<number>(25);
+  const selectedDurationMinRef = useRef<number>(25);
+  const setSelectedDurationMin = useCallback((next: number) => {
+    if (!Number.isFinite(next)) return;
+    const clamped = Math.max(
+      MIN_DURATION_MIN,
+      Math.min(MAX_DURATION_MIN, Math.round(next))
+    );
+    selectedDurationMinRef.current = clamped;
+    setSelectedDurationMinState(clamped);
+  }, []);
   const [selectedTimerMode, setSelectedTimerModeState] =
     useState<TimerMode>("countdown");
   const [selectedTagId, setSelectedTagId] = useState<string | null>(null);
@@ -142,7 +154,8 @@ export function useFocusEngine(customBridge?: FocusBridge) {
       setDndGranted(Boolean(reminderStatus?.supported && reminderStatus?.dndGranted));
       setTags(loadedTags);
       setSnapshot(loadedSnap);
-      setSelectedDurationMin(loadedSettings.lastDurationMin);
+      selectedDurationMinRef.current = loadedSettings.lastDurationMin;
+      setSelectedDurationMinState(loadedSettings.lastDurationMin);
       setSelectedTimerModeState(loadedSettings.lastTimerMode);
       if (loadedSnap.phase !== "idle") {
         setSelectedTagId(loadedSnap.tagId);
@@ -246,20 +259,18 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     setPostFinish(null);
     try {
       const mode = selectedTimerMode;
+      const durationMin = selectedDurationMinRef.current;
       const next =
         mode === "count_up"
           ? await bridgeRef.current.startCountUp(selectedTagId)
-          : await bridgeRef.current.startFocus(
-              selectedDurationMin,
-              selectedTagId
-            );
+          : await bridgeRef.current.startFocus(durationMin, selectedTagId);
       setSnapshot(next);
       setSettings((prev) => {
         const updated = {
           ...prev,
           lastTimerMode: mode,
           lastDurationMin:
-            mode === "countdown" ? selectedDurationMin : prev.lastDurationMin,
+            mode === "countdown" ? durationMin : prev.lastDurationMin,
         };
         settingsRef.current = updated;
         return updated;
@@ -272,7 +283,7 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     } finally {
       setBusyAction(false);
     }
-  }, [selectedTimerMode, selectedDurationMin, selectedTagId]);
+  }, [selectedTimerMode, selectedTagId]);
 
   const pause = useCallback(async () => {
     setBusyAction(true);

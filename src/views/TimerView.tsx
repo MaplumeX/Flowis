@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import {
   BellOff,
@@ -13,7 +13,7 @@ import { DurationRuler } from "../components/DurationRuler";
 import { FinishConfirmSheet } from "../components/FinishConfirmSheet";
 import { MatterPickerDialog } from "../components/MatterPickerDialog";
 import { TagPill } from "../components/TagPill";
-import { TimerDisplay } from "../components/TimerDisplay";
+import { TimerDisplay, type TimerDisplayHandle } from "../components/TimerDisplay";
 import { hapticConfirm, hapticTap } from "../lib/haptics";
 import { INDICATOR_SPRING, SNAPPY_TAP, STAGE_SWAP_VARIANTS } from "../lib/motion";
 import {
@@ -84,6 +84,7 @@ export function TimerView({
   const [confirmFinishOpen, setConfirmFinishOpen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [revealTick, setRevealTick] = useState(0);
+  const timerDisplayRef = useRef<TimerDisplayHandle>(null);
 
   const isIdle = snapshot.phase === "idle";
   const isPaused = snapshot.phase === "paused";
@@ -355,12 +356,15 @@ export function TimerView({
 
         {/* Large Tabular Digits & Phase Badge */}
         <TimerDisplay
+          ref={timerDisplayRef}
           snapshot={snapshot}
           selectedDurationMin={selectedDurationMin}
           selectedTimerMode={selectedTimerMode}
           loading={loading}
           immersive={immersiveActive}
           controlsVisible={showControls}
+          disabled={busyAction}
+          onChangeDuration={onChangeDuration}
         />
 
         {/* Horizontal Precision Dial (glides out cleanly once focus starts or in count-up mode) */}
@@ -463,6 +467,7 @@ export function TimerView({
                 disabled={busyAction}
                 whileTap={SNAPPY_TAP}
                 onClick={() => {
+                  timerDisplayRef.current?.commitPendingEdit();
                   hapticConfirm();
                   void onStart();
                 }}
