@@ -8,9 +8,11 @@ use tauri_plugin_focus_service::{
 
 use crate::db::Database;
 use crate::models::{
-    AppSettings, FinishResult, FocusSession, HistoryPayload, HistoryQuery, StatsPayload,
-    StatsQuery, Tag, TimerPhase, TimerSnapshot, UpdateSessionInput,
+    AccountState, AppSettings, AuthActionResult, AuthDeviceSession, FinishResult, FocusSession,
+    HistoryPayload, HistoryQuery, LoginAccountInput, RegisterAccountInput, ServerInfo,
+    StatsPayload, StatsQuery, SyncResult, Tag, TimerPhase, TimerSnapshot, UpdateSessionInput,
 };
+use crate::sync::SyncManager;
 use crate::timer::{now_epoch_ms, FocusEngine};
 
 fn err_str(e: impl std::fmt::Display) -> String {
@@ -211,7 +213,7 @@ pub fn reorder_tags(db: State<'_, Database>, ids: Vec<String>) -> Result<Vec<Tag
 
 #[tauri::command]
 pub fn delete_tag(db: State<'_, Database>, id: String) -> Result<(), String> {
-    db.delete_tag(&id).map_err(err_str)
+    db.delete_tag(&id, now_epoch_ms()).map_err(err_str)
 }
 
 #[tauri::command]
@@ -261,7 +263,8 @@ pub fn restore_session(
 
 #[tauri::command]
 pub fn delete_session(db: State<'_, Database>, session_id: String) -> Result<(), String> {
-    db.delete_session(&session_id).map_err(err_str)
+    db.delete_session(&session_id, now_epoch_ms())
+        .map_err(err_str)
 }
 
 #[tauri::command]
@@ -397,5 +400,100 @@ pub fn open_unknown_sources_settings<R: Runtime>(app: AppHandle<R>) -> Result<()
 pub fn open_external_url<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
     app.focus_service()
         .open_external_url(ExternalUrlPayload { url })
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn get_account_state(
+    db: State<'_, Database>,
+    sync: State<'_, SyncManager>,
+) -> Result<AccountState, String> {
+    sync.build_account_state(&db).map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn probe_sync_server(
+    sync: State<'_, SyncManager>,
+    server_url: String,
+    allow_insecure_http: bool,
+) -> Result<ServerInfo, String> {
+    sync.probe_server(&server_url, allow_insecure_http)
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn register_account(
+    db: State<'_, Database>,
+    sync: State<'_, SyncManager>,
+    input: RegisterAccountInput,
+) -> Result<AuthActionResult, String> {
+    sync.register(&db, input).await.map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn login_account(
+    db: State<'_, Database>,
+    sync: State<'_, SyncManager>,
+    input: LoginAccountInput,
+) -> Result<AuthActionResult, String> {
+    sync.login(&db, input).await.map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn sync_now(
+    db: State<'_, Database>,
+    sync: State<'_, SyncManager>,
+) -> Result<SyncResult, String> {
+    sync.sync_now(&db).await.map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn logout_account(
+    db: State<'_, Database>,
+    sync: State<'_, SyncManager>,
+    clear_local_data: bool,
+) -> Result<AccountState, String> {
+    sync.logout(&db, clear_local_data).await.map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn change_account_password(
+    db: State<'_, Database>,
+    sync: State<'_, SyncManager>,
+    current_password: String,
+    new_password: String,
+) -> Result<(), String> {
+    sync.change_password(&db, &current_password, &new_password)
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn list_account_sessions(
+    db: State<'_, Database>,
+    sync: State<'_, SyncManager>,
+) -> Result<Vec<AuthDeviceSession>, String> {
+    sync.list_sessions(&db).await.map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn revoke_account_session(
+    db: State<'_, Database>,
+    sync: State<'_, SyncManager>,
+    session_id: String,
+) -> Result<(), String> {
+    sync.revoke_session(&db, &session_id).await.map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn delete_account(
+    db: State<'_, Database>,
+    sync: State<'_, SyncManager>,
+    password: String,
+    clear_local_data: bool,
+) -> Result<AccountState, String> {
+    sync.delete_account(&db, &password, clear_local_data)
+        .await
         .map_err(err_str)
 }

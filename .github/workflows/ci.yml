@@ -53,7 +53,9 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "src-tauri -> target"
+          workspaces: |
+            src-tauri -> target
+            server -> target
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile

@@ -16,7 +16,8 @@ export type AppRoute =
   | "history"
   | "stats"
   | "settings"
-  | "about";
+  | "about"
+  | "account";
 
 interface TopBarProps {
   view: AppRoute;
@@ -55,7 +56,9 @@ export function TopBar({
             ? "事项管理"
             : view === "about"
               ? "关于"
-              : "设置";
+              : view === "account"
+                ? "账号与同步"
+                : "设置";
     return (
       <header className="relative z-20 flex h-12 shrink-0 items-center justify-between bg-surface px-5">
         <div className="flex items-center gap-1">

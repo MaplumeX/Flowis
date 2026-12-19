@@ -1,0 +1,40 @@
+[package]
+name = "flowis-server"
+version = "0.1.0"
+edition = "2021"
+description = "Self-hosted account and bidirectional sync server for Flowis"
+
+[lib]
+name = "flowis_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "flowis-server"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "io-util"] }
+rusqlite = { version = "0.34", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+argon2 = "0.5"
+jsonwebtoken = "9"
+sha2 = "0.10"
+rand = "0.8"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+thiserror = "2"
+tower-http = { version = "0.6", features = ["limit", "trace"] }
+subtle = "2"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

@@ -174,6 +174,30 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     }
   }, [previewState]);
 
+  // Silent refresh after background sync pull avoids flashing full-screen loading skeletons.
+  // See ADR 2026-12-19-self-hosted-account-and-sync.
+  const refreshLocalData = useCallback(async () => {
+    if (previewState === "loading" || previewState === "error") return;
+    try {
+      const [loadedSettings, loadedTags, loadedSnap] = await Promise.all([
+        bridgeRef.current.getSettings(),
+        bridgeRef.current.listTags(),
+        bridgeRef.current.getTimerSnapshot(),
+      ]);
+      setSettings(loadedSettings);
+      settingsRef.current = loadedSettings;
+      setTags(loadedTags);
+      setSnapshot(loadedSnap);
+      if (loadedSnap.phase === "idle") {
+        selectedDurationMinRef.current = loadedSettings.lastDurationMin;
+        setSelectedDurationMinState(loadedSettings.lastDurationMin);
+        setSelectedTimerModeState(loadedSettings.lastTimerMode);
+      }
+    } catch {
+      // Non-fatal background refresh failure; next manual reload or tick recovers.
+    }
+  }, [previewState]);
+
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
@@ -480,6 +504,7 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     busyAction,
     postFinish,
     reload: loadAll,
+    refreshLocalData,
     start,
     pause,
     resume,

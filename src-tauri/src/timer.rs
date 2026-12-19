@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(rebound.tag_name.as_deref(), Some("写作"));
 
         // Delete tag -> session remains with tag_id = None
-        db.delete_tag(&tag.id).unwrap();
+        db.delete_tag(&tag.id, T0 + 1_000_000).unwrap();
         let history = db
             .get_history(&crate::models::HistoryQuery {
                 today_start_ms: T0 - 1000,
