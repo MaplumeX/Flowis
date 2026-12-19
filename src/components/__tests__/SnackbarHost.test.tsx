@@ -22,6 +22,7 @@ function makeSession(overrides: Partial<FocusSession> = {}): FocusSession {
     overtimeSec: 0,
     pausedSec: 0,
     status: "completed",
+    note: null,
     ...overrides,
   };
 }
@@ -49,30 +50,76 @@ describe("SnackbarHost", () => {
     vi.useRealTimers();
   });
 
-  it("prioritizes error > postFinish > update and suppresses update on about route", () => {
+  it("prioritizes error > session_deleted > postFinish > update and suppresses update on about route", () => {
     const all = makeCandidates({
       error: "暂时无法读取本地数据",
+      deletedSession: makeSession({ id: "del-1" }),
+      onUndoDeleteSession: vi.fn(),
+      onDismissDeleteUndo: vi.fn(),
       postFinish: { session: makeSession(), discardedShort: false },
       updateVersion: "0.2.0",
     });
     expect(resolveActiveSnackbar(all)?.kind).toBe("error");
 
     expect(resolveActiveSnackbar({ ...all, error: null })?.kind).toBe(
-      "post_finish"
+      "session_deleted"
     );
 
     expect(
-      resolveActiveSnackbar({ ...all, error: null, postFinish: null })?.kind
+      resolveActiveSnackbar({ ...all, error: null, deletedSession: null })?.kind
+    ).toBe("post_finish");
+
+    expect(
+      resolveActiveSnackbar({
+        ...all,
+        error: null,
+        deletedSession: null,
+        postFinish: null,
+      })?.kind
     ).toBe("update");
 
     expect(
       resolveActiveSnackbar({
         ...all,
         error: null,
+        deletedSession: null,
         postFinish: null,
         suppressUpdate: true,
       })
     ).toBeNull();
+  });
+
+  it("auto-dismisses session_deleted after 6s and triggers undo action", () => {
+    vi.useFakeTimers();
+    const onUndo = vi.fn();
+    const onDismiss = vi.fn();
+
+    render(
+      <SnackbarHost
+        bottomOffset="16px"
+        item={{
+          kind: "session_deleted",
+          id: "session-deleted-1",
+          session: makeSession({ actualFocusSec: 1500 }),
+          onUndo,
+          onDismiss,
+        }}
+      />
+    );
+
+    expect(screen.getByText(/已删除 25m 专注记录/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    expect(onUndo).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      vi.advanceTimersByTime(SNACKBAR_ACTION_DURATION_MS - 100);
+    });
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
   it("auto-dismisses discarded_short after 3.5s without close button", () => {

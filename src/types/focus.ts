@@ -23,6 +23,31 @@ export interface FocusSession {
   overtimeSec: number;
   pausedSec: number;
   status: SessionStatus;
+  note: string | null;
+}
+
+export type SessionStatusFilter = "all" | SessionStatus;
+export type HistoryDatePreset = "all" | "today" | "last_7d" | "last_30d" | "month";
+
+export interface HistoryQuery {
+  tagId: string | null;
+  statusFilter?: SessionStatusFilter;
+  rangeStartMs?: number | null;
+  rangeEndMs?: number | null;
+  search?: string | null;
+  todayStartMs: number;
+  weekStartMs: number;
+  cursorStartedAtMs?: number | null;
+  cursorId?: string | null;
+  limit?: number;
+}
+
+export interface UpdateSessionInput {
+  sessionId: string;
+  tagId: string | null;
+  note: string | null;
+  newStartedAtMs?: number | null;
+  newDurationMin?: number | null;
 }
 
 export type ThemeMode = "system" | "light" | "dark";
@@ -34,6 +59,8 @@ export const MAX_GRACE_SEC = 3600;
 export const MIN_DURATION_MIN = 1;
 export const MAX_DURATION_MIN = 120;
 export const MAX_QUICK_DURATIONS = 6;
+export const MAX_NOTE_LENGTH = 200;
+export const HISTORY_PAGE_SIZE = 50;
 export const DEFAULT_QUICK_DURATIONS_MIN: readonly number[] = [15, 25, 45, 60];
 
 // Keeps quick anchors valid for the 1-120m ruler and prevents duplicate keys/layoutId collisions.
@@ -119,6 +146,8 @@ export interface HistoryPayload {
   summary: HistorySummary;
   sessions: FocusSession[];
   usedTagIds: string[];
+  hasMore: boolean;
+  totalCount: number;
 }
 
 export type StatsPeriod = "week" | "month" | "year";

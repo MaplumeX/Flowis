@@ -51,6 +51,7 @@ pub struct FocusSession {
     pub overtime_sec: u64,
     pub paused_sec: u64,
     pub status: SessionStatus,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -207,12 +208,39 @@ pub struct HistorySummary {
     pub week_sessions: u64,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryQuery {
+    pub tag_id: Option<String>,
+    pub status_filter: Option<String>,
+    pub range_start_ms: Option<i64>,
+    pub range_end_ms: Option<i64>,
+    pub search: Option<String>,
+    pub today_start_ms: i64,
+    pub week_start_ms: i64,
+    pub cursor_started_at_ms: Option<i64>,
+    pub cursor_id: Option<String>,
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSessionInput {
+    pub session_id: String,
+    pub tag_id: Option<String>,
+    pub note: Option<String>,
+    pub new_started_at_ms: Option<i64>,
+    pub new_duration_min: Option<u32>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryPayload {
     pub summary: HistorySummary,
     pub sessions: Vec<FocusSession>,
     pub used_tag_ids: Vec<String>,
+    pub has_more: bool,
+    pub total_count: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

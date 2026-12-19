@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, type PanInfo } from "motion/react";
-import { AlertCircle, Bookmark, CheckCircle2, Info, X } from "lucide-react";
+import { AlertCircle, Bookmark, CheckCircle2, Info, Trash2, Undo2, X } from "lucide-react";
 import { formatCompactDuration } from "../lib/format";
 import { hapticTap } from "../lib/haptics";
 import { SNAPPY_TAP, TOAST_VARIANTS } from "../lib/motion";
@@ -31,6 +31,13 @@ export type SnackbarItem =
       onDismiss: () => void;
     }
   | {
+      kind: "session_deleted";
+      id: string;
+      session: FocusSession;
+      onUndo: () => void;
+      onDismiss: () => void;
+    }
+  | {
       kind: "update";
       id: string;
       version: string;
@@ -41,7 +48,11 @@ export type SnackbarItem =
 
 export interface SnackbarCandidates {
   error: string | null;
+  errorActionLabel?: string;
   onReloadError: () => void;
+  deletedSession?: FocusSession | null;
+  onUndoDeleteSession?: () => void;
+  onDismissDeleteUndo?: () => void;
   postFinish: {
     session: FocusSession | null;
     discardedShort: boolean;
@@ -55,11 +66,16 @@ export interface SnackbarCandidates {
   onDismissUpdate: () => void;
 }
 
-// Single-slot priority arbitration: persistent error > post-finish feedback > update notice.
-// See ADR 2026-12-19-floating-snackbar-host.
+// Single-slot priority arbitration: persistent error > delete undo > post-finish feedback > update notice.
+// Delete undo outranks post-finish because reversing an explicit delete is immediately time-sensitive.
+// See ADR 2026-12-19-floating-snackbar-host and ADR 2026-12-19-focus-record-management.
 export function resolveActiveSnackbar({
   error,
+  errorActionLabel = "重新加载",
   onReloadError,
+  deletedSession,
+  onUndoDeleteSession,
+  onDismissDeleteUndo,
   postFinish,
   onAssignPostFinishTag,
   onDismissPostFinish,
@@ -74,8 +90,18 @@ export function resolveActiveSnackbar({
       kind: "error",
       id: `error-${error}`,
       message: error,
-      actionLabel: "重新加载",
+      actionLabel: errorActionLabel,
       onAction: onReloadError,
+    };
+  }
+
+  if (deletedSession && onUndoDeleteSession && onDismissDeleteUndo) {
+    return {
+      kind: "session_deleted",
+      id: `session-deleted-${deletedSession.id}`,
+      session: deletedSession,
+      onUndo: onUndoDeleteSession,
+      onDismiss: onDismissDeleteUndo,
     };
   }
 
@@ -117,6 +143,7 @@ function getAutoDismissMs(item: SnackbarItem): number | null {
       return null;
     case "discarded_short":
       return SNACKBAR_SHORT_DURATION_MS;
+    case "session_deleted":
     case "post_finish":
     case "update":
       return SNACKBAR_ACTION_DURATION_MS;
@@ -128,6 +155,7 @@ function getTimeoutHandler(item: SnackbarItem): (() => void) | null {
     case "error":
       return null;
     case "discarded_short":
+    case "session_deleted":
     case "post_finish":
       return item.onDismiss;
     case "update":
@@ -325,6 +353,48 @@ export function SnackbarHost({
             <span className="truncate font-medium leading-snug text-snackbar-fg">
               不足 1 分钟，已直接放弃未记入记录
             </span>
+          </motion.div>
+        ) : item?.kind === "session_deleted" ? (
+          <motion.div
+            key={item.id}
+            variants={TOAST_VARIANTS}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            drag
+            dragDirectionLock
+            dragConstraints={{ top: 0, bottom: 80, left: -160, right: 160 }}
+            dragElastic={{ top: 0.08, bottom: 0.4, left: 0.4, right: 0.4 }}
+            dragSnapToOrigin
+            onDragEnd={(e, info) => handleDragEnd(item.onDismiss, e, info)}
+            {...pauseProps}
+            role="status"
+            aria-live="polite"
+            data-snackbar-kind="session_deleted"
+            className="snackbar-panel pointer-events-auto flex min-h-[52px] w-full max-w-[440px] items-center justify-between gap-2 py-1.5 pl-4 pr-1.5 text-sm"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5">
+              <Trash2
+                className="h-4 w-4 shrink-0 text-snackbar-muted"
+                strokeWidth={1.9}
+                aria-hidden="true"
+              />
+              <span className="truncate font-medium leading-snug text-snackbar-fg">
+                已删除 {formatCompactDuration(item.session.actualFocusSec)} 专注记录
+              </span>
+            </div>
+            <motion.button
+              type="button"
+              whileTap={SNAPPY_TAP}
+              onClick={() => {
+                hapticTap();
+                item.onUndo();
+              }}
+              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-snackbar-success transition-colors duration-150 snackbar-action ${focusRingClass}`}
+            >
+              <Undo2 className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+              <span>撤销</span>
+            </motion.button>
           </motion.div>
         ) : item?.kind === "post_finish" ? (
           <motion.div

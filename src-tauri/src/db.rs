@@ -2,14 +2,15 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Mutex;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use thiserror::Error;
 use uuid::Uuid;
 
 use crate::models::{
-    ActiveSessionRecord, AppSettings, CueMode, FocusSession, HistoryPayload, HistorySummary,
-    HourlyBucket, SessionStatus, StatsPayload, StatsQuery, StatusBreakdown, StreakSummary, Tag,
-    TagStatItem, ThemeMode, TrendBucket,
+    ActiveSessionRecord, AppSettings, CueMode, FocusSession, HistoryPayload, HistoryQuery,
+    HistorySummary, HourlyBucket, SessionStatus, StatsPayload, StatsQuery, StatusBreakdown,
+    StreakSummary, Tag, TagStatItem, ThemeMode, TrendBucket, UpdateSessionInput,
 };
 
 #[derive(Debug, Error)]
@@ -33,6 +34,39 @@ pub const MAX_GRACE_SEC: u64 = 3600;
 pub const MIN_DURATION_MIN: u32 = 1;
 pub const MAX_DURATION_MIN: u32 = 120;
 pub const MAX_QUICK_DURATIONS: usize = 6;
+pub const MAX_NOTE_LENGTH: usize = 200;
+pub const HISTORY_PAGE_SIZE: usize = 50;
+pub const MAX_HISTORY_PAGE_SIZE: usize = 200;
+
+fn normalize_note(raw: Option<&str>) -> Result<Option<String>, DbError> {
+    let Some(s) = raw else {
+        return Ok(None);
+    };
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_NOTE_LENGTH {
+        return Err(DbError::Invalid(format!(
+            "备注不能超过 {MAX_NOTE_LENGTH} 个字符"
+        )));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+fn escape_like_pattern(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 4);
+    for ch in raw.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
 
 // Keeps quick anchors valid for the 1-120m ruler and prevents duplicate keys/layoutId collisions.
 // See ADR 2026-12-19-configurable-quick-durations.
@@ -102,7 +136,8 @@ impl Database {
                 actual_focus_sec INTEGER NOT NULL,
                 overtime_sec INTEGER NOT NULL,
                 paused_sec INTEGER NOT NULL,
-                status TEXT NOT NULL
+                status TEXT NOT NULL,
+                note TEXT NULL
             );
 
             CREATE INDEX IF NOT EXISTS idx_focus_sessions_started
@@ -133,6 +168,22 @@ impl Database {
         // Additive columns preserve existing local tags/sessions across upgrades without table rebuilds.
         // See ADR 2026-12-18-matter-management-and-dialog-redesign.
         Self::migrate_tags_columns(&conn)?;
+        // Keeps rollback safe because older queries select explicit columns and ignore nullable note.
+        // See ADR 2026-12-19-focus-record-management.
+        Self::migrate_focus_sessions_columns(&conn)?;
+        Ok(())
+    }
+
+    fn migrate_focus_sessions_columns(conn: &Connection) -> Result<(), DbError> {
+        let mut stmt = conn.prepare("PRAGMA table_info(focus_sessions)")?;
+        let col_names: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        if !col_names.iter().any(|c| c == "note") {
+            conn.execute("ALTER TABLE focus_sessions ADD COLUMN note TEXT NULL", [])?;
+        }
         Ok(())
     }
 
@@ -520,13 +571,63 @@ impl Database {
         Ok(())
     }
 
+    fn check_interval_overlap(
+        tx: &rusqlite::Transaction<'_>,
+        started_at_ms: i64,
+        ended_at_ms: i64,
+        exclude_id: Option<&str>,
+    ) -> Result<(), DbError> {
+        // Strict open-interval overlap check prevents double-counted totals while allowing
+        // back-to-back sessions at exact boundaries. See ADR 2026-12-19-manual-session-backfill.
+        let overlaps_history: bool = if let Some(excluded) = exclude_id {
+            tx.query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM focus_sessions
+                    WHERE id != ?3 AND started_at_ms < ?2 AND ended_at_ms > ?1
+                )",
+                params![started_at_ms, ended_at_ms, excluded],
+                |r| r.get(0),
+            )?
+        } else {
+            tx.query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM focus_sessions
+                    WHERE started_at_ms < ?2 AND ended_at_ms > ?1
+                )",
+                params![started_at_ms, ended_at_ms],
+                |r| r.get(0),
+            )?
+        };
+        if overlaps_history {
+            return Err(DbError::Invalid(
+                "该时间段与已有专注记录重叠，请调整开始时间或时长".to_string(),
+            ));
+        }
+
+        let overlaps_active: bool = tx.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM active_session
+                WHERE id = 1 AND started_at_ms < ?1
+            )",
+            params![ended_at_ms],
+            |r| r.get(0),
+        )?;
+        if overlaps_active {
+            return Err(DbError::Invalid(
+                "该时间段与当前进行中的专注重叠，请调整开始时间或时长".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn insert_session(&self, session: &FocusSession) -> Result<FocusSession, DbError> {
+        let note = normalize_note(session.note.as_deref())?;
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         conn.execute(
             "INSERT INTO focus_sessions
                 (id, tag_id, started_at_ms, ended_at_ms, planned_sec,
-                 actual_focus_sec, overtime_sec, paused_sec, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 actual_focus_sec, overtime_sec, paused_sec, status, note)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 session.id,
                 session.tag_id,
@@ -537,6 +638,7 @@ impl Database {
                 session.overtime_sec as i64,
                 session.paused_sec as i64,
                 session.status.as_str(),
+                note,
             ],
         )?;
         drop(conn);
@@ -549,6 +651,7 @@ impl Database {
         started_at_ms: i64,
         duration_min: u32,
         tag_id: Option<&str>,
+        note: Option<&str>,
         now_ms: i64,
     ) -> Result<FocusSession, DbError> {
         if !(MIN_DURATION_MIN..=MAX_DURATION_MIN).contains(&duration_min) {
@@ -559,6 +662,7 @@ impl Database {
         if started_at_ms <= 0 {
             return Err(DbError::Invalid("开始时间无效".to_string()));
         }
+        let normalized_note = normalize_note(note)?;
         let duration_ms = i64::from(duration_min) * 60_000;
         let ended_at_ms = started_at_ms
             .checked_add(duration_ms)
@@ -581,43 +685,15 @@ impl Database {
             }
         }
 
-        // Strict open-interval overlap check prevents double-counted totals while allowing
-        // back-to-back sessions at exact boundaries. See ADR 2026-12-19-manual-session-backfill.
-        let overlaps_history: bool = tx.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM focus_sessions
-                WHERE started_at_ms < ?2 AND ended_at_ms > ?1
-            )",
-            params![started_at_ms, ended_at_ms],
-            |r| r.get(0),
-        )?;
-        if overlaps_history {
-            return Err(DbError::Invalid(
-                "该时间段与已有专注记录重叠，请调整开始时间或时长".to_string(),
-            ));
-        }
-
-        let overlaps_active: bool = tx.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM active_session
-                WHERE id = 1 AND started_at_ms < ?1
-            )",
-            params![ended_at_ms],
-            |r| r.get(0),
-        )?;
-        if overlaps_active {
-            return Err(DbError::Invalid(
-                "该时间段与当前进行中的专注重叠，请调整开始时间或时长".to_string(),
-            ));
-        }
+        Self::check_interval_overlap(&tx, started_at_ms, ended_at_ms, None)?;
 
         let planned_sec = u64::from(duration_min) * 60;
         let id = Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO focus_sessions
                 (id, tag_id, started_at_ms, ended_at_ms, planned_sec,
-                 actual_focus_sec, overtime_sec, paused_sec, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7)",
+                 actual_focus_sec, overtime_sec, paused_sec, status, note)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, ?8)",
             params![
                 id,
                 tag_id,
@@ -626,6 +702,7 @@ impl Database {
                 planned_sec as i64,
                 planned_sec as i64,
                 SessionStatus::Completed.as_str(),
+                normalized_note,
             ],
         )?;
         tx.commit()?;
@@ -635,12 +712,249 @@ impl Database {
             .ok_or_else(|| DbError::NotFound("会话保存失败".to_string()))
     }
 
+    pub fn update_session(
+        &self,
+        input: &UpdateSessionInput,
+        now_ms: i64,
+    ) -> Result<FocusSession, DbError> {
+        let normalized_note = normalize_note(input.note.as_deref())?;
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+
+        let existing: Option<(i64, i64, i64, i64, i64, i64, String)> = tx
+            .query_row(
+                "SELECT started_at_ms, ended_at_ms, planned_sec, actual_focus_sec,
+                        overtime_sec, paused_sec, status
+                 FROM focus_sessions
+                 WHERE id = ?1",
+                params![input.session_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((
+            old_start,
+            old_end,
+            old_planned,
+            old_actual,
+            old_overtime,
+            old_paused,
+            old_status,
+        )) = existing
+        else {
+            return Err(DbError::NotFound("专注记录不存在".to_string()));
+        };
+
+        if let Some(ref tid) = input.tag_id {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tags WHERE id = ?1)",
+                params![tid],
+                |r| r.get(0),
+            )?;
+            if !exists {
+                return Err(DbError::NotFound("事项不存在".to_string()));
+            }
+        }
+
+        // Preserve stored overtime/pause/status when duration is unchanged so note/matter/start-time
+        // edits never wipe real-timer flow data. See ADR 2026-12-19-focus-record-management.
+        let (
+            final_start,
+            final_end,
+            final_planned,
+            final_actual,
+            final_overtime,
+            final_paused,
+            final_status,
+            check_overlap,
+        ) = if let Some(new_dur) = input.new_duration_min {
+            if !(MIN_DURATION_MIN..=MAX_DURATION_MIN).contains(&new_dur) {
+                return Err(DbError::Invalid(format!(
+                    "时长需在 {MIN_DURATION_MIN}–{MAX_DURATION_MIN} 分钟之间"
+                )));
+            }
+            let start = input.new_started_at_ms.unwrap_or(old_start);
+            if start <= 0 {
+                return Err(DbError::Invalid("开始时间无效".to_string()));
+            }
+            let dur_ms = i64::from(new_dur) * 60_000;
+            let end = start
+                .checked_add(dur_ms)
+                .ok_or_else(|| DbError::Invalid("时间范围无效".to_string()))?;
+            if end > now_ms {
+                return Err(DbError::Invalid("结束时间不能晚于当前时间".to_string()));
+            }
+            let sec = i64::from(new_dur) * 60;
+            (
+                start,
+                end,
+                sec,
+                sec,
+                0i64,
+                0i64,
+                SessionStatus::Completed.as_str().to_string(),
+                true,
+            )
+        } else if let Some(new_start) = input.new_started_at_ms {
+            if new_start <= 0 {
+                return Err(DbError::Invalid("开始时间无效".to_string()));
+            }
+            let delta = new_start
+                .checked_sub(old_start)
+                .ok_or_else(|| DbError::Invalid("时间范围无效".to_string()))?;
+            let end = old_end
+                .checked_add(delta)
+                .ok_or_else(|| DbError::Invalid("时间范围无效".to_string()))?;
+            if end > now_ms {
+                return Err(DbError::Invalid("结束时间不能晚于当前时间".to_string()));
+            }
+            let changed = new_start != old_start;
+            (
+                new_start,
+                end,
+                old_planned,
+                old_actual,
+                old_overtime,
+                old_paused,
+                old_status,
+                changed,
+            )
+        } else {
+            (
+                old_start,
+                old_end,
+                old_planned,
+                old_actual,
+                old_overtime,
+                old_paused,
+                old_status,
+                false,
+            )
+        };
+
+        if check_overlap {
+            Self::check_interval_overlap(&tx, final_start, final_end, Some(&input.session_id))?;
+        }
+
+        tx.execute(
+            "UPDATE focus_sessions
+             SET tag_id = ?1,
+                 started_at_ms = ?2,
+                 ended_at_ms = ?3,
+                 planned_sec = ?4,
+                 actual_focus_sec = ?5,
+                 overtime_sec = ?6,
+                 paused_sec = ?7,
+                 status = ?8,
+                 note = ?9
+             WHERE id = ?10",
+            params![
+                input.tag_id,
+                final_start,
+                final_end,
+                final_planned,
+                final_actual,
+                final_overtime,
+                final_paused,
+                final_status,
+                normalized_note,
+                input.session_id,
+            ],
+        )?;
+        tx.commit()?;
+        drop(conn);
+
+        self.get_session_by_id(&input.session_id)?
+            .ok_or_else(|| DbError::NotFound("专注记录不存在".to_string()))
+    }
+
+    pub fn restore_session(
+        &self,
+        session: &FocusSession,
+        now_ms: i64,
+    ) -> Result<FocusSession, DbError> {
+        if session.id.trim().is_empty() {
+            return Err(DbError::Invalid("专注记录 ID 无效".to_string()));
+        }
+        if session.started_at_ms <= 0 || session.ended_at_ms <= session.started_at_ms {
+            return Err(DbError::Invalid("时间范围无效".to_string()));
+        }
+        if session.ended_at_ms > now_ms {
+            return Err(DbError::Invalid("结束时间不能晚于当前时间".to_string()));
+        }
+        let normalized_note = normalize_note(session.note.as_deref())?;
+
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM focus_sessions WHERE id = ?1)",
+            params![session.id],
+            |r| r.get(0),
+        )?;
+        if exists {
+            return Err(DbError::Invalid("该专注记录已存在".to_string()));
+        }
+
+        // Enforce overlap checks on undo so backfilling an overlapping slot during the 6s window
+        // cannot double-count totals. See ADR 2026-12-19-focus-record-management.
+        Self::check_interval_overlap(&tx, session.started_at_ms, session.ended_at_ms, None)?;
+
+        let safe_tag_id = if let Some(ref tid) = session.tag_id {
+            let tag_exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tags WHERE id = ?1)",
+                params![tid],
+                |r| r.get(0),
+            )?;
+            if tag_exists {
+                Some(tid.as_str())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        tx.execute(
+            "INSERT INTO focus_sessions
+                (id, tag_id, started_at_ms, ended_at_ms, planned_sec,
+                 actual_focus_sec, overtime_sec, paused_sec, status, note)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                session.id,
+                safe_tag_id,
+                session.started_at_ms,
+                session.ended_at_ms,
+                session.planned_sec as i64,
+                session.actual_focus_sec as i64,
+                session.overtime_sec as i64,
+                session.paused_sec as i64,
+                session.status.as_str(),
+                normalized_note,
+            ],
+        )?;
+        tx.commit()?;
+        drop(conn);
+
+        self.get_session_by_id(&session.id)?
+            .ok_or_else(|| DbError::NotFound("恢复专注记录失败".to_string()))
+    }
+
     pub fn get_session_by_id(&self, id: &str) -> Result<Option<FocusSession>, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let session = conn
             .query_row(
                 "SELECT s.id, s.tag_id, t.name, t.color_key, s.started_at_ms, s.ended_at_ms,
-                        s.planned_sec, s.actual_focus_sec, s.overtime_sec, s.paused_sec, s.status
+                        s.planned_sec, s.actual_focus_sec, s.overtime_sec, s.paused_sec, s.status, s.note
                  FROM focus_sessions s
                  LEFT JOIN tags t ON s.tag_id = t.id
                  WHERE s.id = ?1",
@@ -691,12 +1005,7 @@ impl Database {
         Ok(())
     }
 
-    pub fn get_history(
-        &self,
-        tag_id: Option<&str>,
-        today_start_ms: i64,
-        week_start_ms: i64,
-    ) -> Result<HistoryPayload, DbError> {
+    pub fn get_history(&self, query: &HistoryQuery) -> Result<HistoryPayload, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
 
         let (today_focus, today_overtime, today_count): (i64, i64, i64) = conn.query_row(
@@ -705,7 +1014,7 @@ impl Database {
                     COUNT(*)
              FROM focus_sessions
              WHERE started_at_ms >= ?1",
-            params![today_start_ms],
+            params![query.today_start_ms],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
 
@@ -715,7 +1024,7 @@ impl Database {
                     COUNT(*)
              FROM focus_sessions
              WHERE started_at_ms >= ?1",
-            params![week_start_ms],
+            params![query.week_start_ms],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
 
@@ -728,52 +1037,108 @@ impl Database {
             week_sessions: week_count.max(0) as u64,
         };
 
-        let mut sessions = Vec::new();
-        if let Some(tid) = tag_id {
+        let mut base_clauses: Vec<String> = Vec::new();
+        let mut base_params: Vec<SqlValue> = Vec::new();
+
+        if let Some(ref tid) = query.tag_id {
             if tid == "__untagged__" {
-                let mut stmt = conn.prepare(
-                    "SELECT s.id, s.tag_id, t.name, t.color_key, s.started_at_ms, s.ended_at_ms,
-                            s.planned_sec, s.actual_focus_sec, s.overtime_sec, s.paused_sec, s.status
-                     FROM focus_sessions s
-                     LEFT JOIN tags t ON s.tag_id = t.id
-                     WHERE s.tag_id IS NULL
-                     ORDER BY s.started_at_ms DESC
-                     LIMIT 200",
-                )?;
-                let rows = stmt.query_map([], Self::map_session_row)?;
-                for row in rows {
-                    sessions.push(row?);
-                }
+                base_clauses.push("s.tag_id IS NULL".to_string());
             } else {
-                let mut stmt = conn.prepare(
-                    "SELECT s.id, s.tag_id, t.name, t.color_key, s.started_at_ms, s.ended_at_ms,
-                            s.planned_sec, s.actual_focus_sec, s.overtime_sec, s.paused_sec, s.status
-                     FROM focus_sessions s
-                     LEFT JOIN tags t ON s.tag_id = t.id
-                     WHERE s.tag_id = ?1
-                     ORDER BY s.started_at_ms DESC
-                     LIMIT 200",
-                )?;
-                let rows = stmt.query_map(params![tid], Self::map_session_row)?;
-                for row in rows {
-                    sessions.push(row?);
-                }
-            }
-        } else {
-            let mut stmt = conn.prepare(
-                "SELECT s.id, s.tag_id, t.name, t.color_key, s.started_at_ms, s.ended_at_ms,
-                        s.planned_sec, s.actual_focus_sec, s.overtime_sec, s.paused_sec, s.status
-                 FROM focus_sessions s
-                 LEFT JOIN tags t ON s.tag_id = t.id
-                 ORDER BY s.started_at_ms DESC
-                 LIMIT 200",
-            )?;
-            let rows = stmt.query_map([], Self::map_session_row)?;
-            for row in rows {
-                sessions.push(row?);
+                base_clauses.push("s.tag_id = ?".to_string());
+                base_params.push(SqlValue::Text(tid.clone()));
             }
         }
 
+        if let Some(ref status_filter) = query.status_filter {
+            match status_filter.as_str() {
+                "completed" | "overtime" | "early_ended" => {
+                    base_clauses.push("s.status = ?".to_string());
+                    base_params.push(SqlValue::Text(status_filter.clone()));
+                }
+                _ => {}
+            }
+        }
+
+        if let Some(range_start) = query.range_start_ms {
+            base_clauses.push("s.started_at_ms >= ?".to_string());
+            base_params.push(SqlValue::Integer(range_start));
+        }
+
+        if let Some(range_end) = query.range_end_ms {
+            base_clauses.push("s.started_at_ms < ?".to_string());
+            base_params.push(SqlValue::Integer(range_end));
+        }
+
+        if let Some(ref raw_search) = query.search {
+            let trimmed = raw_search.trim();
+            if !trimmed.is_empty() {
+                let pattern = format!("%{}%", escape_like_pattern(&trimmed.to_lowercase()));
+                base_clauses.push("LOWER(COALESCE(s.note, '')) LIKE ? ESCAPE '\\'".to_string());
+                base_params.push(SqlValue::Text(pattern));
+            }
+        }
+
+        let base_where = if base_clauses.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", base_clauses.join(" AND "))
+        };
+
+        let count_sql = format!("SELECT COUNT(*) FROM focus_sessions s {base_where}");
+        let total_count_i64: i64 =
+            conn.query_row(&count_sql, params_from_iter(base_params.iter()), |row| {
+                row.get(0)
+            })?;
+        let total_count = total_count_i64.max(0) as u64;
+
+        let mut list_clauses = base_clauses;
+        let mut list_params = base_params;
+
+        if let (Some(cursor_ts), Some(ref cursor_id)) =
+            (query.cursor_started_at_ms, &query.cursor_id)
+        {
+            list_clauses
+                .push("(s.started_at_ms < ? OR (s.started_at_ms = ? AND s.id < ?))".to_string());
+            list_params.push(SqlValue::Integer(cursor_ts));
+            list_params.push(SqlValue::Integer(cursor_ts));
+            list_params.push(SqlValue::Text(cursor_id.clone()));
+        }
+
+        let page_limit = query
+            .limit
+            .map(|l| (l as usize).clamp(1, MAX_HISTORY_PAGE_SIZE))
+            .unwrap_or(HISTORY_PAGE_SIZE);
+        let fetch_limit = page_limit + 1;
+        list_params.push(SqlValue::Integer(fetch_limit as i64));
+
+        let list_where = if list_clauses.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", list_clauses.join(" AND "))
+        };
+
+        let list_sql = format!(
+            "SELECT s.id, s.tag_id, t.name, t.color_key, s.started_at_ms, s.ended_at_ms,
+                    s.planned_sec, s.actual_focus_sec, s.overtime_sec, s.paused_sec, s.status, s.note
+             FROM focus_sessions s
+             LEFT JOIN tags t ON s.tag_id = t.id
+             {list_where}
+             ORDER BY s.started_at_ms DESC, s.id DESC
+             LIMIT ?"
+        );
+
+        let mut stmt = conn.prepare(&list_sql)?;
+        let rows = stmt.query_map(params_from_iter(list_params.iter()), Self::map_session_row)?;
+        let mut sessions = Vec::new();
+        for row in rows {
+            sessions.push(row?);
+        }
+        let has_more = sessions.len() > page_limit;
+        if has_more {
+            sessions.truncate(page_limit);
+        }
+
+        // Keep used_tag_ids global so archived matters remain filterable across pages.
         let mut used_stmt =
             conn.prepare("SELECT DISTINCT tag_id FROM focus_sessions WHERE tag_id IS NOT NULL")?;
         let used_tag_ids: Vec<String> = used_stmt
@@ -784,6 +1149,8 @@ impl Database {
             summary,
             sessions,
             used_tag_ids,
+            has_more,
+            total_count,
         })
     }
 
@@ -1011,6 +1378,7 @@ impl Database {
             overtime_sec: row.get::<_, i64>(8)?.max(0) as u64,
             paused_sec: row.get::<_, i64>(9)?.max(0) as u64,
             status: SessionStatus::from_db(&status_str),
+            note: row.get(11)?,
         })
     }
 }
@@ -1042,6 +1410,7 @@ mod tests {
             overtime_sec,
             paused_sec: 0,
             status,
+            note: None,
         }
     }
 
@@ -1281,7 +1650,13 @@ mod tests {
 
         // First session ending exactly at now_ms is allowed.
         let s1 = db
-            .create_manual_session(base + 30 * 60_000, 30, Some(&tag.id), now)
+            .create_manual_session(
+                base + 30 * 60_000,
+                30,
+                Some(&tag.id),
+                Some("  读完第三章  "),
+                now,
+            )
             .unwrap();
         assert_eq!(s1.status, SessionStatus::Completed);
         assert_eq!(s1.planned_sec, 1800);
@@ -1290,13 +1665,15 @@ mod tests {
         assert_eq!(s1.paused_sec, 0);
         assert_eq!(s1.ended_at_ms, now);
         assert_eq!(s1.tag_name.as_deref(), Some("阅读"));
+        assert_eq!(s1.note.as_deref(), Some("读完第三章"));
 
         // Back-to-back session ending exactly where s1 starts is allowed.
         let s2 = db
-            .create_manual_session(base + 5 * 60_000, 25, None, now)
+            .create_manual_session(base + 5 * 60_000, 25, None, Some("   "), now)
             .unwrap();
         assert_eq!(s2.ended_at_ms, s1.started_at_ms);
         assert!(s2.tag_id.is_none());
+        assert!(s2.note.is_none());
     }
 
     #[test]
@@ -1304,15 +1681,21 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let base = 1_766_102_400_000;
         let now = base + 60 * 60_000;
+        let too_long_note = "a".repeat(MAX_NOTE_LENGTH + 1);
 
-        assert!(db.create_manual_session(base, 0, None, now).is_err());
-        assert!(db.create_manual_session(base, 121, None, now).is_err());
-        assert!(db.create_manual_session(0, 25, None, now).is_err());
+        assert!(db.create_manual_session(base, 0, None, None, now).is_err());
         assert!(db
-            .create_manual_session(now - 20 * 60_000, 25, None, now)
+            .create_manual_session(base, 121, None, None, now)
+            .is_err());
+        assert!(db.create_manual_session(0, 25, None, None, now).is_err());
+        assert!(db
+            .create_manual_session(now - 20 * 60_000, 25, None, None, now)
             .is_err());
         assert!(db
-            .create_manual_session(base, 25, Some("missing-tag"), now)
+            .create_manual_session(base, 25, Some("missing-tag"), None, now)
+            .is_err());
+        assert!(db
+            .create_manual_session(base, 25, None, Some(&too_long_note), now)
             .is_err());
     }
 
@@ -1322,24 +1705,24 @@ mod tests {
         let base = 1_766_102_400_000;
         let now = base + 120 * 60_000;
 
-        db.create_manual_session(base + 20 * 60_000, 30, None, now)
+        db.create_manual_session(base + 20 * 60_000, 30, None, None, now)
             .unwrap();
 
         // Partial start overlap
         assert!(db
-            .create_manual_session(base + 10 * 60_000, 15, None, now)
+            .create_manual_session(base + 10 * 60_000, 15, None, None, now)
             .is_err());
         // Partial end overlap
         assert!(db
-            .create_manual_session(base + 45 * 60_000, 15, None, now)
+            .create_manual_session(base + 45 * 60_000, 15, None, None, now)
             .is_err());
         // Contained overlap
         assert!(db
-            .create_manual_session(base + 25 * 60_000, 10, None, now)
+            .create_manual_session(base + 25 * 60_000, 10, None, None, now)
             .is_err());
         // Enclosing overlap
         assert!(db
-            .create_manual_session(base + 15 * 60_000, 40, None, now)
+            .create_manual_session(base + 15 * 60_000, 40, None, None, now)
             .is_err());
 
         // Active session started at +80m; backfilling up to +80m passes, +81m fails.
@@ -1356,13 +1739,264 @@ mod tests {
         .unwrap();
 
         assert!(db
-            .create_manual_session(base + 60 * 60_000, 20, None, now)
+            .create_manual_session(base + 60 * 60_000, 20, None, None, now)
             .is_ok());
         assert!(db
-            .create_manual_session(base + 80 * 60_000, 10, None, now)
+            .create_manual_session(base + 80 * 60_000, 10, None, None, now)
             .is_err());
         assert!(db
-            .create_manual_session(base + 79 * 60_000, 5, None, now)
+            .create_manual_session(base + 79 * 60_000, 5, None, None, now)
             .is_err());
+    }
+
+    #[test]
+    fn additive_migration_adds_nullable_note_to_legacy_focus_sessions() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "
+            CREATE TABLE tags (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                color_key TEXT NOT NULL DEFAULT 'stone',
+                created_at_ms INTEGER NOT NULL,
+                archived_at_ms INTEGER NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE focus_sessions (
+                id TEXT PRIMARY KEY,
+                tag_id TEXT NULL REFERENCES tags(id) ON DELETE SET NULL,
+                started_at_ms INTEGER NOT NULL,
+                ended_at_ms INTEGER NOT NULL,
+                planned_sec INTEGER NOT NULL,
+                actual_focus_sec INTEGER NOT NULL,
+                overtime_sec INTEGER NOT NULL,
+                paused_sec INTEGER NOT NULL,
+                status TEXT NOT NULL
+            );
+            INSERT INTO focus_sessions
+                (id, tag_id, started_at_ms, ended_at_ms, planned_sec, actual_focus_sec, overtime_sec, paused_sec, status)
+            VALUES
+                ('legacy-s1', NULL, 1000, 1501000, 1500, 1500, 0, 0, 'completed');
+            ",
+        )
+        .unwrap();
+
+        let db = Database::from_connection_for_test(conn).unwrap();
+        let row = db.get_session_by_id("legacy-s1").unwrap().unwrap();
+        assert_eq!(row.note, None);
+        assert_eq!(row.actual_focus_sec, 1500);
+    }
+
+    #[test]
+    fn update_session_preserves_overtime_on_note_and_shift_and_normalizes_on_duration_change() {
+        let db = Database::open_in_memory().unwrap();
+        let t1 = db.create_tag("写作", Some("amber"), 1_000).unwrap();
+        let base = 1_766_102_400_000;
+        let now = base + 300 * 60_000;
+
+        // Real overtime session > 120m total (120m planned + 15m overtime = 135m)
+        let long_session = FocusSession {
+            id: "ot-long".to_string(),
+            tag_id: None,
+            tag_name: None,
+            tag_color_key: None,
+            started_at_ms: base,
+            ended_at_ms: base + 135 * 60_000,
+            planned_sec: 120 * 60,
+            actual_focus_sec: 135 * 60,
+            overtime_sec: 15 * 60,
+            paused_sec: 120,
+            status: SessionStatus::Overtime,
+            note: None,
+        };
+        db.insert_session(&long_session).unwrap();
+
+        // 1) Update only tag + note: keeps >120m overtime untouched.
+        let updated_meta = db
+            .update_session(
+                &UpdateSessionInput {
+                    session_id: "ot-long".to_string(),
+                    tag_id: Some(t1.id.clone()),
+                    note: Some("  写完章节草稿  ".to_string()),
+                    new_started_at_ms: None,
+                    new_duration_min: None,
+                },
+                now,
+            )
+            .unwrap();
+        assert_eq!(updated_meta.tag_id.as_deref(), Some(t1.id.as_str()));
+        assert_eq!(updated_meta.note.as_deref(), Some("写完章节草稿"));
+        assert_eq!(updated_meta.actual_focus_sec, 135 * 60);
+        assert_eq!(updated_meta.overtime_sec, 15 * 60);
+        assert_eq!(updated_meta.paused_sec, 120);
+        assert_eq!(updated_meta.status, SessionStatus::Overtime);
+
+        // 2) Shift only start time: translates ended_at_ms and keeps overtime/status.
+        let shifted = db
+            .update_session(
+                &UpdateSessionInput {
+                    session_id: "ot-long".to_string(),
+                    tag_id: Some(t1.id.clone()),
+                    note: Some("写完章节草稿".to_string()),
+                    new_started_at_ms: Some(base + 10 * 60_000),
+                    new_duration_min: None,
+                },
+                now,
+            )
+            .unwrap();
+        assert_eq!(shifted.started_at_ms, base + 10 * 60_000);
+        assert_eq!(shifted.ended_at_ms, base + 145 * 60_000);
+        assert_eq!(shifted.overtime_sec, 15 * 60);
+        assert_eq!(shifted.status, SessionStatus::Overtime);
+
+        // 3) Explicitly add neighbor and confirm overlap excludes self while rejecting neighbor.
+        db.create_manual_session(base + 200 * 60_000, 30, None, None, now)
+            .unwrap();
+        assert!(db
+            .update_session(
+                &UpdateSessionInput {
+                    session_id: "ot-long".to_string(),
+                    tag_id: Some(t1.id.clone()),
+                    note: None,
+                    new_started_at_ms: Some(base + 80 * 60_000),
+                    new_duration_min: None,
+                },
+                now,
+            )
+            .is_err());
+
+        // 4) Explicitly change duration: normalizes to completed with zero overtime/pause.
+        let normalized = db
+            .update_session(
+                &UpdateSessionInput {
+                    session_id: "ot-long".to_string(),
+                    tag_id: None,
+                    note: Some("".to_string()),
+                    new_started_at_ms: Some(base + 10 * 60_000),
+                    new_duration_min: Some(45),
+                },
+                now,
+            )
+            .unwrap();
+        assert_eq!(normalized.planned_sec, 45 * 60);
+        assert_eq!(normalized.actual_focus_sec, 45 * 60);
+        assert_eq!(normalized.overtime_sec, 0);
+        assert_eq!(normalized.paused_sec, 0);
+        assert_eq!(normalized.status, SessionStatus::Completed);
+        assert_eq!(normalized.ended_at_ms, base + 55 * 60_000);
+        assert_eq!(normalized.note, None);
+    }
+
+    #[test]
+    fn restore_session_validates_overlap_and_nulls_deleted_tag() {
+        let db = Database::open_in_memory().unwrap();
+        let tag = db.create_tag("临时事项", Some("slate"), 1_000).unwrap();
+        let base = 1_766_102_400_000;
+        let now = base + 180 * 60_000;
+
+        let created = db
+            .create_manual_session(base + 10 * 60_000, 25, Some(&tag.id), Some("复盘记录"), now)
+            .unwrap();
+        db.delete_session(&created.id).unwrap();
+        db.delete_tag(&tag.id).unwrap();
+
+        // Restoring after the tag was deleted keeps session intact with tag_id = None.
+        let restored = db.restore_session(&created, now).unwrap();
+        assert_eq!(restored.id, created.id);
+        assert_eq!(restored.tag_id, None);
+        assert_eq!(restored.note.as_deref(), Some("复盘记录"));
+
+        // Delete again and backfill an overlapping slot -> restore must reject.
+        db.delete_session(&created.id).unwrap();
+        db.create_manual_session(base + 20 * 60_000, 20, None, None, now)
+            .unwrap();
+        assert!(db.restore_session(&created, now).is_err());
+    }
+
+    #[test]
+    fn get_history_supports_filters_escaped_search_and_tiebreak_cursor_pagination() {
+        let db = Database::open_in_memory().unwrap();
+        let t1 = db.create_tag("开发", Some("slate"), 1_000).unwrap();
+        let base = 1_766_102_400_000;
+
+        // Three sessions with identical started_at_ms to test (started_at_ms, id) tie-breaking.
+        for id in ["s-a", "s-b", "s-c"] {
+            let mut s = make_session(id, Some(&t1.id), base, 1500, 0, SessionStatus::Completed);
+            s.note = Some(if id == "s-b" {
+                "进度 100%_done".to_string()
+            } else {
+                "普通开发任务".to_string()
+            });
+            db.insert_session(&s).unwrap();
+        }
+        let mut ot = make_session(
+            "s-ot",
+            None,
+            base + HOUR_MS,
+            2100,
+            600,
+            SessionStatus::Overtime,
+        );
+        ot.note = Some("深度心流复盘".to_string());
+        db.insert_session(&ot).unwrap();
+
+        // Page 1 (limit 2) -> s-ot, s-c
+        let p1 = db
+            .get_history(&HistoryQuery {
+                today_start_ms: base,
+                week_start_ms: base,
+                limit: Some(2),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(p1.total_count, 4);
+        assert!(p1.has_more);
+        assert_eq!(p1.sessions.len(), 2);
+        assert_eq!(p1.sessions[0].id, "s-ot");
+        assert_eq!(p1.sessions[1].id, "s-c");
+
+        // Page 2 with cursor -> s-b, s-a (no duplicates or gaps)
+        let last = p1.sessions.last().unwrap();
+        let p2 = db
+            .get_history(&HistoryQuery {
+                today_start_ms: base,
+                week_start_ms: base,
+                cursor_started_at_ms: Some(last.started_at_ms),
+                cursor_id: Some(last.id.clone()),
+                limit: Some(2),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(p2.total_count, 4);
+        assert!(!p2.has_more);
+        assert_eq!(p2.sessions[0].id, "s-b");
+        assert_eq!(p2.sessions[1].id, "s-a");
+
+        // Escaped LIKE search matches literal "100%_done" only.
+        let search_res = db
+            .get_history(&HistoryQuery {
+                search: Some("100%_".to_string()),
+                today_start_ms: base,
+                week_start_ms: base,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(search_res.total_count, 1);
+        assert_eq!(search_res.sessions[0].id, "s-b");
+
+        // Status + date range filters keep used_tag_ids global.
+        let status_res = db
+            .get_history(&HistoryQuery {
+                status_filter: Some("overtime".to_string()),
+                range_start_ms: Some(base + HOUR_MS),
+                range_end_ms: Some(base + 2 * HOUR_MS),
+                today_start_ms: base,
+                week_start_ms: base,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(status_res.total_count, 1);
+        assert_eq!(status_res.sessions[0].id, "s-ot");
+        assert_eq!(status_res.used_tag_ids, vec![t1.id]);
     }
 }

@@ -213,6 +213,7 @@ impl FocusEngine {
             overtime_sec,
             paused_sec,
             status,
+            note: None,
         };
         let saved = db.insert_session(&new_session)?;
         Ok(FinishResult {
@@ -367,7 +368,13 @@ mod tests {
 
         // Delete tag -> session remains with tag_id = None
         db.delete_tag(&tag.id).unwrap();
-        let history = db.get_history(None, T0 - 1000, T0 - 1000).unwrap();
+        let history = db
+            .get_history(&crate::models::HistoryQuery {
+                today_start_ms: T0 - 1000,
+                week_start_ms: T0 - 1000,
+                ..Default::default()
+            })
+            .unwrap();
         assert_eq!(history.sessions.len(), 1);
         assert_eq!(history.sessions[0].tag_id, None);
         assert_eq!(history.summary.today_focus_sec, 960);
@@ -455,7 +462,12 @@ mod tests {
 
         // Even when filtered to another tag, `used_tag_ids` still reports `first`
         let filtered = db
-            .get_history(Some(&second.id), T0 - 1000, T0 - 1000)
+            .get_history(&crate::models::HistoryQuery {
+                tag_id: Some(second.id.clone()),
+                today_start_ms: T0 - 1000,
+                week_start_ms: T0 - 1000,
+                ..Default::default()
+            })
             .unwrap();
         assert!(filtered.sessions.is_empty());
         assert_eq!(filtered.used_tag_ids, vec![first.id.clone()]);

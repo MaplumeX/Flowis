@@ -1,4 +1,4 @@
-import type { FocusSession } from "../types/focus";
+import type { FocusSession, HistoryDatePreset } from "../types/focus";
 
 // Switches from MM:SS to H:MM:SS at >= 100m; keeping MM:SS past 99:59 overflows 400px viewports.
 // See ADR 2026-12-18-flowis-design-system.
@@ -167,4 +167,87 @@ export function parseLocalDateTimeMs(
     return null;
   }
   return d.getTime();
+}
+
+export function toLocalMonthInputValue(epochMs: number): string {
+  const d = new Date(epochMs);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+export function getHistoryDateRangeBounds(
+  preset: HistoryDatePreset,
+  monthValue: string,
+  now: Date = new Date()
+): { rangeStartMs: number | null; rangeEndMs: number | null } {
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const tomorrowStart = new Date(
+    todayStart.getFullYear(),
+    todayStart.getMonth(),
+    todayStart.getDate() + 1
+  );
+
+  if (preset === "today") {
+    return {
+      rangeStartMs: todayStart.getTime(),
+      rangeEndMs: tomorrowStart.getTime(),
+    };
+  }
+  if (preset === "last_7d") {
+    const start = new Date(
+      todayStart.getFullYear(),
+      todayStart.getMonth(),
+      todayStart.getDate() - 6
+    );
+    return {
+      rangeStartMs: start.getTime(),
+      rangeEndMs: tomorrowStart.getTime(),
+    };
+  }
+  if (preset === "last_30d") {
+    const start = new Date(
+      todayStart.getFullYear(),
+      todayStart.getMonth(),
+      todayStart.getDate() - 29
+    );
+    return {
+      rangeStartMs: start.getTime(),
+      rangeEndMs: tomorrowStart.getTime(),
+    };
+  }
+  if (preset === "month") {
+    const m = /^(\d{4})-(\d{2})$/.exec(monthValue.trim());
+    if (m) {
+      const year = Number(m[1]);
+      const month = Number(m[2]);
+      if (month >= 1 && month <= 12) {
+        const start = new Date(year, month - 1, 1);
+        const end = new Date(year, month, 1);
+        return { rangeStartMs: start.getTime(), rangeEndMs: end.getTime() };
+      }
+    }
+  }
+  return { rangeStartMs: null, rangeEndMs: null };
+}
+
+export function getHistoryDatePresetLabel(
+  preset: HistoryDatePreset,
+  monthValue: string
+): string {
+  switch (preset) {
+    case "today":
+      return "今天";
+    case "last_7d":
+      return "近 7 天";
+    case "last_30d":
+      return "近 30 天";
+    case "month": {
+      const m = /^(\d{4})-(\d{2})$/.exec(monthValue.trim());
+      if (m) {
+        return `${m[1]}年${Number(m[2])}月`;
+      }
+      return "指定月份";
+    }
+    default:
+      return "全部时间";
+  }
 }

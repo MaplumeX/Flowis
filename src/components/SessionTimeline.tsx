@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { Sparkles, Trash2 } from "lucide-react";
+import { AlertCircle, ChevronRight, Sparkles } from "lucide-react";
 import {
   formatCompactDuration,
   formatTimeRange,
@@ -12,13 +12,23 @@ import { TAG_COLOR_VAR, type FocusSession } from "../types/focus";
 interface SessionTimelineProps {
   sessions: FocusSession[];
   loading: boolean;
-  onRequestDelete: (session: FocusSession) => void;
+  hasMore?: boolean;
+  totalCount?: number;
+  loadingMore?: boolean;
+  loadMoreError?: string | null;
+  onSelectSession: (session: FocusSession) => void;
+  onLoadMore?: () => void;
 }
 
 export function SessionTimeline({
   sessions,
   loading,
-  onRequestDelete,
+  hasMore = false,
+  totalCount,
+  loadingMore = false,
+  loadMoreError = null,
+  onSelectSession,
+  onLoadMore,
 }: SessionTimelineProps) {
   if (loading) {
     return (
@@ -58,76 +68,140 @@ export function SessionTimeline({
           </div>
 
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
-            {group.sessions.map((session) => (
-              <li
-                key={session.id}
-                className="surface-card flex items-center justify-between gap-3 px-4 py-3.5"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    {session.tagName && session.tagColorKey ? (
-                      <span
-                        title={session.tagName}
-                        className="inline-flex max-w-[160px] items-center gap-1.5 rounded-full bg-accent-subtle px-2.5 py-0.5 text-xs font-medium text-text-secondary"
-                      >
-                        <span
-                          className="h-1.5 w-1.5 shrink-0 rounded-full"
-                          style={{
-                            backgroundColor: TAG_COLOR_VAR[session.tagColorKey],
-                          }}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate">{session.tagName}</span>
-                      </span>
-                    ) : (
-                      <span className="text-xs font-medium text-text-muted">
-                        无事项
-                      </span>
-                    )}
-
-                    {session.overtimeSec > 0 && (
-                      <span className="tabular-digits inline-flex shrink-0 items-center gap-1 rounded-full bg-flow-subtle px-2 py-0.5 text-xs font-medium text-flow-fg">
-                        <Sparkles className="h-3 w-3" strokeWidth={2} />
-                        <span>+{formatCompactDuration(session.overtimeSec)}</span>
-                      </span>
-                    )}
-
-                    {session.status === "early_ended" && (
-                      <span className="shrink-0 text-xs text-text-muted">
-                        提前结束
-                      </span>
-                    )}
-                  </div>
-
-                  <p className="tabular-digits mt-1.5 text-xs text-text-muted">
-                    {formatTimeRange(session.startedAtMs, session.endedAtMs)} · 目标{" "}
-                    {Math.round(session.plannedSec / 60)}m
-                  </p>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <span className="tabular-digits text-base font-semibold text-text">
-                    {formatCompactDuration(session.actualFocusSec)}
-                  </span>
-
+            {group.sessions.map((session) => {
+              const labelParts = [
+                session.tagName ?? "无事项",
+                formatTimeRange(session.startedAtMs, session.endedAtMs),
+                formatCompactDuration(session.actualFocusSec),
+                session.note ? `备注：${session.note}` : null,
+              ].filter(Boolean);
+              return (
+                <li key={session.id}>
+                  {/* Full-card tap replaces the inline trash icon to prevent accidental deletes
+                   * and unlock in-place editing. See ADR 2026-12-19-focus-record-management. */}
                   <motion.button
                     type="button"
                     whileTap={SNAPPY_TAP}
                     onClick={() => {
                       hapticTap();
-                      onRequestDelete(session);
+                      onSelectSession(session);
                     }}
-                    aria-label="删除这条专注记录"
-                    className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-danger-subtle hover:text-danger-fg"
+                    aria-label={`编辑专注记录：${labelParts.join("，")}`}
+                    className="surface-card flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors duration-150 hover:bg-accent-subtle/50"
                   >
-                    <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {session.tagName && session.tagColorKey ? (
+                          <span
+                            title={session.tagName}
+                            className="inline-flex max-w-[160px] items-center gap-1.5 rounded-full bg-accent-subtle px-2.5 py-0.5 text-xs font-medium text-text-secondary"
+                          >
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full"
+                              style={{
+                                backgroundColor: TAG_COLOR_VAR[session.tagColorKey],
+                              }}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{session.tagName}</span>
+                          </span>
+                        ) : (
+                          <span className="text-xs font-medium text-text-muted">
+                            无事项
+                          </span>
+                        )}
+
+                        {session.overtimeSec > 0 && (
+                          <span className="tabular-digits inline-flex shrink-0 items-center gap-1 rounded-full bg-flow-subtle px-2 py-0.5 text-xs font-medium text-flow-fg">
+                            <Sparkles className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                            <span>+{formatCompactDuration(session.overtimeSec)}</span>
+                          </span>
+                        )}
+
+                        {session.status === "early_ended" && (
+                          <span className="shrink-0 text-xs text-text-muted">
+                            提前结束
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="tabular-digits mt-1.5 text-xs text-text-muted">
+                        {formatTimeRange(session.startedAtMs, session.endedAtMs)} · 目标{" "}
+                        {Math.round(session.plannedSec / 60)}m
+                      </p>
+
+                      {session.note && (
+                        <p
+                          title={session.note}
+                          className="mt-1 truncate text-xs leading-relaxed text-text-secondary"
+                        >
+                          {session.note}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="tabular-digits text-base font-semibold text-text">
+                        {formatCompactDuration(session.actualFocusSec)}
+                      </span>
+                      <ChevronRight
+                        className="h-4 w-4 text-text-muted"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                    </div>
                   </motion.button>
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         </section>
       ))}
+
+      {/* Pagination Footer */}
+      {loadMoreError ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-md border border-danger-border bg-danger-subtle px-4 py-3 text-xs text-danger-fg"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+            <span className="truncate font-medium">{loadMoreError}</span>
+          </div>
+          {onLoadMore && (
+            <motion.button
+              type="button"
+              whileTap={SNAPPY_TAP}
+              onClick={() => {
+                hapticTap();
+                onLoadMore();
+              }}
+              className="inline-flex min-h-[36px] shrink-0 items-center rounded-full px-3 font-semibold text-danger-fg hover:bg-surface-raised/60"
+            >
+              重试
+            </motion.button>
+          )}
+        </div>
+      ) : hasMore && onLoadMore ? (
+        <div className="flex justify-center pt-1">
+          <motion.button
+            type="button"
+            disabled={loadingMore}
+            whileTap={SNAPPY_TAP}
+            onClick={() => {
+              hapticTap();
+              onLoadMore();
+            }}
+            className="inline-flex h-11 items-center justify-center rounded-full border border-border bg-surface-raised px-6 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-60"
+          >
+            {loadingMore ? "加载中…" : "加载更多"}
+          </motion.button>
+        </div>
+      ) : totalCount !== undefined && totalCount > 0 && sessions.length >= totalCount ? (
+        <p className="tabular-digits text-center text-xs text-text-muted">
+          已显示全部 {totalCount} 条记录
+        </p>
+      ) : null}
     </div>
   );
 }

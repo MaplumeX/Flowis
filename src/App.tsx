@@ -21,6 +21,7 @@ import { HistoryView } from "./views/HistoryView";
 import { MattersView } from "./views/MattersView";
 import { SettingsView } from "./views/SettingsView";
 import { StatsView } from "./views/StatsView";
+import type { FocusSession } from "./types/focus";
 import { TimerView } from "./views/TimerView";
 
 function readInitialRoute(): AppRoute {
@@ -68,6 +69,10 @@ export default function App() {
   const [updateAutoHiddenVersion, setUpdateAutoHiddenVersion] = useState<
     string | null
   >(null);
+  const [deletedSessionUndo, setDeletedSessionUndo] =
+    useState<FocusSession | null>(null);
+  const [undoError, setUndoError] = useState<string | null>(null);
+  const [historyRefreshTick, setHistoryRefreshTick] = useState(0);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -143,11 +148,39 @@ export default function App() {
       ? (updater.availableUpdate?.version ?? null)
       : null;
 
+  const handleSessionDeleted = useCallback((session: FocusSession) => {
+    setUndoError(null);
+    setDeletedSessionUndo(session);
+  }, []);
+
+  const handleUndoDeleteSession = useCallback(async () => {
+    if (!deletedSessionUndo) return;
+    const target = deletedSessionUndo;
+    setDeletedSessionUndo(null);
+    try {
+      await engine.bridge.restoreSession(target);
+      setUndoError(null);
+      setHistoryRefreshTick((tick) => tick + 1);
+    } catch (err) {
+      setUndoError(
+        err instanceof Error ? err.message : "撤销删除失败，请重试"
+      );
+    }
+  }, [deletedSessionUndo, engine.bridge]);
+
   const activeSnackbar = resolveActiveSnackbar({
-    error: engine.error,
+    error: engine.error ?? undoError,
+    errorActionLabel: engine.error ? "重新加载" : "知道了",
     onReloadError: () => {
-      void engine.reload();
+      if (engine.error) {
+        void engine.reload();
+      } else {
+        setUndoError(null);
+      }
     },
+    deletedSession: deletedSessionUndo,
+    onUndoDeleteSession: () => void handleUndoDeleteSession(),
+    onDismissDeleteUndo: () => setDeletedSessionUndo(null),
     postFinish: engine.postFinish,
     onAssignPostFinishTag: () => setPostFinishPickerOpen(true),
     onDismissPostFinish: engine.dismissPostFinish,
@@ -309,8 +342,10 @@ export default function App() {
                       defaultDurationMin={engine.settings.lastDurationMin}
                       quickDurationsMin={engine.settings.quickDurationsMin}
                       backfillOpen={historyBackfillOpen}
+                      refreshTick={historyRefreshTick}
                       onOpenBackfill={() => setHistoryBackfillOpen(true)}
                       onCloseBackfill={() => setHistoryBackfillOpen(false)}
+                      onSessionDeleted={handleSessionDeleted}
                       onOpenMatters={() => pushRoute("matters")}
                       onOpenStats={() => pushRoute("stats")}
                       onGoToTimer={() => pushRoute("timer")}

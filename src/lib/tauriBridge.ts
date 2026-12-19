@@ -2,8 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   DEFAULT_GRACE_SEC,
   DEFAULT_QUICK_DURATIONS_MIN,
+  HISTORY_PAGE_SIZE,
   MAX_DURATION_MIN,
   MAX_GRACE_SEC,
+  MAX_NOTE_LENGTH,
   MIN_DURATION_MIN,
   normalizeQuickDurations,
   type AppSettings,
@@ -12,6 +14,7 @@ import {
   type FocusSession,
   type HapticKind,
   type HistoryPayload,
+  type HistoryQuery,
   type HourlyBucket,
   type SessionStatus,
   type StatsPayload,
@@ -22,6 +25,7 @@ import {
   type TimerPhase,
   type TimerSnapshot,
   type TrendBucket,
+  type UpdateSessionInput,
 } from "../types/focus";
 import type { InstallLaunchResult, UpdateCheckResult } from "./updater";
 
@@ -39,17 +43,16 @@ export interface FocusBridge {
   setTagArchived(id: string, archived: boolean): Promise<Tag>;
   reorderTags(ids: string[]): Promise<Tag[]>;
   deleteTag(id: string): Promise<void>;
-  getHistory(
-    tagId: string | null,
-    todayStartMs: number,
-    weekStartMs: number
-  ): Promise<HistoryPayload>;
+  getHistory(query: HistoryQuery): Promise<HistoryPayload>;
   getStats(query: StatsQuery): Promise<StatsPayload>;
   createManualSession(
     startedAtMs: number,
     durationMin: number,
-    tagId: string | null
+    tagId: string | null,
+    note?: string | null
   ): Promise<FocusSession>;
+  updateSession(input: UpdateSessionInput): Promise<FocusSession>;
+  restoreSession(session: FocusSession): Promise<FocusSession>;
   deleteSession(sessionId: string): Promise<void>;
   getSettings(): Promise<AppSettings>;
   updateSettings(settings: AppSettings): Promise<AppSettings>;
@@ -109,11 +112,17 @@ function createTauriBridge(): FocusBridge {
       invoke("set_tag_archived", { id, archived }),
     reorderTags: (ids) => invoke("reorder_tags", { ids }),
     deleteTag: (id) => invoke("delete_tag", { id }),
-    getHistory: (tagId, todayStartMs, weekStartMs) =>
-      invoke("get_history", { tagId, todayStartMs, weekStartMs }),
+    getHistory: (query) => invoke("get_history", { query }),
     getStats: (query) => invoke("get_stats", { query }),
-    createManualSession: (startedAtMs, durationMin, tagId) =>
-      invoke("create_manual_session", { startedAtMs, durationMin, tagId }),
+    createManualSession: (startedAtMs, durationMin, tagId, note = null) =>
+      invoke("create_manual_session", {
+        startedAtMs,
+        durationMin,
+        tagId,
+        note,
+      }),
+    updateSession: (input) => invoke("update_session", { input }),
+    restoreSession: (session) => invoke("restore_session", { session }),
     deleteSession: (sessionId) => invoke("delete_session", { sessionId }),
     getSettings: () => invoke("get_settings"),
     updateSettings: (settings) => invoke("update_settings", { settings }),
@@ -258,6 +267,7 @@ export function createMockBridge(options?: {
             overtimeSec: 780,
             pausedSec: 0,
             status: "overtime",
+            note: "完成需求大纲与核心用户路径梳理，顺手进入心流收尾。",
           },
           {
             id: "sess-2",
@@ -271,6 +281,7 @@ export function createMockBridge(options?: {
             overtimeSec: 0,
             pausedSec: 45,
             status: "completed",
+            note: null,
           },
           {
             id: "sess-3",
@@ -284,6 +295,7 @@ export function createMockBridge(options?: {
             overtimeSec: 420,
             pausedSec: 0,
             status: "overtime",
+            note: "读完第三章并整理摘录卡片",
           },
           {
             id: "sess-4",
@@ -298,6 +310,7 @@ export function createMockBridge(options?: {
             overtimeSec: 0,
             pausedSec: 0,
             status: "completed",
+            note: "重构本地存储接口边界",
           },
           {
             id: "sess-5",
@@ -312,6 +325,7 @@ export function createMockBridge(options?: {
             overtimeSec: 0,
             pausedSec: 120,
             status: "early_ended",
+            note: "临时被打断，明日续写第二段",
           },
           {
             id: "sess-6",
@@ -326,6 +340,7 @@ export function createMockBridge(options?: {
             overtimeSec: 300,
             pausedSec: 0,
             status: "overtime",
+            note: null,
           },
           {
             id: "sess-7",
@@ -340,6 +355,7 @@ export function createMockBridge(options?: {
             overtimeSec: 0,
             pausedSec: 0,
             status: "completed",
+            note: null,
           },
         ]
       : [
@@ -355,6 +371,7 @@ export function createMockBridge(options?: {
           overtimeSec: 780,
           pausedSec: 0,
           status: "overtime",
+          note: "完成需求大纲与核心用户路径梳理，顺手进入心流收尾。",
         },
         {
           id: "sess-2",
@@ -368,6 +385,7 @@ export function createMockBridge(options?: {
           overtimeSec: 0,
           pausedSec: 45,
           status: "completed",
+          note: null,
         },
         {
           id: "sess-3",
@@ -381,6 +399,7 @@ export function createMockBridge(options?: {
           overtimeSec: 420,
           pausedSec: 0,
           status: "overtime",
+          note: "整理第三章阅读摘录",
         },
       ];
 
@@ -539,6 +558,7 @@ export function createMockBridge(options?: {
         overtimeSec,
         pausedSec: snap.pausedSec,
         status,
+        note: null,
       });
       sessions = [created, ...sessions];
       return { saved: true, discardedShort: false, session: created };
@@ -635,16 +655,66 @@ export function createMockBridge(options?: {
           : s
       );
     },
-    async getHistory(tagId, todayStartMs, weekStartMs) {
-      const hydrated = sessions.map(hydrateSession);
-      const todayRows = hydrated.filter((s) => s.startedAtMs >= todayStartMs);
-      const weekRows = hydrated.filter((s) => s.startedAtMs >= weekStartMs);
-      const filtered =
-        tagId === null
-          ? hydrated
-          : tagId === "__untagged__"
-            ? hydrated.filter((s) => s.tagId === null)
-            : hydrated.filter((s) => s.tagId === tagId);
+    async getHistory(query) {
+      const hydrated = sessions
+        .map(hydrateSession)
+        .sort((a, b) => b.startedAtMs - a.startedAtMs || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0));
+      const todayRows = hydrated.filter((s) => s.startedAtMs >= query.todayStartMs);
+      const weekRows = hydrated.filter((s) => s.startedAtMs >= query.weekStartMs);
+
+      const searchNeedle = query.search?.trim().toLowerCase() ?? "";
+      const filtered = hydrated.filter((s) => {
+        if (query.tagId === "__untagged__" && s.tagId !== null) return false;
+        if (
+          query.tagId !== null &&
+          query.tagId !== "__untagged__" &&
+          s.tagId !== query.tagId
+        ) {
+          return false;
+        }
+        if (
+          query.statusFilter &&
+          query.statusFilter !== "all" &&
+          s.status !== query.statusFilter
+        ) {
+          return false;
+        }
+        if (
+          query.rangeStartMs !== undefined &&
+          query.rangeStartMs !== null &&
+          s.startedAtMs < query.rangeStartMs
+        ) {
+          return false;
+        }
+        if (
+          query.rangeEndMs !== undefined &&
+          query.rangeEndMs !== null &&
+          s.startedAtMs >= query.rangeEndMs
+        ) {
+          return false;
+        }
+        if (searchNeedle && !(s.note ?? "").toLowerCase().includes(searchNeedle)) {
+          return false;
+        }
+        return true;
+      });
+
+      const totalCount = filtered.length;
+      const afterCursor =
+        query.cursorStartedAtMs !== undefined &&
+        query.cursorStartedAtMs !== null &&
+        query.cursorId
+          ? filtered.filter(
+              (s) =>
+                s.startedAtMs < query.cursorStartedAtMs! ||
+                (s.startedAtMs === query.cursorStartedAtMs! && s.id < query.cursorId!)
+            )
+          : filtered;
+
+      const limit = Math.max(1, Math.min(200, query.limit ?? HISTORY_PAGE_SIZE));
+      const pageSessions = afterCursor.slice(0, limit);
+      const hasMore = afterCursor.length > limit;
+
       const usedTagIds = Array.from(
         new Set(
           hydrated
@@ -661,8 +731,10 @@ export function createMockBridge(options?: {
           weekOvertimeSec: weekRows.reduce((a, b) => a + b.overtimeSec, 0),
           weekSessions: weekRows.length,
         },
-        sessions: filtered,
+        sessions: pageSessions,
         usedTagIds,
+        hasMore,
+        totalCount,
       };
     },
     async getStats(query) {
@@ -800,7 +872,7 @@ export function createMockBridge(options?: {
         },
       };
     },
-    async createManualSession(startedAtMs, durationMin, tagId) {
+    async createManualSession(startedAtMs, durationMin, tagId, note = null) {
       if (
         !Number.isInteger(durationMin) ||
         durationMin < MIN_DURATION_MIN ||
@@ -812,6 +884,10 @@ export function createMockBridge(options?: {
       }
       if (!Number.isFinite(startedAtMs) || startedAtMs <= 0) {
         throw new Error("开始时间无效");
+      }
+      const trimmedNote = note?.trim() ?? "";
+      if (trimmedNote.length > MAX_NOTE_LENGTH) {
+        throw new Error(`备注不能超过 ${MAX_NOTE_LENGTH} 个字符`);
       }
       const endedAtMs = startedAtMs + durationMin * 60_000;
       if (endedAtMs > nowFn()) {
@@ -845,11 +921,153 @@ export function createMockBridge(options?: {
         overtimeSec: 0,
         pausedSec: 0,
         status: "completed",
+        note: trimmedNote || null,
       });
       sessions = [created, ...sessions].sort(
-        (a, b) => b.startedAtMs - a.startedAtMs
+        (a, b) => b.startedAtMs - a.startedAtMs || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0)
       );
       return created;
+    },
+    async updateSession(input) {
+      const idx = sessions.findIndex((s) => s.id === input.sessionId);
+      if (idx === -1) throw new Error("专注记录不存在");
+      const trimmedNote = input.note?.trim() ?? "";
+      if (trimmedNote.length > MAX_NOTE_LENGTH) {
+        throw new Error(`备注不能超过 ${MAX_NOTE_LENGTH} 个字符`);
+      }
+      if (input.tagId !== null && !tags.some((t) => t.id === input.tagId)) {
+        throw new Error("事项不存在");
+      }
+      const prev = sessions[idx];
+      let finalStart = prev.startedAtMs;
+      let finalEnd = prev.endedAtMs;
+      let finalPlanned = prev.plannedSec;
+      let finalActual = prev.actualFocusSec;
+      let finalOvertime = prev.overtimeSec;
+      let finalPaused = prev.pausedSec;
+      let finalStatus: SessionStatus = prev.status;
+      let checkOverlap = false;
+
+      if (input.newDurationMin !== undefined && input.newDurationMin !== null) {
+        if (
+          !Number.isInteger(input.newDurationMin) ||
+          input.newDurationMin < MIN_DURATION_MIN ||
+          input.newDurationMin > MAX_DURATION_MIN
+        ) {
+          throw new Error(
+            `时长需在 ${MIN_DURATION_MIN}–${MAX_DURATION_MIN} 分钟之间`
+          );
+        }
+        finalStart = input.newStartedAtMs ?? prev.startedAtMs;
+        if (!Number.isFinite(finalStart) || finalStart <= 0) {
+          throw new Error("开始时间无效");
+        }
+        finalEnd = finalStart + input.newDurationMin * 60_000;
+        if (finalEnd > nowFn()) {
+          throw new Error("结束时间不能晚于当前时间");
+        }
+        const sec = input.newDurationMin * 60;
+        finalPlanned = sec;
+        finalActual = sec;
+        finalOvertime = 0;
+        finalPaused = 0;
+        finalStatus = "completed";
+        checkOverlap = true;
+      } else if (
+        input.newStartedAtMs !== undefined &&
+        input.newStartedAtMs !== null
+      ) {
+        if (!Number.isFinite(input.newStartedAtMs) || input.newStartedAtMs <= 0) {
+          throw new Error("开始时间无效");
+        }
+        const delta = input.newStartedAtMs - prev.startedAtMs;
+        finalStart = input.newStartedAtMs;
+        finalEnd = prev.endedAtMs + delta;
+        if (finalEnd > nowFn()) {
+          throw new Error("结束时间不能晚于当前时间");
+        }
+        checkOverlap = input.newStartedAtMs !== prev.startedAtMs;
+      }
+
+      if (checkOverlap) {
+        if (
+          sessions.some(
+            (s) =>
+              s.id !== input.sessionId &&
+              s.startedAtMs < finalEnd &&
+              s.endedAtMs > finalStart
+          )
+        ) {
+          throw new Error("该时间段与已有专注记录重叠，请调整开始时间或时长");
+        }
+        if (active && active.startedAtMs < finalEnd) {
+          throw new Error("该时间段与当前进行中的专注重叠，请调整开始时间或时长");
+        }
+      }
+
+      const updated = hydrateSession({
+        ...prev,
+        tagId: input.tagId,
+        startedAtMs: finalStart,
+        endedAtMs: finalEnd,
+        plannedSec: finalPlanned,
+        actualFocusSec: finalActual,
+        overtimeSec: finalOvertime,
+        pausedSec: finalPaused,
+        status: finalStatus,
+        note: trimmedNote || null,
+      });
+      sessions = [
+        ...sessions.slice(0, idx),
+        updated,
+        ...sessions.slice(idx + 1),
+      ].sort(
+        (a, b) => b.startedAtMs - a.startedAtMs || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0)
+      );
+      return updated;
+    },
+    async restoreSession(session) {
+      if (!session.id.trim()) throw new Error("专注记录 ID 无效");
+      if (
+        !Number.isFinite(session.startedAtMs) ||
+        session.startedAtMs <= 0 ||
+        session.endedAtMs <= session.startedAtMs
+      ) {
+        throw new Error("时间范围无效");
+      }
+      if (session.endedAtMs > nowFn()) {
+        throw new Error("结束时间不能晚于当前时间");
+      }
+      if (sessions.some((s) => s.id === session.id)) {
+        throw new Error("该专注记录已存在");
+      }
+      const trimmedNote = session.note?.trim() ?? "";
+      if (trimmedNote.length > MAX_NOTE_LENGTH) {
+        throw new Error(`备注不能超过 ${MAX_NOTE_LENGTH} 个字符`);
+      }
+      if (
+        sessions.some(
+          (s) => s.startedAtMs < session.endedAtMs && s.endedAtMs > session.startedAtMs
+        )
+      ) {
+        throw new Error("该时间段与已有专注记录重叠，请调整开始时间或时长");
+      }
+      if (active && active.startedAtMs < session.endedAtMs) {
+        throw new Error("该时间段与当前进行中的专注重叠，请调整开始时间或时长");
+      }
+      const safeTagId =
+        session.tagId !== null && tags.some((t) => t.id === session.tagId)
+          ? session.tagId
+          : null;
+      const restored = hydrateSession({
+        ...session,
+        tagId: safeTagId,
+        note: trimmedNote || null,
+      });
+      sessions = [restored, ...sessions].sort(
+        (a, b) => b.startedAtMs - a.startedAtMs || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0)
+      );
+      return restored;
     },
     async deleteSession(sessionId) {
       sessions = sessions.filter((s) => s.id !== sessionId);
