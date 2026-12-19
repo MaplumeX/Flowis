@@ -29,7 +29,7 @@ export function TagPill({
       title={tag ? tag.name : "选择专注事项（可选）"}
       className={`inline-flex min-h-[44px] max-w-[240px] items-center gap-2 rounded-full px-4 text-sm font-medium transition-colors duration-150 ${
         subtle
-          ? "bg-surface-sunken text-text-secondary hover:text-text"
+          ? "bg-accent-subtle text-text-secondary hover:text-text"
           : "surface-card text-text-secondary hover:text-text"
       }`}
     >

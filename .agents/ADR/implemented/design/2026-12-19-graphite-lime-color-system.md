@@ -10,7 +10,7 @@ In addition, several surface dim overlays and deck shadows (`src/styles/global.c
 
 ## Decision
 
-Flowis partially supersedes the color ramp and surface temperature section of [the Flowis design system](2026-12-18-flowis-design-system.md) — keeping its typography, spacing, radii, `480px` max-width bound, state completeness, and pure `#000000` ban intact — with a **cool graphite + electric-lime** palette aligned to the brand icon, preserving dual-state restraint where normal focus stays neutral and lime surfaces strictly for overtime flow and key highlights.
+Flowis partially supersedes the color ramp and surface temperature section of [the Flowis design system](2026-12-18-flowis-design-system.md) — keeping its typography, spacing, radii, `480px` max-width bound, state completeness, and pure `#000000` ban intact — with a **cool graphite + electric-lime** palette aligned to the brand icon, preserving dual-state restraint where normal focus stays neutral and lime surfaces strictly for overtime flow and key highlights. Dark-mode border geometry, `--surface-sunken` hierarchy, semantic foreground contrast calibration, and theme-switch frame handling below are subsequently partially superseded by [the unified light and dark design language](2026-12-19-unified-light-dark-design-language.md).
 
 ### Programmatic color ramps
 Defined in `src/styles/tokens.css` (generated via `generate_ramp.py`, calibrated to low-saturation graphite `6–11%` with zero pure `#000000` values):

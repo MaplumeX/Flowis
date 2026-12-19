@@ -1,7 +1,8 @@
 /*
  * Semantic color tokens must remain the sole palette source for all components.
  * Using raw hex values or pure #000 breaks light/dark contrast invariants.
- * See ADR 2026-12-18-flowis-design-system and ADR 2026-12-19-graphite-lime-color-system.
+ * See ADR 2026-12-18-flowis-design-system, ADR 2026-12-19-graphite-lime-color-system,
+ * and ADR 2026-12-19-unified-light-dark-design-language.
  */
 
 :root {
@@ -16,8 +17,10 @@
   --neutral-600: #5b6069;
   --neutral-700: #474c53;
   --neutral-800: #33373e;
+  --neutral-850: #272b31;
   --neutral-900: #212428;
   --neutral-950: #14171a;
+  --neutral-975: #0d1013;
 
   /* Programmatic Flow Electric-Lime Ramp (aligned with brand icon #C9F155) */
   --flow-100: #f4fce0;
@@ -130,9 +133,11 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
+  /* Surface hierarchy stays monotonic (sunken < surface < raised) across both themes. */
+  /* See ADR 2026-12-19-unified-light-dark-design-language. */
   --surface: var(--neutral-950);
   --surface-raised: var(--neutral-900);
-  --surface-sunken: #292d33;
+  --surface-sunken: var(--neutral-975);
   --surface-scrim: rgba(10, 12, 14, 0.64);
   --surface-deck-dim: rgba(10, 12, 14, 0.28);
 
@@ -140,31 +145,31 @@
   --text-secondary: var(--neutral-300);
   --text-muted: var(--neutral-400);
 
-  --border: var(--neutral-800);
-  --border-strong: var(--neutral-700);
+  --border: #2f343b;
+  --border-strong: #3d424a;
 
   --accent: var(--neutral-100);
   --accent-hover: var(--neutral-200);
-  --accent-subtle: #292d33;
+  --accent-subtle: var(--neutral-850);
   --accent-fg: var(--neutral-950);
 
-  --flow-digits: var(--flow-400);
+  --flow-digits: #b8de4a;
   --flow-cta: var(--flow-400);
   --flow-cta-hover: var(--flow-300);
   --flow-cta-fg: var(--neutral-950);
   --flow-subtle: var(--flow-900);
   --flow-border: var(--flow-800);
-  --flow-fg: #f6fcc5;
+  --flow-fg: #d7f084;
 
   --danger-subtle: var(--danger-900);
   --danger-border: var(--danger-700);
-  --danger-fg: var(--danger-200);
+  --danger-fg: #ea9e9e;
   --danger-cta: var(--danger-400);
   --danger-cta-fg: var(--neutral-950);
 
   --success-subtle: var(--success-900);
   --success-border: var(--success-700);
-  --success-fg: var(--success-200);
+  --success-fg: #63ccb6;
 
   --snackbar-bg: var(--neutral-100);
   --snackbar-fg: var(--neutral-950);
@@ -173,15 +178,15 @@
   --snackbar-danger: var(--danger-700);
 
   --focus-ring: var(--neutral-200);
-  --disabled-bg: #292d33;
+  --disabled-bg: var(--neutral-850);
   --disabled-fg: var(--neutral-600);
   --state-pressed: rgba(244, 245, 246, 0.1);
-  --switch-thumb-off: var(--neutral-300);
+  --switch-thumb-off: var(--neutral-200);
 
-  /* Dark mode expresses depth via raised surface + 1px cool graphite border rather than heavy shadows */
+  /* Dark mode shares the 1px hairline border geometry of light mode with softer ambient casts. */
   --shadow-sm: none;
   --shadow-md: 0 8px 24px rgba(10, 12, 14, 0.32);
   --shadow-lg: 0 18px 40px rgba(10, 12, 14, 0.46);
-  --shadow-inset: inset 0 1px 2px rgba(10, 12, 14, 0.28);
-  --shadow-deck-edge: -1px 0 0 var(--border), -12px 0 28px rgba(10, 12, 14, 0.4);
+  --shadow-inset: inset 0 1px 2px rgba(10, 12, 14, 0.36);
+  --shadow-deck-edge: -12px 0 28px rgba(10, 12, 14, 0.4);
 }

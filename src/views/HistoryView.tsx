@@ -399,7 +399,7 @@ export function HistoryView({
           aria-label="空记录状态"
           className="flex flex-1 flex-col items-center justify-center px-4 py-16 text-center"
         >
-          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-surface-sunken text-text-muted">
+          <div className="flex h-14 w-14 items-center justify-center rounded-full border border-border bg-accent-subtle text-text-muted">
             <Clock className="h-7 w-7" strokeWidth={1.5} aria-hidden="true" />
           </div>
           <h2 className="mt-5 text-lg font-semibold text-text">
@@ -472,7 +472,7 @@ export function HistoryView({
                       className={`relative inline-flex min-h-[40px] shrink-0 items-center rounded-full px-3.5 text-xs transition-colors duration-150 ${
                         selectedFilter === null
                           ? "font-semibold text-accent-fg"
-                          : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
+                          : "bg-accent-subtle font-medium text-text-secondary hover:text-text"
                       }`}
                     >
                       {selectedFilter === null && (
@@ -499,7 +499,7 @@ export function HistoryView({
                       className={`relative inline-flex min-h-[40px] shrink-0 items-center rounded-full px-3.5 text-xs transition-colors duration-150 ${
                         selectedFilter === "__untagged__"
                           ? "font-semibold text-accent-fg"
-                          : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
+                          : "bg-accent-subtle font-medium text-text-secondary hover:text-text"
                       }`}
                     >
                       {selectedFilter === "__untagged__" && (
@@ -531,7 +531,7 @@ export function HistoryView({
                           className={`relative inline-flex min-h-[40px] max-w-[140px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs transition-colors duration-150 ${
                             active
                               ? "font-semibold text-accent-fg"
-                              : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
+                              : "bg-accent-subtle font-medium text-text-secondary hover:text-text"
                           }`}
                         >
                           {active && (
@@ -641,7 +641,7 @@ export function HistoryView({
 
               {activeFilterChips.length > 0 && (
                 <div
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-surface-sunken px-3 py-2 text-xs text-text-secondary"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface-sunken px-3 py-2 text-xs text-text-secondary"
                   aria-label="当前已启用的筛选条件"
                 >
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">

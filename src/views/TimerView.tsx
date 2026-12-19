@@ -238,7 +238,7 @@ export function TimerView({
           <div className="flex items-center gap-2">
             {dndActive && (
               <span
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-surface-sunken px-3 text-xs font-medium text-text-secondary"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-accent-subtle px-3 text-xs font-medium text-text-secondary"
                 aria-label="免打扰已开启"
               >
                 <BellOff className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -286,7 +286,7 @@ export function TimerView({
             <div
               role="group"
               aria-label="计时模式"
-              className="inline-grid grid-cols-2 gap-1 rounded-full bg-surface-sunken p-1"
+              className="inline-grid grid-cols-2 gap-1 rounded-full border border-border bg-surface-sunken p-1"
             >
               {TIMER_MODE_OPTIONS.map((opt) => {
                 const active = selectedTimerMode === opt.value;
@@ -328,7 +328,7 @@ export function TimerView({
 
         {/* Optional Tag Pill */}
         {loading ? (
-          <div className="h-11 w-32 animate-pulse rounded-full bg-surface-sunken" />
+          <div className="h-11 w-32 animate-pulse rounded-full bg-accent-subtle" />
         ) : immersiveActive && !showControls ? (
           <div className="flex min-h-[44px] items-center justify-center">
             {activeTag && (
@@ -378,12 +378,12 @@ export function TimerView({
                 exit={{ opacity: 0 }}
                 className="flex w-full flex-col items-center gap-4"
               >
-                <div className="h-12 w-full animate-pulse rounded-md bg-surface-sunken" />
+                <div className="h-12 w-full animate-pulse rounded-md bg-accent-subtle" />
                 <div className="flex gap-2">
                   {[0, 1, 2, 3].map((i) => (
                     <div
                       key={i}
-                      className="h-10 w-14 animate-pulse rounded-full bg-surface-sunken"
+                      className="h-10 w-14 animate-pulse rounded-full bg-accent-subtle"
                     />
                   ))}
                 </div>
@@ -456,7 +456,7 @@ export function TimerView({
             className="flex w-full items-center justify-center gap-3"
           >
             {loading ? (
-              <div className="h-[52px] w-full max-w-[260px] animate-pulse rounded-full bg-surface-sunken" />
+              <div className="h-[52px] w-full max-w-[260px] animate-pulse rounded-full bg-accent-subtle" />
             ) : isIdle ? (
               <motion.button
                 type="button"
