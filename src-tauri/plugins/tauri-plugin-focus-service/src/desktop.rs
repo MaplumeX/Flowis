@@ -2,9 +2,10 @@ use serde::de::DeserializeOwned;
 use tauri::{plugin::PluginApi, AppHandle, Runtime};
 
 use crate::{
-    BackInterceptPayload, BackgroundReminderStatus, CuePayload, FocusDndPayload,
-    ForegroundTimerPayload, HapticPayload, ImmersiveModePayload, PermissionResponse, Result,
-    ScreenOnPayload, SystemBarsPayload,
+    BackInterceptPayload, BackgroundReminderStatus, CheckUpdatePayload, CuePayload,
+    DownloadUpdatePayload, ExternalUrlPayload, FocusDndPayload, ForegroundTimerPayload,
+    HapticPayload, ImmersiveModePayload, InstallLaunchResult, PermissionResponse, Result,
+    ScreenOnPayload, SystemBarsPayload, UpdateCheckResult,
 };
 
 pub fn init<R: Runtime, C: DeserializeOwned>(
@@ -80,6 +81,50 @@ impl<R: Runtime> FocusService<R> {
     }
 
     pub fn open_dnd_settings(&self) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn check_app_update(&self, _payload: CheckUpdatePayload) -> Result<UpdateCheckResult> {
+        Ok(UpdateCheckResult {
+            supported: false,
+            latest_version: None,
+            pub_date: None,
+            notes: None,
+            apk_url: None,
+            sha256: None,
+            size: None,
+            release_page_url: None,
+        })
+    }
+
+    pub fn can_install_packages(&self) -> Result<PermissionResponse> {
+        Ok(PermissionResponse { granted: false })
+    }
+
+    pub fn download_and_install_update(
+        &self,
+        _payload: DownloadUpdatePayload,
+    ) -> Result<InstallLaunchResult> {
+        Ok(InstallLaunchResult {
+            status: "unsupported".to_string(),
+        })
+    }
+
+    pub fn reopen_cached_installer(&self) -> Result<InstallLaunchResult> {
+        Ok(InstallLaunchResult {
+            status: "unsupported".to_string(),
+        })
+    }
+
+    pub fn cancel_update_download(&self) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn open_unknown_sources_settings(&self) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn open_external_url(&self, _payload: ExternalUrlPayload) -> Result<()> {
         Ok(())
     }
 }

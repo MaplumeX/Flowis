@@ -18,8 +18,11 @@ interface SettingsViewProps {
   settings: AppSettings;
   loading?: boolean;
   error?: string | null;
+  appVersion?: string;
+  hasUpdate?: boolean;
   onSave: (next: AppSettings) => Promise<void>;
   onReload?: () => Promise<void>;
+  onOpenAbout?: () => void;
 }
 
 const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
@@ -96,7 +99,7 @@ function SegmentedControl<T extends string | number>({
   );
 }
 
-function SettingSwitch({
+export function SettingSwitch({
   checked,
   label,
   disabled = false,
@@ -143,8 +146,11 @@ export function SettingsView({
   settings,
   loading = false,
   error = null,
+  appVersion,
+  hasUpdate = false,
   onSave,
   onReload,
+  onOpenAbout,
 }: SettingsViewProps) {
   const [saving, setSaving] = useState(false);
   const [graceDraft, setGraceDraft] = useState(() => String(settings.graceSec));
@@ -596,6 +602,51 @@ export function SettingsView({
           )}
         </div>
       </section>
+
+      {/* Group 4: About */}
+      {onOpenAbout && (
+        <section aria-label="关于">
+          <h2 className="mb-2 px-1 text-xs font-semibold tracking-wide text-text-muted">
+            关于
+          </h2>
+          <div className="surface-card overflow-hidden">
+            <button
+              type="button"
+              onClick={() => {
+                hapticTap(bridge);
+                onOpenAbout();
+              }}
+              className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-surface-sunken/60"
+            >
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-text">关于 Flowis</p>
+                <p className="mt-0.5 text-xs text-text-muted">
+                  {hasUpdate ? "发现新版本，点击查看与更新" : "版本信息、更新与项目链接"}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {hasUpdate && (
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: "var(--flow-digits)" }}
+                  />
+                )}
+                {appVersion && (
+                  <span className="tabular-digits text-xs font-medium text-text-muted">
+                    v{appVersion}
+                  </span>
+                )}
+                <ChevronRight
+                  className="h-4 w-4 text-text-muted"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              </div>
+            </button>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

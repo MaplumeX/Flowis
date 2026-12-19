@@ -159,4 +159,50 @@ describe("createMockBridge state machine parity", () => {
     expect(stats.hourlyBuckets).toHaveLength(24);
     expect(stats.trendBuckets).toHaveLength(7);
   });
+
+  it("persists autoCheckUpdates and mirrors Android updater mock permission flow", async () => {
+    const bridge = createMockBridge({
+      updateCheckResult: {
+        supported: true,
+        latestVersion: "0.2.0",
+        pubDate: "2026-12-19T03:00:00.000Z",
+        notes: "- 新增关于页",
+        apkUrl:
+          "https://github.com/MaplumeX/Flowis/releases/download/v0.2.0/Flowis-v0.2.0-arm64-v8a.apk",
+        sha256: "a".repeat(64),
+        size: 1024,
+        releasePageUrl: "https://github.com/MaplumeX/Flowis/releases/tag/v0.2.0",
+      },
+      installPermissionGranted: false,
+    });
+
+    const settings = await bridge.getSettings();
+    expect(settings.autoCheckUpdates).toBe(true);
+    const saved = await bridge.updateSettings({
+      ...settings,
+      autoCheckUpdates: false,
+    });
+    expect(saved.autoCheckUpdates).toBe(false);
+
+    const check = await bridge.checkAppUpdate("https://github.com/MaplumeX/Flowis/releases/latest/download/latest.json");
+    expect(check.supported).toBe(true);
+    expect(check.latestVersion).toBe("0.2.0");
+
+    expect(await bridge.canInstallPackages()).toBe(false);
+    const blocked = await bridge.downloadAndInstallUpdate(
+      check.apkUrl!,
+      check.sha256!,
+      check.size,
+    );
+    expect(blocked.status).toBe("needs_permission");
+
+    await bridge.openUnknownSourcesSettings();
+    expect(await bridge.canInstallPackages()).toBe(true);
+    const launched = await bridge.downloadAndInstallUpdate(
+      check.apkUrl!,
+      check.sha256!,
+      check.size,
+    );
+    expect(launched.status).toBe("installer_launched");
+  });
 });

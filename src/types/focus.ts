@@ -40,6 +40,7 @@ export interface AppSettings {
   lastDurationMin: number;
   focusModeEnabled: boolean;
   focusModeDnd: boolean;
+  autoCheckUpdates: boolean;
 }
 
 export interface BackgroundReminderStatus {

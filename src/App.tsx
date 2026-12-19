@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { TopBar, type AppRoute } from "./components/TopBar";
 import { useAndroidBack } from "./hooks/useAndroidBack";
+import { useAppUpdater } from "./hooks/useAppUpdater";
 import { useFocusEngine } from "./hooks/useFocusEngine";
 import { hapticTap } from "./lib/haptics";
 import {
@@ -10,6 +11,7 @@ import {
   DECK_PUSH_TRANSITION,
   DECK_ROOT_SCREEN_VARIANTS,
 } from "./lib/motion";
+import { AboutView } from "./views/AboutView";
 import { HistoryView } from "./views/HistoryView";
 import { MattersView } from "./views/MattersView";
 import { SettingsView } from "./views/SettingsView";
@@ -23,12 +25,15 @@ function readInitialRoute(): AppRoute {
   if (hashBase === "#history") return "history";
   if (hashBase === "#stats") return "stats";
   if (hashBase === "#settings") return "settings";
+  if (hashBase === "#about") return "about";
   return "timer";
 }
 
 function buildInitialStack(): AppRoute[] {
   const initial = readInitialRoute();
-  return initial === "timer" ? ["timer"] : ["timer", initial];
+  if (initial === "timer") return ["timer"];
+  if (initial === "about") return ["timer", "settings", "about"];
+  return ["timer", initial];
 }
 
 function syncHashForRoute(route: AppRoute) {
@@ -104,6 +109,12 @@ export default function App() {
   );
 
   const isActiveFocus = engine.snapshot.phase !== "idle";
+  const updater = useAppUpdater({
+    bridge: engine.bridge,
+    autoCheckEnabled: engine.settings.autoCheckUpdates,
+    settingsLoaded: !engine.loading && !engine.error,
+    isActiveFocus,
+  });
   const topIndex = stack.length - 1;
   const pushedRoutes = stack.slice(1);
   const showImmersive =
@@ -142,6 +153,7 @@ export default function App() {
               view="timer"
               receded={isActiveFocus}
               activeFocus={isActiveFocus}
+              hasUpdate={updater.hasUpdate}
               onEnterImmersive={engine.enterImmersive}
               onNavigateMatters={() => pushRoute("matters")}
               onNavigateHistory={() => openHistoryWithFilter(null)}
@@ -176,6 +188,11 @@ export default function App() {
               onOpenMatters={() => pushRoute("matters")}
               onReload={engine.reload}
               onDismissPostFinish={engine.dismissPostFinish}
+              updateAvailableVersion={
+                updater.showIdleBanner ? updater.availableUpdate?.version ?? null : null
+              }
+              onOpenAbout={() => pushRoute("about")}
+              onDismissUpdateBanner={updater.dismissBanner}
             />
           </div>
 
@@ -250,14 +267,40 @@ export default function App() {
                       }
                       onGoToTimer={() => pushRoute("timer")}
                     />
+                  ) : route === "about" ? (
+                    <AboutView
+                      bridge={engine.bridge}
+                      appVersion={updater.appVersion}
+                      autoCheckUpdates={engine.settings.autoCheckUpdates}
+                      status={updater.status}
+                      availableUpdate={updater.availableUpdate}
+                      progress={updater.progress}
+                      errorMessage={updater.errorMessage}
+                      lastCheckedAt={updater.lastCheckedAt}
+                      onToggleAutoCheck={async (next) => {
+                        await engine.saveSettings({
+                          ...engine.settings,
+                          autoCheckUpdates: next,
+                        });
+                      }}
+                      onCheckUpdates={() => updater.checkForUpdates({ silent: false })}
+                      onDownloadAndInstall={updater.startDownloadAndInstall}
+                      onReopenInstaller={updater.reopenInstaller}
+                      onCancelDownload={updater.cancelDownload}
+                      onOpenPermissionSettings={updater.openPermissionSettings}
+                      onOpenExternalUrl={updater.openExternalUrl}
+                    />
                   ) : (
                     <SettingsView
                       bridge={engine.bridge}
                       settings={engine.settings}
                       loading={engine.loading}
                       error={engine.error}
+                      appVersion={updater.appVersion}
+                      hasUpdate={updater.hasUpdate}
                       onSave={engine.saveSettings}
                       onReload={engine.reload}
+                      onOpenAbout={() => pushRoute("about")}
                     />
                   )}
                 </div>

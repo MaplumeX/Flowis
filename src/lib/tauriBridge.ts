@@ -19,6 +19,7 @@ import {
   type TimerSnapshot,
   type TrendBucket,
 } from "../types/focus";
+import type { InstallLaunchResult, UpdateCheckResult } from "./updater";
 
 export interface FocusBridge {
   getTimerSnapshot(): Promise<TimerSnapshot>;
@@ -51,6 +52,17 @@ export interface FocusBridge {
   setBackIntercept(enabled: boolean): Promise<void>;
   setImmersiveMode(enabled: boolean): Promise<void>;
   openDndSettings(): Promise<void>;
+  checkAppUpdate(manifestUrl: string): Promise<UpdateCheckResult>;
+  canInstallPackages(): Promise<boolean>;
+  downloadAndInstallUpdate(
+    apkUrl: string,
+    sha256: string,
+    size: number | null,
+  ): Promise<InstallLaunchResult>;
+  reopenCachedInstaller(): Promise<InstallLaunchResult>;
+  cancelUpdateDownload(): Promise<void>;
+  openUnknownSourcesSettings(): Promise<void>;
+  openExternalUrl(url: string): Promise<void>;
 }
 
 export function isTauriRuntime(): boolean {
@@ -103,6 +115,15 @@ function createTauriBridge(): FocusBridge {
     setBackIntercept: (enabled) => invoke("set_back_intercept", { enabled }),
     setImmersiveMode: (enabled) => invoke("set_immersive_mode", { enabled }),
     openDndSettings: () => invoke("open_dnd_settings"),
+    checkAppUpdate: (manifestUrl) =>
+      invoke("check_app_update", { manifestUrl }),
+    canInstallPackages: () => invoke("can_install_packages"),
+    downloadAndInstallUpdate: (apkUrl, sha256, size) =>
+      invoke("download_and_install_update", { apkUrl, sha256, size }),
+    reopenCachedInstaller: () => invoke("reopen_cached_installer"),
+    cancelUpdateDownload: () => invoke("cancel_update_download"),
+    openUnknownSourcesSettings: () => invoke("open_unknown_sources_settings"),
+    openExternalUrl: (url) => invoke("open_external_url", { url }),
   };
 }
 
@@ -127,6 +148,8 @@ export function createMockBridge(options?: {
   richHistory?: boolean;
   now?: () => number;
   backgroundReminderStatus?: BackgroundReminderStatus;
+  updateCheckResult?: UpdateCheckResult;
+  installPermissionGranted?: boolean;
 }): FocusBridge {
   const nowFn = options?.now ?? (() => Date.now());
   const baseNow = nowFn();
@@ -137,6 +160,17 @@ export function createMockBridge(options?: {
       batteryOptimizationIgnored: true,
       dndGranted: false,
     };
+  let installPermissionGranted = options?.installPermissionGranted ?? true;
+  const mockUpdateResult: UpdateCheckResult = options?.updateCheckResult ?? {
+    supported: false,
+    latestVersion: null,
+    pubDate: null,
+    notes: null,
+    apkUrl: null,
+    sha256: null,
+    size: null,
+    releasePageUrl: null,
+  };
 
   let settings: AppSettings = {
     themeMode: "system",
@@ -146,6 +180,7 @@ export function createMockBridge(options?: {
     lastDurationMin: 25,
     focusModeEnabled: Boolean(options?.immersive),
     focusModeDnd: false,
+    autoCheckUpdates: true,
   };
 
   let tags: Tag[] = options?.empty
@@ -782,6 +817,38 @@ export function createMockBridge(options?: {
     async openDndSettings() {
       reminderStatus.dndGranted = true;
     },
+    async checkAppUpdate() {
+      return { ...mockUpdateResult };
+    },
+    async canInstallPackages() {
+      return installPermissionGranted;
+    },
+    async downloadAndInstallUpdate() {
+      if (!mockUpdateResult.supported) {
+        return { status: "unsupported" };
+      }
+      if (!installPermissionGranted) {
+        return { status: "needs_permission" };
+      }
+      return { status: "installer_launched" };
+    },
+    async reopenCachedInstaller() {
+      if (!mockUpdateResult.supported) {
+        return { status: "unsupported" };
+      }
+      return installPermissionGranted
+        ? { status: "installer_launched" }
+        : { status: "needs_permission" };
+    },
+    async cancelUpdateDownload() {},
+    async openUnknownSourcesSettings() {
+      installPermissionGranted = true;
+    },
+    async openExternalUrl(url) {
+      if (typeof window !== "undefined") {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+    },
   };
 }
 
@@ -793,10 +860,29 @@ export function getFocusBridge(): FocusBridge {
       cachedBridge = createTauriBridge();
     } else {
       const override = getPreviewStateOverride();
+      const mockUpdateAvailable: UpdateCheckResult = {
+        supported: true,
+        latestVersion: "0.2.0",
+        pubDate: "2026-12-19T03:00:00.000Z",
+        notes:
+          "- 新增「关于 Flowis」页面，可查看版本号与发布说明\n- 支持应用内静默检查更新、SHA-256 校验与覆盖安装\n- 优化深色模式下设置卡片分隔线层次",
+        apkUrl:
+          "https://github.com/MaplumeX/Flowis/releases/download/v0.2.0/Flowis-v0.2.0-arm64-v8a.apk",
+        sha256: "a".repeat(64),
+        size: 14_680_064,
+        releasePageUrl: "https://github.com/MaplumeX/Flowis/releases/tag/v0.2.0",
+      };
       cachedBridge = createMockBridge({
         empty: override === "empty",
         immersive: override === "immersive",
         richHistory: override !== "empty",
+        updateCheckResult:
+          override === "update-available" ||
+          override === "update-checking" ||
+          override === "update-downloading" ||
+          override === "update-error"
+            ? mockUpdateAvailable
+            : undefined,
       });
     }
   }

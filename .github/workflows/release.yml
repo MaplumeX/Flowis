@@ -189,6 +189,7 @@ jobs:
 
       - name: Prepare release artifacts and SHA256SUMS
         env:
+          EXPECTED_VERSION: ${{ needs.verify.outputs.version }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
         run: |
           set -euo pipefail
@@ -197,8 +198,26 @@ jobs:
           cp "src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk" \
             "release-artifacts/${APK_NAME}"
           (cd release-artifacts && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
+
+          # Emit latest.json alongside the APK so Android clients avoid GitHub API rate limits.
+          # See ADR 2026-12-19-android-in-app-updater-and-about-view.
+          PREV_TAG="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -Fxv "${RELEASE_TAG}" | head -n 1 || true)"
+          if [ -n "${PREV_TAG}" ]; then
+            git log --no-merges --pretty=format:"- %s" "${PREV_TAG}..HEAD" | head -n 20 > release-notes.txt || true
+          else
+            git log --no-merges --pretty=format:"- %s" -n 10 > release-notes.txt || true
+          fi
+          node scripts/release-manifest.mjs \
+            --version "${EXPECTED_VERSION}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --apk "release-artifacts/${APK_NAME}" \
+            --sums "release-artifacts/SHA256SUMS.txt" \
+            --notes-file release-notes.txt \
+            --out "release-artifacts/latest.json"
+
           ls -lh release-artifacts
           cat release-artifacts/SHA256SUMS.txt
+          cat release-artifacts/latest.json
 
       - name: Cleanup temporary keystore
         if: always()
@@ -237,6 +256,7 @@ jobs:
           gh release create "${RELEASE_TAG}" \
             "release-artifacts/${APK_NAME}" \
             "release-artifacts/SHA256SUMS.txt" \
+            "release-artifacts/latest.json" \
             --target "${GITHUB_SHA}" \
             --title "Flowis ${RELEASE_TAG}" \
             --notes "$(cat release-notes-header.md)" \

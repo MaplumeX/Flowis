@@ -33,7 +33,7 @@ Flowis uses **Tauri v2 + React 19 + TypeScript + Vite + Tailwind CSS v4** with a
   - `tags (id, name, color_key, created_at_ms, archived_at_ms)`
   - `focus_sessions (id, tag_id REFERENCES tags(id) ON DELETE SET NULL, started_at_ms, ended_at_ms, planned_sec, actual_focus_sec, overtime_sec, paused_sec, status)`
   - `active_session (singleton row)` — persisted on every state transition so process termination / cold relaunch reconstructs the exact countdown or `+MM:SS` overtime state immediately.
-  - `app_settings (key, value)` — stores `theme_mode` (`system | light | dark`), `grace_sec` (`0–3600`, default `30`), `cue_mode` (`sound_vibrate | vibrate | silent`), `keep_screen_on` (default `false`), `last_duration_min` (default `25`), `focus_mode_enabled` (default `false`), and `focus_mode_dnd` (default `false`).
+  - `app_settings (key, value)` — stores `theme_mode` (`system | light | dark`), `grace_sec` (`0–3600`, default `30`), `cue_mode` (`sound_vibrate | vibrate | silent`), `keep_screen_on` (default `false`), `last_duration_min` (default `25`), `focus_mode_enabled` (default `false`), `focus_mode_dnd` (default `false`), and `auto_check_updates` (default `true`, added in [the Android in-app auto-updater and About view decision](../feature/2026-12-19-android-in-app-updater-and-about-view.md), which also introduces a read-only exception strictly for public GitHub Releases checks and APK downloads).
 - Deleting a tag sets `tag_id = NULL` on linked sessions rather than deleting historical focus time.
 
 ### Android background reliability & cross-platform boundary

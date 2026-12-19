@@ -105,6 +105,10 @@ impl CueMode {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -117,6 +121,8 @@ pub struct AppSettings {
     pub focus_mode_enabled: bool,
     #[serde(default)]
     pub focus_mode_dnd: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
 }
 
 impl Default for AppSettings {
@@ -129,6 +135,7 @@ impl Default for AppSettings {
             last_duration_min: 25,
             focus_mode_enabled: false,
             focus_mode_dnd: false,
+            auto_check_updates: true,
         }
     }
 }

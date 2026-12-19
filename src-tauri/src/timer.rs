@@ -386,6 +386,7 @@ mod tests {
                 last_duration_min: 45,
                 focus_mode_enabled: true,
                 focus_mode_dnd: true,
+                auto_check_updates: false,
             })
             .unwrap();
         assert_eq!(db.get_settings().unwrap(), saved);

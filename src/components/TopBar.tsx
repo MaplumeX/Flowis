@@ -9,12 +9,19 @@ import {
 } from "lucide-react";
 import { SNAPPY_TAP } from "../lib/motion";
 
-export type AppRoute = "timer" | "matters" | "history" | "stats" | "settings";
+export type AppRoute =
+  | "timer"
+  | "matters"
+  | "history"
+  | "stats"
+  | "settings"
+  | "about";
 
 interface TopBarProps {
   view: AppRoute;
   receded?: boolean;
   activeFocus?: boolean;
+  hasUpdate?: boolean;
   onEnterImmersive?: () => void;
   onBack?: () => void;
   onNavigateMatters?: () => void;
@@ -27,6 +34,7 @@ export function TopBar({
   view,
   receded = false,
   activeFocus = false,
+  hasUpdate = false,
   onEnterImmersive,
   onBack,
   onNavigateMatters,
@@ -42,7 +50,9 @@ export function TopBar({
           ? "专注统计"
           : view === "matters"
             ? "事项管理"
-            : "设置";
+            : view === "about"
+              ? "关于"
+              : "设置";
     return (
       <header className="relative z-20 flex h-12 shrink-0 items-center justify-between bg-surface px-5">
         <div className="flex items-center gap-1">
@@ -150,11 +160,20 @@ export function TopBar({
             type="button"
             whileTap={SNAPPY_TAP}
             onClick={onNavigateSettings}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
-            aria-label="打开设置"
+            className="relative inline-flex h-11 w-11 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+            aria-label={hasUpdate && !activeFocus ? "打开设置（有新版本）" : "打开设置"}
             title="设置"
           >
             <Settings className="h-[19px] w-[19px]" strokeWidth={1.75} />
+            {/* Use --flow-digits rather than --flow-cta so the dot stays >=4.5:1 on light surfaces. */}
+            {/* See ADR 2026-12-19-graphite-lime-color-system. */}
+            {hasUpdate && !activeFocus && (
+              <span
+                aria-hidden="true"
+                className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full"
+                style={{ backgroundColor: "var(--flow-digits)" }}
+              />
+            )}
           </motion.button>
         </div>
       </div>

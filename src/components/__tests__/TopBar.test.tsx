@@ -48,4 +48,21 @@ describe("TopBar", () => {
     fireEvent.click(screen.getByRole("button", { name: "返回" }));
     expect(onBack).toHaveBeenCalledTimes(1);
   });
+
+  it("marks Settings with update indicator only when not in active focus and renders About header", () => {
+    const { rerender } = render(
+      <TopBar view="timer" hasUpdate activeFocus={false} />
+    );
+    expect(
+      screen.getByRole("button", { name: "打开设置（有新版本）" })
+    ).toBeInTheDocument();
+
+    rerender(<TopBar view="timer" hasUpdate activeFocus />);
+    expect(
+      screen.getByRole("button", { name: "打开设置" })
+    ).toBeInTheDocument();
+
+    rerender(<TopBar view="about" onBack={vi.fn()} />);
+    expect(screen.getByRole("heading", { name: "关于" })).toBeInTheDocument();
+  });
 });

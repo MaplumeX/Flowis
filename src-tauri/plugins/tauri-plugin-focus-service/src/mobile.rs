@@ -5,9 +5,10 @@ use tauri::{
 };
 
 use crate::{
-    BackInterceptPayload, BackgroundReminderStatus, CuePayload, FocusDndPayload,
-    ForegroundTimerPayload, HapticPayload, ImmersiveModePayload, PermissionResponse, Result,
-    ScreenOnPayload, SystemBarsPayload,
+    BackInterceptPayload, BackgroundReminderStatus, CheckUpdatePayload, CuePayload,
+    DownloadUpdatePayload, ExternalUrlPayload, FocusDndPayload, ForegroundTimerPayload,
+    HapticPayload, ImmersiveModePayload, InstallLaunchResult, PermissionResponse, Result,
+    ScreenOnPayload, SystemBarsPayload, UpdateCheckResult,
 };
 
 const PLUGIN_IDENTIFIER: &str = "com.flowis.focusservice";
@@ -113,6 +114,51 @@ impl<R: Runtime> FocusService<R> {
     pub fn open_dnd_settings(&self) -> Result<()> {
         self.0
             .run_mobile_plugin::<()>("openDndSettings", ())
+            .map_err(Into::into)
+    }
+
+    pub fn check_app_update(&self, payload: CheckUpdatePayload) -> Result<UpdateCheckResult> {
+        self.0
+            .run_mobile_plugin("checkAppUpdate", payload)
+            .map_err(Into::into)
+    }
+
+    pub fn can_install_packages(&self) -> Result<PermissionResponse> {
+        self.0
+            .run_mobile_plugin("canInstallPackages", ())
+            .map_err(Into::into)
+    }
+
+    pub fn download_and_install_update(
+        &self,
+        payload: DownloadUpdatePayload,
+    ) -> Result<InstallLaunchResult> {
+        self.0
+            .run_mobile_plugin("downloadAndInstallUpdate", payload)
+            .map_err(Into::into)
+    }
+
+    pub fn reopen_cached_installer(&self) -> Result<InstallLaunchResult> {
+        self.0
+            .run_mobile_plugin("reopenCachedInstaller", ())
+            .map_err(Into::into)
+    }
+
+    pub fn cancel_update_download(&self) -> Result<()> {
+        self.0
+            .run_mobile_plugin::<()>("cancelUpdateDownload", ())
+            .map_err(Into::into)
+    }
+
+    pub fn open_unknown_sources_settings(&self) -> Result<()> {
+        self.0
+            .run_mobile_plugin::<()>("openUnknownSourcesSettings", ())
+            .map_err(Into::into)
+    }
+
+    pub fn open_external_url(&self, payload: ExternalUrlPayload) -> Result<()> {
+        self.0
+            .run_mobile_plugin::<()>("openExternalUrl", payload)
             .map_err(Into::into)
     }
 }

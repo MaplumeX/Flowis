@@ -9,6 +9,7 @@ import {
   Pause,
   Play,
   Sun,
+  X,
 } from "lucide-react";
 import { DurationRuler } from "../components/DurationRuler";
 import { FinishConfirmSheet } from "../components/FinishConfirmSheet";
@@ -59,6 +60,9 @@ interface TimerViewProps {
   onOpenMatters: () => void;
   onReload: () => Promise<void>;
   onDismissPostFinish: () => void;
+  updateAvailableVersion?: string | null;
+  onOpenAbout?: () => void;
+  onDismissUpdateBanner?: () => void;
 }
 
 export function TimerView({
@@ -87,6 +91,9 @@ export function TimerView({
   onOpenMatters,
   onReload,
   onDismissPostFinish,
+  updateAvailableVersion = null,
+  onOpenAbout,
+  onDismissUpdateBanner,
 }: TimerViewProps) {
   const [tagSheetMode, setTagSheetMode] = useState<
     null | "current" | "post_finish"
@@ -308,6 +315,47 @@ export function TimerView({
                 onAssignTag={() => setTagSheetMode("post_finish")}
                 onDismiss={onDismissPostFinish}
               />
+            ) : isIdle && updateAvailableVersion && onOpenAbout ? (
+              <motion.div
+                key="timer-update-hint"
+                variants={TOAST_VARIANTS}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="flex items-center justify-between gap-2 rounded-full border border-border bg-surface-raised py-1.5 pl-3.5 pr-1.5 text-xs text-text-secondary"
+                style={{ boxShadow: "var(--shadow-sm)" }}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    hapticTap();
+                    onOpenAbout();
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left transition-colors duration-150 hover:text-text"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: "var(--flow-digits)" }}
+                  />
+                  <span className="truncate font-medium">
+                    发现新版本 v{updateAvailableVersion} · 查看
+                  </span>
+                </button>
+                {onDismissUpdateBanner && (
+                  <button
+                    type="button"
+                    aria-label="暂时忽略更新提示"
+                    onClick={() => {
+                      hapticTap();
+                      onDismissUpdateBanner();
+                    }}
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-surface-sunken hover:text-text"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={2} />
+                  </button>
+                )}
+              </motion.div>
             ) : null}
           </AnimatePresence>
         )}
