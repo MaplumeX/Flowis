@@ -697,7 +697,6 @@ export function HistoryView({
               sessions={data.sessions}
               loading={loading}
               hasMore={data.hasMore}
-              totalCount={data.totalCount}
               loadingMore={loadingMore}
               loadMoreError={loadMoreError}
               onSelectSession={setEditingSession}

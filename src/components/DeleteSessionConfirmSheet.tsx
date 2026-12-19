@@ -34,8 +34,7 @@ export function DeleteSessionConfirmSheet({
             删除这条专注记录？
           </h2>
           <p className="mt-2 text-sm text-text-secondary">
-            将移除这段 {formatDurationZh(session.actualFocusSec)}{" "}
-            的记录，今日与本周统计会同步扣减，删除后无法撤销。
+            将移除这段 {formatDurationZh(session.actualFocusSec)} 的记录。
           </p>
 
           <div className="mt-6 grid grid-cols-2 gap-3">

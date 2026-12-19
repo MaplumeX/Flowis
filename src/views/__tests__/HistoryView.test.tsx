@@ -56,7 +56,7 @@ describe("HistoryView", () => {
     fireEvent.click(screen.getAllByRole("button", { name: /^编辑专注记录/ })[0]);
     expect(screen.getByRole("heading", { name: "编辑专注记录" })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("备注（可选）"), {
+    fireEvent.change(screen.getByLabelText("备注"), {
       target: { value: "已更新复盘备注" },
     });
     fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
@@ -301,7 +301,7 @@ describe("HistoryView", () => {
     fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
     await waitFor(() => {
       expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(55);
-      expect(screen.getByText("已显示全部 55 条记录")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "加载更多" })).not.toBeInTheDocument();
     });
   });
 

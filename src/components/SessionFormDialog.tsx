@@ -315,11 +315,6 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
       dismissDisabled={submitting}
       maxHeightClassName="max-h-[86dvh]"
       title={mode === "create" ? "补记专注" : "编辑专注记录"}
-      subtitle={
-        mode === "create"
-          ? "补记已完成的专注时段，计入汇总、统计与连胜"
-          : "调整关联事项、时间或补充复盘备注"
-      }
       footer={
         <div
           className={`flex items-center gap-2 ${
@@ -526,7 +521,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
         {/* Matter selection */}
         <fieldset className="border-0 p-0">
           <legend className="text-xs font-medium text-text-secondary">
-            关联事项（可选）
+            关联事项
           </legend>
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
             <motion.button
@@ -609,7 +604,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
               htmlFor={noteId}
               className="text-xs font-medium text-text-secondary"
             >
-              备注（可选）
+              备注
             </label>
             <span
               className={`tabular-digits text-xs ${

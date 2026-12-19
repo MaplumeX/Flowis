@@ -400,9 +400,6 @@ export function MattersView({
               <p className="text-sm font-medium text-text-secondary">
                 当前没有进行中的事项
               </p>
-              <p className="mt-1 text-xs text-text-muted">
-                你可以新建事项，或从下方「已归档」分区恢复常用事项。
-              </p>
             </div>
           ) : isSorting ? (
             <Reorder.Group

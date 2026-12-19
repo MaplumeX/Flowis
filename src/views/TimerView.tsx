@@ -404,45 +404,7 @@ export function TimerView({
                   disabled={busyAction}
                 />
               </motion.div>
-            ) : isIdle && isCountUp ? (
-              <motion.div
-                key="stage-count-up-idle"
-                variants={STAGE_SWAP_VARIANTS}
-                initial="initial"
-                animate="animate"
-                exit="exit"
-                className="text-center text-xs text-text-muted"
-              >
-                随时开始，随时暂停，满 1 分钟自动记入记录
-              </motion.div>
-            ) : (
-              <motion.div
-                key={`stage-hint-${isCountUp ? "cu" : effectivePhase}-${isPaused ? "p" : "r"}-${immersiveActive ? "i" : "n"}`}
-                variants={STAGE_SWAP_VARIANTS}
-                initial="initial"
-                animate="animate"
-                exit="exit"
-                className="text-center text-xs text-text-muted transition-opacity duration-250"
-                style={{ opacity: showControls ? 1 : 0 }}
-                aria-hidden={!showControls}
-              >
-                {isPaused
-                  ? isGrace
-                    ? "缓冲期内结束仍记为按时完成"
-                    : "暂停时段不会计入有效专注时长"
-                  : isCountUp
-                    ? immersiveActive
-                      ? "轻触屏幕空白处可收起或唤出控制"
-                      : "无目标上限，准备好了可先暂停再结束"
-                    : isOvertime
-                      ? "保持专注节奏，准备好了可先暂停再结束"
-                      : isGrace
-                        ? "未操作将在缓冲结束后自动切入心流正向计时"
-                        : immersiveActive
-                          ? "轻触屏幕空白处可收起或唤出控制"
-                          : "可随时点击上方事项补充或更换分类"}
-              </motion.div>
-            )}
+            ) : null}
           </AnimatePresence>
         </div>
       </section>
