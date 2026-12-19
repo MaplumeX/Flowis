@@ -113,7 +113,9 @@ export function StatsTimeAndStatus({
       label: "心流超时",
       count: statusBreakdown.overtimeCount,
       focusSec: statusBreakdown.overtimeFocusSec,
-      color: "var(--flow-cta)",
+      // Uses --flow-digits rather than --flow-cta so light-mode indicators stay readable on white cards.
+      // See ADR 2026-12-19-graphite-lime-color-system.
+      color: "var(--flow-digits)",
     },
     {
       key: "early_ended",
