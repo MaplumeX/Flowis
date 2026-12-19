@@ -126,8 +126,10 @@ export function SessionTimeline({
                       </div>
 
                       <p className="tabular-digits mt-1.5 text-xs text-text-muted">
-                        {formatTimeRange(session.startedAtMs, session.endedAtMs)} · 目标{" "}
-                        {Math.round(session.plannedSec / 60)}m
+                        {formatTimeRange(session.startedAtMs, session.endedAtMs)} ·{" "}
+                        {session.plannedSec === 0
+                          ? "正计时"
+                          : `目标 ${Math.round(session.plannedSec / 60)}m`}
                       </p>
 
                       {session.note && (

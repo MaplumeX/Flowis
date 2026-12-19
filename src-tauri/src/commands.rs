@@ -102,6 +102,17 @@ pub fn start_focus<R: Runtime>(
 }
 
 #[tauri::command]
+pub fn start_count_up<R: Runtime>(
+    app: AppHandle<R>,
+    db: State<'_, Database>,
+    tag_id: Option<String>,
+) -> Result<TimerSnapshot, String> {
+    let snap = FocusEngine::start_count_up(&db, tag_id, now_epoch_ms()).map_err(err_str)?;
+    sync_foreground_service(&app, &db, true);
+    Ok(snap)
+}
+
+#[tauri::command]
 pub fn pause_focus<R: Runtime>(
     app: AppHandle<R>,
     db: State<'_, Database>,

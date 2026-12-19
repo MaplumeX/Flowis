@@ -6,6 +6,7 @@ import { TimerDisplay } from "../TimerDisplay";
 function makeSnapshot(overrides: Partial<TimerSnapshot> = {}): TimerSnapshot {
   return {
     phase: "idle",
+    timerMode: "countdown",
     sessionId: "s-1",
     tagId: null,
     startedAtMs: 1_700_000_000_000,
@@ -135,5 +136,49 @@ describe("TimerDisplay grace countdown", () => {
 
     const bar = container.querySelector(".bg-flow-cta") as HTMLElement | null;
     expect(bar?.style.transform).toBe("scaleX(1)");
+  });
+
+  it("renders count-up idle at 00:00 and active >= 100m as H:MM:SS without progress bar or lime", () => {
+    const idleRender = render(
+      <TimerDisplay
+        loading={false}
+        selectedDurationMin={25}
+        selectedTimerMode="count_up"
+        snapshot={makeSnapshot({
+          phase: "idle",
+          timerMode: "count_up",
+        })}
+      />
+    );
+
+    expect(screen.getByRole("timer")).toHaveTextContent("00:00");
+    expect(screen.getByText("正计时模式")).toBeInTheDocument();
+    expect(screen.getByText("不设目标时长，结束时记录实际专注")).toBeInTheDocument();
+    idleRender.unmount();
+
+    const { container } = render(
+      <TimerDisplay
+        loading={false}
+        selectedDurationMin={25}
+        selectedTimerMode="count_up"
+        snapshot={makeSnapshot({
+          phase: "focusing",
+          timerMode: "count_up",
+          plannedSec: 0,
+          graceSec: 0,
+          elapsedFocusSec: 6305,
+          remainingSec: 0,
+          overtimeSec: 0,
+        })}
+      />
+    );
+
+    const timer = screen.getByRole("timer");
+    expect(timer).toHaveTextContent("1:45:05");
+    expect(timer.className).not.toContain("text-flow-digits");
+    expect(screen.getByText("正计时中")).toBeInTheDocument();
+    expect(screen.getByText("已累计专注 1h 45m")).toBeInTheDocument();
+    expect(container.querySelector(".bg-flow-cta")).toBeNull();
+    expect(container.querySelector(".bg-accent")).toBeNull();
   });
 });

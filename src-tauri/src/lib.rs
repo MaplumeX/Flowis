@@ -24,6 +24,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_timer_snapshot,
             commands::start_focus,
+            commands::start_count_up,
             commands::pause_focus,
             commands::resume_focus,
             commands::finish_focus,

@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::models::{
     ActiveSessionRecord, AppSettings, CueMode, FocusSession, HistoryPayload, HistoryQuery,
     HistorySummary, HourlyBucket, SessionStatus, StatsPayload, StatsQuery, StatusBreakdown,
-    StreakSummary, Tag, TagStatItem, ThemeMode, TrendBucket, UpdateSessionInput,
+    StreakSummary, Tag, TagStatItem, ThemeMode, TimerMode, TrendBucket, UpdateSessionInput,
 };
 
 #[derive(Debug, Error)]
@@ -253,6 +253,7 @@ impl Database {
                         settings.last_duration_min = min.clamp(MIN_DURATION_MIN, MAX_DURATION_MIN);
                     }
                 }
+                "last_timer_mode" => settings.last_timer_mode = TimerMode::from_db(&v),
                 "quick_durations_min" => {
                     if let Ok(parsed) = serde_json::from_str::<Vec<u32>>(&v) {
                         settings.quick_durations_min = normalize_quick_durations(&parsed);
@@ -276,6 +277,7 @@ impl Database {
             last_duration_min: settings
                 .last_duration_min
                 .clamp(MIN_DURATION_MIN, MAX_DURATION_MIN),
+            last_timer_mode: settings.last_timer_mode,
             quick_durations_min: normalize_quick_durations(&settings.quick_durations_min),
             focus_mode_enabled: settings.focus_mode_enabled,
             focus_mode_dnd: settings.focus_mode_dnd,
@@ -300,6 +302,10 @@ impl Database {
             (
                 "last_duration_min",
                 normalized.last_duration_min.to_string(),
+            ),
+            (
+                "last_timer_mode",
+                normalized.last_timer_mode.as_str().to_string(),
             ),
             ("quick_durations_min", quick_durations_json),
             (
@@ -347,6 +353,16 @@ impl Database {
             "INSERT INTO app_settings (key, value) VALUES ('last_duration_min', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![clamped.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_last_timer_mode(&self, mode: TimerMode) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        conn.execute(
+            "INSERT INTO app_settings (key, value) VALUES ('last_timer_mode', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![mode.as_str()],
         )?;
         Ok(())
     }

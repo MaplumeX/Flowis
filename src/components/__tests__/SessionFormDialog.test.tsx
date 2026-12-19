@@ -163,4 +163,42 @@ describe("SessionFormDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
     expect(onRequestDelete).toHaveBeenCalledWith(overtimeSession);
   });
+
+  it("shows read-only 正计时 badge and tailored warning when editing duration on a count-up session", async () => {
+    const startMs = new Date(2026, 11, 19, 9, 0, 0).getTime();
+    const fixedNow = startMs + 120 * 60_000;
+    const countUpSession: FocusSession = {
+      id: "sess-cu",
+      tagId: null,
+      tagName: null,
+      tagColorKey: null,
+      startedAtMs: startMs,
+      endedAtMs: startMs + 37 * 60_000,
+      plannedSec: 0,
+      actualFocusSec: 37 * 60,
+      overtimeSec: 0,
+      pausedSec: 0,
+      status: "completed",
+      note: "自由探索",
+    };
+
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    render(
+      <SessionFormDialog
+        mode="edit"
+        open
+        session={countUpSession}
+        tags={TAGS}
+        now={() => fixedNow}
+        onUpdate={onUpdate}
+        onRequestDelete={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText("正计时")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "45m" }));
+    expect(screen.getByText("修改时长后将转为固定时长记录。")).toBeInTheDocument();
+  });
 });

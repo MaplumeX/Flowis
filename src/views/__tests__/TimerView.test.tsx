@@ -6,6 +6,7 @@ import { TimerView } from "../TimerView";
 function makeSnapshot(overrides: Partial<TimerSnapshot> = {}): TimerSnapshot {
   return {
     phase: "idle",
+    timerMode: "countdown",
     sessionId: null,
     tagId: null,
     startedAtMs: null,
@@ -229,5 +230,86 @@ describe("TimerView", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "90m" }));
     expect(props.onChangeDuration).toHaveBeenCalledWith(90);
+  });
+
+  it("switches between countdown and count-up in idle state and hides DurationRuler in count-up", () => {
+    const onChangeTimerMode = vi.fn();
+    const { unmount } = renderTimerView(makeSnapshot({ phase: "idle" }), {
+      selectedTimerMode: "countdown",
+      onChangeTimerMode,
+    });
+
+    const countUpBtn = screen.getByRole("button", { name: "正计时" });
+    expect(screen.getByRole("button", { name: "倒计时" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(screen.getByRole("button", { name: "25m" })).toBeInTheDocument();
+
+    fireEvent.click(countUpBtn);
+    expect(onChangeTimerMode).toHaveBeenCalledWith("count_up");
+    unmount();
+
+    renderTimerView(makeSnapshot({ phase: "idle", timerMode: "count_up" }), {
+      selectedTimerMode: "count_up",
+      onChangeTimerMode,
+    });
+    expect(screen.getByRole("button", { name: "正计时" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(screen.queryByRole("button", { name: "25m" })).not.toBeInTheDocument();
+    expect(screen.getByRole("timer")).toHaveTextContent("00:00");
+  });
+
+  it("shows only pause while count-up runs, warns <60s on paused finish, and saves >=60s directly", () => {
+    const { unmount: unmountRunning } = renderTimerView(
+      makeSnapshot({
+        phase: "focusing",
+        timerMode: "count_up",
+        plannedSec: 0,
+        graceSec: 0,
+        elapsedFocusSec: 120,
+        remainingSec: 0,
+      })
+    );
+
+    expect(screen.queryByRole("group", { name: "计时模式" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "暂停" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /结束/ })).not.toBeInTheDocument();
+    unmountRunning();
+
+    // Paused under 60s -> opens discard confirm sheet
+    const shortPaused = renderTimerView(
+      makeSnapshot({
+        phase: "paused",
+        pausedFromPhase: "focusing",
+        timerMode: "count_up",
+        plannedSec: 0,
+        graceSec: 0,
+        elapsedFocusSec: 30,
+        remainingSec: 0,
+      })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "结束" }));
+    expect(screen.getByText("放弃本次专注？")).toBeInTheDocument();
+    expect(shortPaused.props.onFinish).not.toHaveBeenCalled();
+    shortPaused.unmount();
+
+    // Paused >= 60s -> finishes directly without modal
+    const longPaused = renderTimerView(
+      makeSnapshot({
+        phase: "paused",
+        pausedFromPhase: "focusing",
+        timerMode: "count_up",
+        plannedSec: 0,
+        graceSec: 0,
+        elapsedFocusSec: 120,
+        remainingSec: 0,
+      })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "结束" }));
+    expect(screen.queryByText("提前结束本次专注？")).not.toBeInTheDocument();
+    expect(longPaused.props.onFinish).toHaveBeenCalledTimes(1);
   });
 });

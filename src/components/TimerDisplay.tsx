@@ -6,11 +6,12 @@ import {
   formatTimerDigits,
 } from "../lib/format";
 import { BADGE_SWAP_VARIANTS, EMPHASIZED_DECEL } from "../lib/motion";
-import type { TimerSnapshot } from "../types/focus";
+import type { TimerMode, TimerSnapshot } from "../types/focus";
 
 interface TimerDisplayProps {
   snapshot: TimerSnapshot;
   selectedDurationMin: number;
+  selectedTimerMode?: TimerMode;
   loading: boolean;
   immersive?: boolean;
   controlsVisible?: boolean;
@@ -19,6 +20,7 @@ interface TimerDisplayProps {
 export function TimerDisplay({
   snapshot,
   selectedDurationMin,
+  selectedTimerMode = "countdown",
   loading,
   immersive = false,
   controlsVisible = true,
@@ -42,14 +44,21 @@ export function TimerDisplay({
       ? snapshot.pausedFromPhase
       : snapshot.phase;
 
-  const isOvertime = effectivePhase === "overtime";
-  const isGrace = effectivePhase === "grace_overtime";
   const isPaused = snapshot.phase === "paused";
   const isIdle = snapshot.phase === "idle";
+  const isCountUp = isIdle
+    ? selectedTimerMode === "count_up"
+    : snapshot.timerMode === "count_up";
+  const isOvertime = !isCountUp && effectivePhase === "overtime";
+  const isGrace = !isCountUp && effectivePhase === "grace_overtime";
 
   let digitsText: string;
   if (isIdle) {
-    digitsText = formatTimerDigits(selectedDurationMin * 60);
+    digitsText = isCountUp
+      ? "00:00"
+      : formatTimerDigits(selectedDurationMin * 60);
+  } else if (isCountUp) {
+    digitsText = formatTimerDigits(snapshot.elapsedFocusSec);
   } else if (isOvertime) {
     digitsText = `+${formatTimerDigits(snapshot.overtimeSec)}`;
   } else if (isGrace) {
@@ -72,18 +81,24 @@ export function TimerDisplay({
   const graceRemainingLabel = formatGraceRemaining(graceRemainingSec);
 
   const badgeKey = isPaused
-    ? isOvertime
-      ? "paused-overtime"
-      : isGrace
-        ? "paused-grace"
-        : "paused"
-    : isOvertime
-      ? "overtime"
-      : isGrace
-        ? "grace"
-        : !isIdle
-          ? "focusing"
-          : "idle";
+    ? isCountUp
+      ? "paused-count-up"
+      : isOvertime
+        ? "paused-overtime"
+        : isGrace
+          ? "paused-grace"
+          : "paused"
+    : isCountUp
+      ? isIdle
+        ? "idle-count-up"
+        : "count-up"
+      : isOvertime
+        ? "overtime"
+        : isGrace
+          ? "grace"
+          : !isIdle
+            ? "focusing"
+            : "idle";
 
   const isWideDigits = digitsText.length > 5;
   const hideRestingBadge =
@@ -139,6 +154,14 @@ export function TimerDisplay({
                   <span className="tabular-digits">{graceRemainingLabel}</span>
                 </span>
               </span>
+            ) : isCountUp && !isIdle ? (
+              <span className="text-xs font-medium tracking-wide text-text-muted">
+                正计时中
+              </span>
+            ) : isCountUp && isIdle ? (
+              <span className="text-xs font-medium tracking-wide text-text-muted">
+                正计时模式
+              </span>
             ) : !isIdle ? (
               <span className="text-xs font-medium tracking-wide text-text-muted">
                 专注中 · 目标 {Math.round(snapshot.plannedSec / 60)} 分钟
@@ -175,9 +198,22 @@ export function TimerDisplay({
       </div>
 
       {/* Subtle hairline progress bar while active (GPU scaleX only, zero layout animation) */}
-      <div className="mt-5 flex h-6 flex-col items-center justify-center">
+      <div className="mt-4 flex h-6 flex-col items-center justify-center">
         <AnimatePresence mode="wait" initial={false}>
-          {!isIdle ? (
+          {!isIdle && isCountUp ? (
+            <motion.p
+              key="active-count-up"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.2, ease: EMPHASIZED_DECEL }}
+              className="tabular-digits text-xs text-text-muted transition-opacity duration-250"
+              style={{ opacity: immersive && !controlsVisible ? 0 : 1 }}
+              aria-hidden={immersive && !controlsVisible}
+            >
+              已累计专注 {formatCompactDuration(snapshot.elapsedFocusSec)}
+            </motion.p>
+          ) : !isIdle ? (
             <motion.div
               key="active-progress"
               initial={{ opacity: 0, y: 4 }}
@@ -220,14 +256,16 @@ export function TimerDisplay({
             </motion.div>
           ) : (
             <motion.span
-              key="idle-hint"
+              key={isCountUp ? "idle-hint-count-up" : "idle-hint"}
               initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.2, ease: EMPHASIZED_DECEL }}
               className="text-xs text-text-muted"
             >
-              到点轻提醒，不操作自动延续正向计时
+              {isCountUp
+                ? "不设目标时长，结束时记录实际专注"
+                : "到点轻提醒，不操作自动延续正向计时"}
             </motion.span>
           )}
         </AnimatePresence>

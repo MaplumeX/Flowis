@@ -257,6 +257,7 @@ export default function App() {
               tags={engine.tags}
               snapshot={engine.snapshot}
               selectedDurationMin={engine.selectedDurationMin}
+              selectedTimerMode={engine.selectedTimerMode}
               quickDurationsMin={engine.settings.quickDurationsMin}
               selectedTagId={engine.selectedTagId}
               busyAction={engine.busyAction}
@@ -265,6 +266,7 @@ export default function App() {
               immersiveActive={showImmersive}
               dndActive={engine.dndActive}
               onChangeDuration={engine.setSelectedDurationMin}
+              onChangeTimerMode={engine.setSelectedTimerMode}
               onStart={engine.start}
               onPause={engine.pause}
               onResume={engine.resume}

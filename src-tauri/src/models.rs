@@ -116,6 +116,30 @@ pub fn default_quick_durations_min() -> Vec<u32> {
     DEFAULT_QUICK_DURATIONS_MIN.to_vec()
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TimerMode {
+    #[default]
+    Countdown,
+    CountUp,
+}
+
+impl TimerMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Countdown => "countdown",
+            Self::CountUp => "count_up",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "count_up" => Self::CountUp,
+            _ => Self::Countdown,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -124,6 +148,8 @@ pub struct AppSettings {
     pub cue_mode: CueMode,
     pub keep_screen_on: bool,
     pub last_duration_min: u32,
+    #[serde(default)]
+    pub last_timer_mode: TimerMode,
     #[serde(default = "default_quick_durations_min")]
     pub quick_durations_min: Vec<u32>,
     #[serde(default)]
@@ -142,6 +168,7 @@ impl Default for AppSettings {
             cue_mode: CueMode::SoundVibrate,
             keep_screen_on: false,
             last_duration_min: 25,
+            last_timer_mode: TimerMode::Countdown,
             quick_durations_min: default_quick_durations_min(),
             focus_mode_enabled: false,
             focus_mode_dnd: false,
@@ -176,6 +203,8 @@ pub struct ActiveSessionRecord {
 #[serde(rename_all = "camelCase")]
 pub struct TimerSnapshot {
     pub phase: TimerPhase,
+    #[serde(default)]
+    pub timer_mode: TimerMode,
     pub session_id: Option<String>,
     pub tag_id: Option<String>,
     pub started_at_ms: Option<i64>,
