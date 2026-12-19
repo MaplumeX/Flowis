@@ -3,87 +3,112 @@ import { describe, expect, it, vi } from "vitest";
 import { TopBar } from "../TopBar";
 
 describe("TopBar", () => {
-  it("renders four uniform icon-only navigation buttons on the home screen", () => {
-    const onNavigateMatters = vi.fn();
-    const onNavigateHistory = vi.fn();
-    const onNavigateStats = vi.fn();
-    const onNavigateSettings = vi.fn();
+  it("renders a minimal root timer header with empty right slot when idle", () => {
+    render(<TopBar view="timer" variant="root" activeFocus={false} />);
 
+    expect(screen.getByText("Flowis")).toBeInTheDocument();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("shows only fullscreen re-entry button on timer header during active non-immersive focus", () => {
+    const onEnterImmersive = vi.fn();
     render(
       <TopBar
         view="timer"
-        onNavigateMatters={onNavigateMatters}
-        onNavigateHistory={onNavigateHistory}
-        onNavigateStats={onNavigateStats}
-        onNavigateSettings={onNavigateSettings}
+        variant="root"
+        receded
+        activeFocus
+        onEnterImmersive={onEnterImmersive}
       />
     );
 
-    const matters = screen.getByRole("button", { name: "管理专注事项" });
-    const history = screen.getByRole("button", { name: "查看专注记录" });
-    const stats = screen.getByRole("button", { name: "查看专注统计" });
-    const settings = screen.getByRole("button", { name: "打开设置" });
-
-    for (const btn of [matters, history, stats, settings]) {
-      expect(btn.className).toContain("h-11");
-      expect(btn.className).toContain("w-11");
-    }
-
-    fireEvent.click(matters);
-    fireEvent.click(history);
-    fireEvent.click(stats);
-    fireEvent.click(settings);
-
-    expect(onNavigateMatters).toHaveBeenCalledTimes(1);
-    expect(onNavigateHistory).toHaveBeenCalledTimes(1);
-    expect(onNavigateStats).toHaveBeenCalledTimes(1);
-    expect(onNavigateSettings).toHaveBeenCalledTimes(1);
+    const buttons = screen.getAllByRole("button");
+    expect(buttons).toHaveLength(1);
+    const fullscreenBtn = screen.getByRole("button", {
+      name: "进入专注模式全屏",
+    });
+    expect(fullscreenBtn.className).toContain("h-11");
+    expect(fullscreenBtn.className).toContain("w-11");
+    fireEvent.click(fullscreenBtn);
+    expect(onEnterImmersive).toHaveBeenCalledTimes(1);
   });
 
-  it("renders pushed stats header with back action", () => {
-    const onBack = vi.fn();
-    render(<TopBar view="stats" onBack={onBack} />);
+  it("renders root history, stats, and me headers without back arrows", () => {
+    const onBackfill = vi.fn();
+    const { rerender } = render(
+      <TopBar view="history" variant="root" onBackfill={onBackfill} />
+    );
 
-    expect(screen.getByRole("heading", { name: "专注统计" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "返回" }));
-    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole("heading", { name: "专注记录" })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "返回" })
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "补记专注记录" }));
+    expect(onBackfill).toHaveBeenCalledTimes(1);
+
+    rerender(<TopBar view="stats" variant="root" />);
+    expect(
+      screen.getByRole("heading", { name: "专注统计" })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "返回" })
+    ).not.toBeInTheDocument();
+
+    rerender(<TopBar view="me" variant="root" />);
+    expect(screen.getByRole("heading", { name: "我的" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "返回" })
+    ).not.toBeInTheDocument();
   });
 
-  it("renders backfill button on history header instead of settings", () => {
+  it("renders pushed route headers with back button and backfill action for drill-down history", () => {
     const onBack = vi.fn();
     const onBackfill = vi.fn();
-    render(
-      <TopBar view="history" onBack={onBack} onBackfill={onBackfill} />
-    );
-
-    expect(screen.getByRole("heading", { name: "专注记录" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "打开设置" })).not.toBeInTheDocument();
-    const backfillBtn = screen.getByRole("button", { name: "补记专注记录" });
-    expect(backfillBtn.className).toContain("h-11");
-    expect(backfillBtn.className).toContain("w-11");
-    fireEvent.click(backfillBtn);
-    expect(onBackfill).toHaveBeenCalledTimes(1);
-  });
-
-  it("marks Settings with update indicator only when not in active focus and renders About header", () => {
     const { rerender } = render(
-      <TopBar view="timer" hasUpdate activeFocus={false} />
+      <TopBar
+        view="history"
+        variant="pushed"
+        onBack={onBack}
+        onBackfill={onBackfill}
+      />
     );
+
     expect(
-      screen.getByRole("button", { name: "打开设置（有新版本）" })
+      screen.getByRole("heading", { name: "专注记录" })
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "补记专注记录" }));
+    expect(onBackfill).toHaveBeenCalledTimes(1);
+
+    rerender(<TopBar view="settings-focus" onBack={onBack} />);
+    expect(
+      screen.getByRole("heading", { name: "计时与心流" })
     ).toBeInTheDocument();
 
-    rerender(<TopBar view="timer" hasUpdate activeFocus />);
+    rerender(<TopBar view="settings-display" onBack={onBack} />);
     expect(
-      screen.getByRole("button", { name: "打开设置" })
+      screen.getByRole("heading", { name: "外观与显示" })
     ).toBeInTheDocument();
 
-    rerender(<TopBar view="about" onBack={vi.fn()} />);
+    rerender(<TopBar view="settings-system" onBack={onBack} />);
+    expect(
+      screen.getByRole("heading", { name: "后台与权限" })
+    ).toBeInTheDocument();
+
+    rerender(<TopBar view="about" onBack={onBack} />);
     expect(screen.getByRole("heading", { name: "关于" })).toBeInTheDocument();
 
-    rerender(<TopBar view="account" onBack={vi.fn()} />);
+    rerender(<TopBar view="account" onBack={onBack} />);
     expect(
       screen.getByRole("heading", { name: "账号与同步" })
+    ).toBeInTheDocument();
+
+    rerender(<TopBar view="matters" onBack={onBack} />);
+    expect(
+      screen.getByRole("heading", { name: "事项管理" })
     ).toBeInTheDocument();
   });
 });

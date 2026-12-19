@@ -91,6 +91,20 @@ export const DECK_ROOT_SCREEN_VARIANTS: Variants = {
   },
 };
 
+// Opacity-only swap keeps root tab switches fast and free of layout motion.
+// See ADR 2026-12-19-bottom-tab-navigation-and-me-hub.
+export const TAB_SWAP_VARIANTS: Variants = {
+  initial: { opacity: 0 },
+  animate: {
+    opacity: 1,
+    transition: { duration: 0.15, ease: EMPHASIZED_EASE },
+  },
+  exit: {
+    opacity: 0,
+    transition: { duration: 0.1, ease: EMPHASIZED_EASE },
+  },
+};
+
 export const STAGE_SWAP_VARIANTS: Variants = {
   initial: { opacity: 0, y: 10 },
   animate: {

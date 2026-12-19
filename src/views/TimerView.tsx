@@ -202,7 +202,7 @@ export function TimerView({
 
   return (
     <div
-      className="relative flex flex-1 flex-col justify-between pt-3 pb-4"
+      className="relative flex flex-1 flex-col justify-between pt-2 pb-3"
       data-testid="timer-stage"
       data-immersive-controls={
         immersiveActive ? (showControls ? "visible" : "hidden") : undefined
@@ -280,8 +280,8 @@ export function TimerView({
           immersiveActive ? "gap-4 py-2" : isIdle ? "gap-4 py-2" : "gap-7 py-4"
         }`}
       >
-        {/* Mode Switcher (idle only, keeps Home TopBar at 4 icon buttons for 360px screens) */}
-        {/* See ADR 2026-12-19-count-up-timer-mode and ADR 2026-12-19-focus-statistics-view. */}
+        {/* Mode Switcher (idle only, keeps timer header clean and free of controls) */}
+        {/* See ADR 2026-12-19-count-up-timer-mode and ADR 2026-12-19-bottom-tab-navigation-and-me-hub. */}
         {!loading && isIdle && onChangeTimerMode && (
           <LayoutGroup id="timer-mode-switch">
             <div

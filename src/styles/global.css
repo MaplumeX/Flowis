@@ -188,6 +188,45 @@ input {
   flex-direction: column;
 }
 
+/* On root tab screens BottomNav absorbs env(safe-area-inset-bottom). */
+/* See ADR 2026-12-19-bottom-tab-navigation-and-me-hub. */
+.app-screen-body-tab {
+  padding-bottom: 16px;
+}
+
+.bottom-nav {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Keep idle TimerView fully visible above BottomNav on compact (<= 720px tall) phones
+ * without changing >= 721px spacing or altering TimerView's internal structure.
+ * See ADR 2026-12-19-bottom-tab-navigation-and-me-hub. */
+@media (max-height: 720px) {
+  .app-viewport:not([data-immersive="true"]) .app-screen {
+    padding-top: max(6px, env(safe-area-inset-top));
+  }
+
+  .app-viewport:not([data-immersive="true"]) .app-screen-body-tab {
+    padding-bottom: 6px;
+  }
+
+  .app-viewport:not([data-immersive="true"]) [data-testid="timer-stage"] {
+    padding-top: 2px;
+    padding-bottom: 4px;
+  }
+
+  .app-viewport:not([data-immersive="true"]) [data-testid="timer-stage"] > section {
+    gap: 8px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .app-viewport:not([data-immersive="true"]) [data-testid="immersive-bottom-overlay"] {
+    gap: 8px;
+    padding-top: 4px;
+  }
+}
+
 @layer components {
   /*
    * Keep 1px hairline borders present in both light and dark modes so theme switches never

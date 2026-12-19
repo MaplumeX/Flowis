@@ -54,7 +54,6 @@ interface HistoryViewProps {
   onSessionDeleted?: (session: FocusSession) => void;
   onDataMutated?: () => void;
   onOpenMatters: () => void;
-  onOpenStats?: () => void;
   onGoToTimer: () => void;
 }
 
@@ -94,7 +93,6 @@ export function HistoryView({
   onSessionDeleted,
   onDataMutated,
   onOpenMatters,
-  onOpenStats,
   onGoToTimer,
 }: HistoryViewProps) {
   const [hashPreviewState, setHashPreviewState] = useState<string | null>(() =>
@@ -442,18 +440,7 @@ export function HistoryView({
       ) : !error ? (
         <>
           {/* Today & Week Unified Summary Card */}
-          <SummaryCard
-            summary={data.summary}
-            loading={loading}
-            onOpenStats={
-              onOpenStats
-                ? () => {
-                    hapticTap(bridge);
-                    onOpenStats();
-                  }
-                : undefined
-            }
-          />
+          <SummaryCard summary={data.summary} loading={loading} />
 
           {/* Matter Filter Bar + Filter Dialog & Matters Management Triggers */}
           {!loading && (
