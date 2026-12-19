@@ -208,20 +208,22 @@ class FocusForegroundService : Service() {
         }
 
         val tagSuffix = tagName?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
+        val inGraceWindow = graceSec > 0L && elapsedSec >= plannedSec && elapsedSec < plannedSec + graceSec
+        val graceRemainingSec = max(0L, plannedSec + graceSec - elapsedSec)
         val (title, body) = when {
             isPaused -> {
-                val label = if (elapsedSec < plannedSec) {
-                    "已暂停 · 剩余 ${formatClock(plannedSec - elapsedSec)}"
-                } else {
-                    "已暂停 · 心流 +${formatClock(elapsedSec - plannedSec)}"
+                val label = when {
+                    elapsedSec < plannedSec -> "已暂停 · 剩余 ${formatClock(plannedSec - elapsedSec)}"
+                    inGraceWindow -> "已暂停 · 缓冲剩余 ${formatGraceClock(graceRemainingSec)}"
+                    else -> "已暂停 · 心流 +${formatClock(elapsedSec - plannedSec)}"
                 }
                 "Flowis$tagSuffix" to label
             }
             elapsedSec < plannedSec -> {
                 "专注中$tagSuffix" to "剩余 ${formatClock(plannedSec - elapsedSec)}"
             }
-            graceSec > 0L && elapsedSec < plannedSec + graceSec -> {
-                "已达目标$tagSuffix" to "轻触结束，或继续保持心流"
+            inGraceWindow -> {
+                "已达目标$tagSuffix" to "缓冲剩余 ${formatGraceClock(graceRemainingSec)} · 暂停可按时结束"
             }
             else -> {
                 "心流延续$tagSuffix" to "心流 +${formatClock(elapsedSec - plannedSec)}"
@@ -251,6 +253,15 @@ class FocusForegroundService : Service() {
             String.format("%d:%02d:%02d", hours, minutes, seconds)
         } else {
             String.format("%02d:%02d", minutes, seconds)
+        }
+    }
+
+    private fun formatGraceClock(totalSeconds: Long): String {
+        val safe = max(0L, totalSeconds)
+        return if (safe < 60L) {
+            "${safe}s"
+        } else {
+            formatClock(safe)
         }
     }
 

@@ -44,6 +44,14 @@ export function formatCompactDuration(totalSeconds: number): string {
   return `${hours}h ${minutes}m`;
 }
 
+export function formatGraceRemaining(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  if (safe < 60) {
+    return `${safe}s`;
+  }
+  return formatTimerDigits(safe);
+}
+
 export function formatClockTime(epochMs: number): string {
   const d = new Date(epochMs);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;

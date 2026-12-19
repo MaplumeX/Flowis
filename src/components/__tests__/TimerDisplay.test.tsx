@@ -1,0 +1,139 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { TimerSnapshot } from "../../types/focus";
+import { TimerDisplay } from "../TimerDisplay";
+
+function makeSnapshot(overrides: Partial<TimerSnapshot> = {}): TimerSnapshot {
+  return {
+    phase: "idle",
+    sessionId: "s-1",
+    tagId: null,
+    startedAtMs: 1_700_000_000_000,
+    plannedSec: 1500,
+    graceSec: 30,
+    elapsedFocusSec: 0,
+    remainingSec: 1500,
+    overtimeSec: 0,
+    pausedSec: 0,
+    pausedFromPhase: null,
+    cueJustTriggered: false,
+    ...overrides,
+  };
+}
+
+describe("TimerDisplay grace countdown", () => {
+  it("keeps 00:00 digits and shows shrinking grace countdown (< 60s) in badge and bar", () => {
+    const { container } = render(
+      <TimerDisplay
+        loading={false}
+        selectedDurationMin={25}
+        snapshot={makeSnapshot({
+          phase: "grace_overtime",
+          graceSec: 30,
+          elapsedFocusSec: 1512,
+          remainingSec: 0,
+          overtimeSec: 12,
+        })}
+      />
+    );
+
+    expect(screen.getByRole("timer")).toHaveTextContent("00:00");
+    expect(screen.getByText(/已达目标 · 缓冲剩余/)).toHaveTextContent(
+      "已达目标 · 缓冲剩余 18s"
+    );
+    expect(screen.getByText("缓冲期内结束按 25 分钟记")).toBeInTheDocument();
+
+    const bar = container.querySelector(".bg-flow-cta") as HTMLElement | null;
+    expect(bar).not.toBeNull();
+    expect(bar?.style.transform).toBe(`scaleX(${18 / 30})`);
+  });
+
+  it("formats grace countdown >= 60s as MM:SS and clamps negative overflow to 0", () => {
+    const { container, rerender } = render(
+      <TimerDisplay
+        loading={false}
+        selectedDurationMin={25}
+        snapshot={makeSnapshot({
+          phase: "grace_overtime",
+          graceSec: 90,
+          elapsedFocusSec: 1515,
+          remainingSec: 0,
+          overtimeSec: 15,
+        })}
+      />
+    );
+
+    expect(screen.getByText(/已达目标 · 缓冲剩余/)).toHaveTextContent(
+      "已达目标 · 缓冲剩余 01:15"
+    );
+    let bar = container.querySelector(".bg-flow-cta") as HTMLElement | null;
+    expect(bar?.style.transform).toBe(`scaleX(${75 / 90})`);
+
+    rerender(
+      <TimerDisplay
+        loading={false}
+        selectedDurationMin={25}
+        snapshot={makeSnapshot({
+          phase: "grace_overtime",
+          graceSec: 0,
+          elapsedFocusSec: 1505,
+          remainingSec: 0,
+          overtimeSec: 5,
+        })}
+      />
+    );
+
+    expect(screen.getByText(/已达目标 · 缓冲剩余/)).toHaveTextContent(
+      "已达目标 · 缓冲剩余 0s"
+    );
+    bar = container.querySelector(".bg-flow-cta") as HTMLElement | null;
+    expect(bar?.style.transform).toBe("scaleX(0)");
+  });
+
+  it("shows frozen remaining grace countdown when paused during grace", () => {
+    const { container } = render(
+      <TimerDisplay
+        loading={false}
+        selectedDurationMin={25}
+        snapshot={makeSnapshot({
+          phase: "paused",
+          pausedFromPhase: "grace_overtime",
+          graceSec: 30,
+          elapsedFocusSec: 1510,
+          remainingSec: 0,
+          overtimeSec: 10,
+        })}
+      />
+    );
+
+    expect(screen.getByRole("timer")).toHaveTextContent("00:00");
+    expect(screen.getByText(/已达目标 · 已暂停/)).toHaveTextContent(
+      "已达目标 · 已暂停（剩 20s）"
+    );
+
+    const bar = container.querySelector(".bg-flow-cta") as HTMLElement | null;
+    expect(bar?.style.transform).toBe(`scaleX(${20 / 30})`);
+  });
+
+  it("preserves +MM:SS digits and full bar once overtime begins", () => {
+    const { container } = render(
+      <TimerDisplay
+        loading={false}
+        selectedDurationMin={25}
+        snapshot={makeSnapshot({
+          phase: "overtime",
+          graceSec: 30,
+          elapsedFocusSec: 1545,
+          remainingSec: 0,
+          overtimeSec: 45,
+        })}
+      />
+    );
+
+    expect(screen.getByRole("timer")).toHaveTextContent("+00:45");
+    expect(screen.getByText("心流延续中 · 目标 25m 已达成")).toBeInTheDocument();
+
+    const bar = container.querySelector(".bg-flow-cta") as HTMLElement | null;
+    expect(bar?.style.transform).toBe("scaleX(1)");
+  });
+});
