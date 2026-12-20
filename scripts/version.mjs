@@ -262,7 +262,7 @@ function main() {
       `  2. git add ${result.updatedFiles.join(" ")} && git commit -m "chore(release): v${result.nextVersion}"`,
     );
     console.log(
-      `  3. git tag v${result.nextVersion} && git push origin main --follow-tags`,
+      `  3. git tag -a v${result.nextVersion} -m "v${result.nextVersion}" && git push origin main --follow-tags`,
     );
     return;
   }

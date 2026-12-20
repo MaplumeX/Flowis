@@ -107,7 +107,7 @@ git push origin main
 确认真机验收无误后推送正式版本 tag：
 
 ```bash
-git tag vX.Y.Z
+git tag -a vX.Y.Z -m "vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
