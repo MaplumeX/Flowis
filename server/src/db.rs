@@ -17,6 +17,7 @@ pub const SYNCED_SETTING_KEYS: [&str; 5] = [
 pub const VALID_TAG_COLORS: [&str; 6] = ["stone", "amber", "sage", "slate", "clay", "plum"];
 pub const VALID_SESSION_STATUSES: [&str; 3] = ["completed", "overtime", "early_ended"];
 pub const MAX_TAG_NAME_LEN: usize = 24;
+pub const MAX_INTERRUPT_REASON_LEN: usize = 16;
 pub const MAX_NOTE_LEN: usize = 200;
 
 pub fn now_epoch_ms() -> i64 {
@@ -76,6 +77,18 @@ pub struct SyncTagRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct SyncInterruptReasonRecord {
+    pub id: String,
+    pub name: String,
+    pub created_at_ms: i64,
+    pub archived_at_ms: Option<i64>,
+    pub sort_order: i64,
+    pub updated_at_ms: i64,
+    pub deleted_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct SyncSessionRecord {
     pub id: String,
     pub tag_id: Option<String>,
@@ -87,6 +100,8 @@ pub struct SyncSessionRecord {
     pub paused_sec: u64,
     pub status: String,
     pub note: Option<String>,
+    #[serde(default)]
+    pub interrupt_reason_id: Option<String>,
     pub updated_at_ms: i64,
     pub deleted_at_ms: Option<i64>,
 }
@@ -106,6 +121,7 @@ pub struct SyncChangesResponse {
     pub latest_seq: u64,
     pub has_more: bool,
     pub tags: Vec<SyncTagRecord>,
+    pub interrupt_reasons: Vec<SyncInterruptReasonRecord>,
     pub sessions: Vec<SyncSessionRecord>,
     pub settings: Vec<SyncSettingRecord>,
 }
@@ -115,6 +131,8 @@ pub struct SyncChangesResponse {
 pub struct SyncPushRequest {
     #[serde(default)]
     pub tags: Vec<SyncTagRecord>,
+    #[serde(default)]
+    pub interrupt_reasons: Vec<SyncInterruptReasonRecord>,
     #[serde(default)]
     pub sessions: Vec<SyncSessionRecord>,
     #[serde(default)]
@@ -127,6 +145,7 @@ pub struct SyncPushResponse {
     pub server_time_ms: i64,
     pub latest_seq: u64,
     pub accepted_tag_ids: Vec<String>,
+    pub accepted_interrupt_reason_ids: Vec<String>,
     pub accepted_session_ids: Vec<String>,
     pub accepted_setting_keys: Vec<String>,
 }
@@ -212,6 +231,22 @@ impl ServerDb {
             CREATE INDEX IF NOT EXISTS idx_sync_tags_seq
                 ON sync_tags(user_id, server_seq);
 
+            CREATE TABLE IF NOT EXISTS sync_interrupt_reasons (
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL,
+                archived_at_ms INTEGER NULL,
+                sort_order INTEGER NOT NULL,
+                updated_at_ms INTEGER NOT NULL,
+                deleted_at_ms INTEGER NULL,
+                server_seq INTEGER NOT NULL,
+                PRIMARY KEY (user_id, id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_sync_interrupt_reasons_seq
+                ON sync_interrupt_reasons(user_id, server_seq);
+
             CREATE TABLE IF NOT EXISTS sync_sessions (
                 user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 id TEXT NOT NULL,
@@ -224,6 +259,7 @@ impl ServerDb {
                 paused_sec INTEGER NOT NULL,
                 status TEXT NOT NULL,
                 note TEXT NULL,
+                interrupt_reason_id TEXT NULL,
                 updated_at_ms INTEGER NOT NULL,
                 deleted_at_ms INTEGER NULL,
                 server_seq INTEGER NOT NULL,
@@ -246,6 +282,23 @@ impl ServerDb {
                 ON sync_settings(user_id, server_seq);
             ",
         )?;
+        Self::migrate_sync_sessions_columns(&conn)?;
+        Ok(())
+    }
+
+    fn migrate_sync_sessions_columns(conn: &Connection) -> Result<(), DbError> {
+        let mut stmt = conn.prepare("PRAGMA table_info(sync_sessions)")?;
+        let col_names: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        if !col_names.iter().any(|c| c == "interrupt_reason_id") {
+            conn.execute(
+                "ALTER TABLE sync_sessions ADD COLUMN interrupt_reason_id TEXT NULL",
+                [],
+            )?;
+        }
         Ok(())
     }
 
@@ -572,12 +625,14 @@ impl ServerDb {
         let since_i64 = since.min(i64::MAX as u64) as i64;
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
 
-        // Compute a single unified page boundary across tags, sessions, and settings so
-        // advancing latestSeq never skips unreturned rows in another table.
-        // See ADR 2026-12-19-self-hosted-account-and-sync.
+        // Compute a single unified page boundary across tags, interrupt reasons, sessions, and
+        // settings so advancing latestSeq never skips unreturned rows in another table.
+        // See ADR 2026-12-19-self-hosted-account-and-sync and ADR 2026-12-20-custom-interruption-reasons-and-review.
         let mut seq_stmt = conn.prepare(
             "SELECT server_seq FROM (
                 SELECT server_seq FROM sync_tags WHERE user_id = ?1 AND server_seq > ?2
+                UNION ALL
+                SELECT server_seq FROM sync_interrupt_reasons WHERE user_id = ?1 AND server_seq > ?2
                 UNION ALL
                 SELECT server_seq FROM sync_sessions WHERE user_id = ?1 AND server_seq > ?2
                 UNION ALL
@@ -601,6 +656,7 @@ impl ServerDb {
                 latest_seq: current.max(since_i64).max(0) as u64,
                 has_more: false,
                 tags: Vec::new(),
+                interrupt_reasons: Vec::new(),
                 sessions: Vec::new(),
                 settings: Vec::new(),
             });
@@ -635,9 +691,31 @@ impl ServerDb {
             })?
             .collect::<Result<Vec<_>, _>>()?;
 
+        let mut reason_stmt = conn.prepare(
+            "SELECT id, name, created_at_ms, archived_at_ms, sort_order,
+                    updated_at_ms, deleted_at_ms
+             FROM sync_interrupt_reasons
+             WHERE user_id = ?1 AND server_seq > ?2 AND server_seq <= ?3
+             ORDER BY server_seq ASC",
+        )?;
+        let interrupt_reasons = reason_stmt
+            .query_map(params![user_id, since_i64, page_max_seq], |r| {
+                Ok(SyncInterruptReasonRecord {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    created_at_ms: r.get(2)?,
+                    archived_at_ms: r.get(3)?,
+                    sort_order: r.get(4)?,
+                    updated_at_ms: r.get(5)?,
+                    deleted_at_ms: r.get(6)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
         let mut session_stmt = conn.prepare(
             "SELECT id, tag_id, started_at_ms, ended_at_ms, planned_sec, actual_focus_sec,
-                    overtime_sec, paused_sec, status, note, updated_at_ms, deleted_at_ms
+                    overtime_sec, paused_sec, status, note, interrupt_reason_id,
+                    updated_at_ms, deleted_at_ms
              FROM sync_sessions
              WHERE user_id = ?1 AND server_seq > ?2 AND server_seq <= ?3
              ORDER BY server_seq ASC",
@@ -655,8 +733,9 @@ impl ServerDb {
                     paused_sec: r.get::<_, i64>(7)?.max(0) as u64,
                     status: r.get(8)?,
                     note: r.get(9)?,
-                    updated_at_ms: r.get(10)?,
-                    deleted_at_ms: r.get(11)?,
+                    interrupt_reason_id: r.get(10)?,
+                    updated_at_ms: r.get(11)?,
+                    deleted_at_ms: r.get(12)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -688,6 +767,7 @@ impl ServerDb {
             latest_seq: latest_seq.max(0) as u64,
             has_more,
             tags,
+            interrupt_reasons,
             sessions,
             settings,
         })
@@ -703,6 +783,7 @@ impl ServerDb {
         let tx = conn.transaction()?;
 
         let mut accepted_tag_ids = Vec::with_capacity(req.tags.len());
+        let mut accepted_interrupt_reason_ids = Vec::with_capacity(req.interrupt_reasons.len());
         let mut accepted_session_ids = Vec::with_capacity(req.sessions.len());
         let mut accepted_setting_keys = Vec::with_capacity(req.settings.len());
 
@@ -769,7 +850,65 @@ impl ServerDb {
         // See ADR 2026-12-19-self-hosted-account-and-sync.
         let remap = Self::dedup_active_tags(&tx, user_id, now_ms)?;
 
-        // 3. Apply incoming sessions (LWW by updated_at_ms), applying any tag remaps.
+        // 2b. Apply incoming interrupt reasons (LWW by updated_at_ms) and canonical dedup.
+        // See ADR 2026-12-20-custom-interruption-reasons-and-review.
+        for reason in &req.interrupt_reasons {
+            let trimmed_name = reason.name.trim();
+            if reason.id.trim().is_empty()
+                || trimmed_name.is_empty()
+                || trimmed_name.chars().count() > MAX_INTERRUPT_REASON_LEN
+            {
+                return Err(DbError::Invalid("早退原因数据无效".to_string()));
+            }
+            let existing_updated: Option<i64> = tx
+                .query_row(
+                    "SELECT updated_at_ms FROM sync_interrupt_reasons WHERE user_id = ?1 AND id = ?2",
+                    params![user_id, reason.id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+
+            if existing_updated.is_none_or(|cur| reason.updated_at_ms >= cur) {
+                let seq = Self::next_seq(&tx, user_id)?;
+                tx.execute(
+                    "INSERT INTO sync_interrupt_reasons
+                        (user_id, id, name, created_at_ms, archived_at_ms, sort_order,
+                         updated_at_ms, deleted_at_ms, server_seq)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                     ON CONFLICT(user_id, id) DO UPDATE SET
+                        name = excluded.name,
+                        created_at_ms = excluded.created_at_ms,
+                        archived_at_ms = excluded.archived_at_ms,
+                        sort_order = excluded.sort_order,
+                        updated_at_ms = excluded.updated_at_ms,
+                        deleted_at_ms = excluded.deleted_at_ms,
+                        server_seq = excluded.server_seq",
+                    params![
+                        user_id,
+                        reason.id,
+                        trimmed_name,
+                        reason.created_at_ms,
+                        reason.archived_at_ms,
+                        reason.sort_order,
+                        reason.updated_at_ms,
+                        reason.deleted_at_ms,
+                        seq,
+                    ],
+                )?;
+                if reason.deleted_at_ms.is_some() {
+                    Self::clear_deleted_interrupt_reason_references(
+                        &tx,
+                        user_id,
+                        &reason.id,
+                        reason.updated_at_ms,
+                    )?;
+                }
+            }
+            accepted_interrupt_reason_ids.push(reason.id.clone());
+        }
+        let reason_remap = Self::dedup_active_interrupt_reasons(&tx, user_id, now_ms)?;
+
+        // 3. Apply incoming sessions (LWW by updated_at_ms), applying any tag/reason remaps.
         for session in &req.sessions {
             if session.id.trim().is_empty()
                 || session.started_at_ms <= 0
@@ -801,6 +940,16 @@ impl ServerDb {
                 .tag_id
                 .as_ref()
                 .map(|tid| remap.get(tid).cloned().unwrap_or_else(|| tid.clone()));
+            let mapped_interrupt_reason_id = if status == "early_ended" {
+                session.interrupt_reason_id.as_ref().map(|rid| {
+                    reason_remap
+                        .get(rid)
+                        .cloned()
+                        .unwrap_or_else(|| rid.clone())
+                })
+            } else {
+                None
+            };
 
             let existing_updated: Option<i64> = tx
                 .query_row(
@@ -816,8 +965,8 @@ impl ServerDb {
                     "INSERT INTO sync_sessions
                         (user_id, id, tag_id, started_at_ms, ended_at_ms, planned_sec,
                          actual_focus_sec, overtime_sec, paused_sec, status, note,
-                         updated_at_ms, deleted_at_ms, server_seq)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                         interrupt_reason_id, updated_at_ms, deleted_at_ms, server_seq)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
                      ON CONFLICT(user_id, id) DO UPDATE SET
                         tag_id = excluded.tag_id,
                         started_at_ms = excluded.started_at_ms,
@@ -828,6 +977,7 @@ impl ServerDb {
                         paused_sec = excluded.paused_sec,
                         status = excluded.status,
                         note = excluded.note,
+                        interrupt_reason_id = excluded.interrupt_reason_id,
                         updated_at_ms = excluded.updated_at_ms,
                         deleted_at_ms = excluded.deleted_at_ms,
                         server_seq = excluded.server_seq",
@@ -843,6 +993,7 @@ impl ServerDb {
                         session.paused_sec as i64,
                         status,
                         normalized_note,
+                        mapped_interrupt_reason_id,
                         session.updated_at_ms,
                         session.deleted_at_ms,
                         seq,
@@ -905,6 +1056,7 @@ impl ServerDb {
             server_time_ms: now_ms,
             latest_seq: latest_seq.max(0) as u64,
             accepted_tag_ids,
+            accepted_interrupt_reason_ids,
             accepted_session_ids,
             accepted_setting_keys,
         })
@@ -984,6 +1136,95 @@ impl ServerDb {
                         let s_next_updated = next_updated.max(s_updated.saturating_add(1));
                         tx.execute(
                             "UPDATE sync_sessions SET tag_id = ?1, updated_at_ms = ?2, server_seq = ?3
+                             WHERE user_id = ?4 AND id = ?5",
+                            params![winner_id, s_next_updated, s_seq, user_id, sid],
+                        )?;
+                    }
+                    remap.insert(id, winner_id.clone());
+                }
+            } else {
+                winners.insert(key, id);
+            }
+        }
+        Ok(remap)
+    }
+
+    fn clear_deleted_interrupt_reason_references(
+        tx: &rusqlite::Transaction<'_>,
+        user_id: &str,
+        reason_id: &str,
+        ts_ms: i64,
+    ) -> Result<(), DbError> {
+        let mut stmt = tx.prepare(
+            "SELECT id, updated_at_ms FROM sync_sessions
+             WHERE user_id = ?1 AND interrupt_reason_id = ?2 AND deleted_at_ms IS NULL",
+        )?;
+        let affected: Vec<(String, i64)> = stmt
+            .query_map(params![user_id, reason_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        for (sid, prev_updated) in affected {
+            let seq = Self::next_seq(tx, user_id)?;
+            let next_updated = ts_ms.max(prev_updated.saturating_add(1));
+            tx.execute(
+                "UPDATE sync_sessions SET interrupt_reason_id = NULL, updated_at_ms = ?1, server_seq = ?2
+                 WHERE user_id = ?3 AND id = ?4",
+                params![next_updated, seq, user_id, sid],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn dedup_active_interrupt_reasons(
+        tx: &rusqlite::Transaction<'_>,
+        user_id: &str,
+        now_ms: i64,
+    ) -> Result<HashMap<String, String>, DbError> {
+        let mut stmt = tx.prepare(
+            "SELECT id, name, created_at_ms, updated_at_ms
+             FROM sync_interrupt_reasons
+             WHERE user_id = ?1 AND deleted_at_ms IS NULL
+             ORDER BY created_at_ms ASC, id ASC",
+        )?;
+        let rows: Vec<(String, String, i64, i64)> = stmt
+            .query_map(params![user_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        let mut winners: HashMap<String, String> = HashMap::new();
+        let mut remap: HashMap<String, String> = HashMap::new();
+
+        for (id, name, _created_at, prev_updated) in rows {
+            let key = name.trim().to_lowercase();
+            if let Some(winner_id) = winners.get(&key) {
+                if winner_id != &id {
+                    let next_updated = now_ms.max(prev_updated.saturating_add(1));
+                    let loser_seq = Self::next_seq(tx, user_id)?;
+                    tx.execute(
+                        "UPDATE sync_interrupt_reasons
+                         SET deleted_at_ms = ?1, updated_at_ms = ?1, server_seq = ?2
+                         WHERE user_id = ?3 AND id = ?4",
+                        params![next_updated, loser_seq, user_id, id],
+                    )?;
+
+                    let mut s_stmt = tx.prepare(
+                        "SELECT id, updated_at_ms FROM sync_sessions
+                         WHERE user_id = ?1 AND interrupt_reason_id = ?2",
+                    )?;
+                    let linked: Vec<(String, i64)> = s_stmt
+                        .query_map(params![user_id, id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    drop(s_stmt);
+
+                    for (sid, s_updated) in linked {
+                        let s_seq = Self::next_seq(tx, user_id)?;
+                        let s_next_updated = next_updated.max(s_updated.saturating_add(1));
+                        tx.execute(
+                            "UPDATE sync_sessions
+                             SET interrupt_reason_id = ?1, updated_at_ms = ?2, server_seq = ?3
                              WHERE user_id = ?4 AND id = ?5",
                             params![winner_id, s_next_updated, s_seq, user_id, sid],
                         )?;

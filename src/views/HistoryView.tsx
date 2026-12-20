@@ -33,8 +33,10 @@ import {
   DEFAULT_QUICK_DURATIONS_MIN,
   HISTORY_PAGE_SIZE,
   TAG_COLOR_VAR,
+  UNSPECIFIED_INTERRUPT_REASON_ID,
   type FocusSession,
   type HistoryPayload,
+  type InterruptReason,
   type SessionStatusFilter,
   type Tag,
   type UpdateSessionInput,
@@ -43,8 +45,11 @@ import {
 interface HistoryViewProps {
   bridge: FocusBridge;
   tags: Tag[];
+  interruptReasons?: InterruptReason[];
   previewStateOverride?: string | null;
   initialFilter?: string | null;
+  initialStatusFilter?: SessionStatusFilter;
+  initialInterruptReasonId?: string | null;
   defaultDurationMin?: number;
   quickDurationsMin?: readonly number[];
   backfillOpen?: boolean;
@@ -68,6 +73,7 @@ const EMPTY_HISTORY: HistoryPayload = {
   },
   sessions: [],
   usedTagIds: [],
+  usedInterruptReasonIds: [],
   hasMore: false,
   totalCount: 0,
 };
@@ -82,8 +88,11 @@ const STATUS_LABEL: Record<SessionStatusFilter, string> = {
 export function HistoryView({
   bridge,
   tags,
+  interruptReasons = [],
   previewStateOverride,
   initialFilter,
+  initialStatusFilter,
+  initialInterruptReasonId,
   defaultDurationMin = 25,
   quickDurationsMin = DEFAULT_QUICK_DURATIONS_MIN,
   backfillOpen: controlledBackfillOpen,
@@ -114,9 +123,11 @@ export function HistoryView({
   const [selectedFilter, setSelectedFilter] = useState<string | null>(
     initialFilter ?? null
   );
-  const [extraFilters, setExtraFilters] = useState<HistoryFilterState>(() =>
-    createDefaultHistoryFilters()
-  );
+  const [extraFilters, setExtraFilters] = useState<HistoryFilterState>(() => ({
+    ...createDefaultHistoryFilters(),
+    statusFilter: initialStatusFilter ?? "all",
+    interruptReasonId: initialInterruptReasonId ?? null,
+  }));
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
 
   useEffect(() => {
@@ -124,6 +135,20 @@ export function HistoryView({
       setSelectedFilter(initialFilter);
     }
   }, [initialFilter]);
+
+  useEffect(() => {
+    if (
+      initialStatusFilter === undefined &&
+      initialInterruptReasonId === undefined
+    ) {
+      return;
+    }
+    setExtraFilters({
+      ...createDefaultHistoryFilters(),
+      statusFilter: initialStatusFilter ?? "all",
+      interruptReasonId: initialInterruptReasonId ?? null,
+    });
+  }, [initialStatusFilter, initialInterruptReasonId]);
 
   const [data, setData] = useState<HistoryPayload>(EMPTY_HISTORY);
   const [loading, setLoading] = useState(true);
@@ -171,6 +196,7 @@ export function HistoryView({
       return {
         tagId: selectedFilter,
         statusFilter: extraFilters.statusFilter,
+        interruptReasonId: extraFilters.interruptReasonId,
         rangeStartMs,
         rangeEndMs,
         search: extraFilters.search.trim() || null,
@@ -296,12 +322,24 @@ export function HistoryView({
     if (extraFilters.statusFilter !== "all") {
       chips.push(STATUS_LABEL[extraFilters.statusFilter]);
     }
+    if (extraFilters.interruptReasonId !== null) {
+      if (extraFilters.interruptReasonId === UNSPECIFIED_INTERRUPT_REASON_ID) {
+        chips.push("早退原因：未记录原因");
+      } else {
+        const reasonName = interruptReasons.find(
+          (r) => r.id === extraFilters.interruptReasonId
+        )?.name;
+        if (reasonName) {
+          chips.push(`早退原因：${reasonName}`);
+        }
+      }
+    }
     const trimmedSearch = extraFilters.search.trim();
     if (trimmedSearch) {
       chips.push(`备注含“${trimmedSearch}”`);
     }
     return chips;
-  }, [extraFilters]);
+  }, [extraFilters, interruptReasons]);
 
   const clearAllFilters = () => {
     setSelectedFilter(null);
@@ -716,6 +754,7 @@ export function HistoryView({
         open={editingSession !== null}
         session={editingSession}
         tags={tags}
+        interruptReasons={interruptReasons}
         quickDurationsMin={quickDurationsMin}
         onUpdate={handleUpdateSession}
         onRequestDelete={(session) => setPendingDeleteSession(session)}
@@ -726,6 +765,8 @@ export function HistoryView({
       <HistoryFilterDialog
         open={filterDialogOpen}
         value={extraFilters}
+        interruptReasons={interruptReasons}
+        usedInterruptReasonIds={data.usedInterruptReasonIds}
         onApply={setExtraFilters}
         onClose={() => setFilterDialogOpen(false)}
       />

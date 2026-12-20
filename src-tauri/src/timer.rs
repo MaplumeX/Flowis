@@ -209,7 +209,12 @@ impl FocusEngine {
         Self::snapshot(db, now_ms)
     }
 
-    pub fn finish(db: &Database, now_ms: i64) -> Result<FinishResult, DbError> {
+    pub fn finish(
+        db: &Database,
+        now_ms: i64,
+        interrupt_reason_id: Option<String>,
+        note: Option<String>,
+    ) -> Result<FinishResult, DbError> {
         let Some(rec) = db.load_active_session()? else {
             return Ok(FinishResult {
                 saved: false,
@@ -219,11 +224,11 @@ impl FocusEngine {
         };
 
         let (elapsed_sec, paused_sec, _phase, base_phase) = compute_metrics(&rec, now_ms);
-        db.clear_active_session()?;
 
         // Early sessions under 60s are discarded cleanly so accidental taps never pollute history.
         // See ADR 2026-12-18-flowis-core-and-overtime-engine.
         if base_phase == TimerPhase::Focusing && elapsed_sec < MIN_SAVABLE_FOCUS_SEC {
+            db.clear_active_session()?;
             return Ok(FinishResult {
                 saved: false,
                 discarded_short: true,
@@ -254,6 +259,22 @@ impl FocusEngine {
             }
         };
 
+        // Validate note and interrupt_reason_id before clearing active_session so invalid input
+        // never discards a running session. Non-early_ended finishes ignore both fields.
+        // See ADR 2026-12-20-custom-interruption-reasons-and-review.
+        let (final_reason_id, final_note) = if status == SessionStatus::EarlyEnded {
+            let clean_note = crate::db::normalize_note(note.as_deref())?;
+            let clean_reason = interrupt_reason_id
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            if let Some(ref rid) = clean_reason {
+                db.ensure_interrupt_reason_exists(rid)?;
+            }
+            (clean_reason, clean_note)
+        } else {
+            (None, None)
+        };
+
         let new_session = FocusSession {
             id: rec.session_id,
             tag_id: rec.tag_id,
@@ -266,9 +287,12 @@ impl FocusEngine {
             overtime_sec,
             paused_sec,
             status,
-            note: None,
+            note: final_note,
+            interrupt_reason_id: final_reason_id,
+            interrupt_reason_name: None,
         };
         let saved = db.insert_session(&new_session)?;
+        db.clear_active_session()?;
         Ok(FinishResult {
             saved: true,
             discarded_short: false,
@@ -317,7 +341,7 @@ mod tests {
         assert_eq!(snap.elapsed_focus_sec, 1545);
 
         // Finish during overtime
-        let res = FocusEngine::finish(&db, T0 + 1_800_000).unwrap();
+        let res = FocusEngine::finish(&db, T0 + 1_800_000, None, None).unwrap();
         assert!(res.saved);
         assert!(!res.discarded_short);
         let session = res.session.unwrap();
@@ -335,7 +359,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         FocusEngine::start(&db, 10, None, T0).unwrap();
         // 10m + 15s (within 30s default grace)
-        let res = FocusEngine::finish(&db, T0 + 615_000).unwrap();
+        let res = FocusEngine::finish(&db, T0 + 615_000, None, None).unwrap();
         let session = res.session.unwrap();
         assert_eq!(session.status, SessionStatus::Completed);
         assert_eq!(session.actual_focus_sec, 600);
@@ -384,13 +408,13 @@ mod tests {
     fn early_exit_under_60s_discards_and_over_60s_saves() {
         let db = Database::open_in_memory().unwrap();
         FocusEngine::start(&db, 25, None, T0).unwrap();
-        let discarded = FocusEngine::finish(&db, T0 + 45_000).unwrap();
+        let discarded = FocusEngine::finish(&db, T0 + 45_000, None, None).unwrap();
         assert!(!discarded.saved);
         assert!(discarded.discarded_short);
         assert!(discarded.session.is_none());
 
         FocusEngine::start(&db, 25, None, T0 + 100_000).unwrap();
-        let saved = FocusEngine::finish(&db, T0 + 220_000).unwrap();
+        let saved = FocusEngine::finish(&db, T0 + 220_000, None, None).unwrap();
         assert!(saved.saved);
         assert!(!saved.discarded_short);
         let s = saved.session.unwrap();
@@ -412,7 +436,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let tag = db.create_tag("写作", Some("amber"), T0).unwrap();
         FocusEngine::start(&db, 15, None, T0).unwrap();
-        let finished = FocusEngine::finish(&db, T0 + 960_000).unwrap();
+        let finished = FocusEngine::finish(&db, T0 + 960_000, None, None).unwrap();
         let sid = finished.session.unwrap().id;
 
         // Post-finish tag assignment
@@ -509,7 +533,7 @@ mod tests {
 
         // Record a session under `first`, then archive `first`
         FocusEngine::start(&db, 10, Some(first.id.clone()), T0).unwrap();
-        FocusEngine::finish(&db, T0 + 600_000).unwrap();
+        FocusEngine::finish(&db, T0 + 600_000, None, None).unwrap();
 
         let archived = db.set_tag_archived(&first.id, true, T0 + 700_000).unwrap();
         assert_eq!(archived.archived_at_ms, Some(T0 + 700_000));
@@ -676,7 +700,7 @@ mod tests {
             TimerMode::CountUp
         );
 
-        let discarded = FocusEngine::finish(&db, T0 + 45_000).unwrap();
+        let discarded = FocusEngine::finish(&db, T0 + 45_000, None, None).unwrap();
         assert!(!discarded.saved);
         assert!(discarded.discarded_short);
         assert!(discarded.session.is_none());
@@ -709,7 +733,7 @@ mod tests {
         assert!(!recovered.cue_just_triggered);
 
         // Finish saves as Completed with planned_sec = 0 and overtime_sec = 0
-        let finished = FocusEngine::finish(&db, T0 + 100_000 + 5_100_000).unwrap();
+        let finished = FocusEngine::finish(&db, T0 + 100_000 + 5_100_000, None, None).unwrap();
         assert!(finished.saved);
         assert!(!finished.discarded_short);
         let session = finished.session.unwrap();
@@ -763,5 +787,57 @@ mod tests {
         )
         .unwrap();
         assert_eq!(legacy.last_timer_mode, TimerMode::Countdown);
+    }
+
+    #[test]
+    fn finish_persists_reason_on_early_end_and_keeps_active_on_validation_error() {
+        let db = Database::open_in_memory().unwrap();
+        let reason = db.create_interrupt_reason("临时会议", T0).unwrap();
+
+        // Validation error (>200 chars note) must NOT clear active_session.
+        FocusEngine::start(&db, 25, None, T0).unwrap();
+        let too_long = "长".repeat(crate::db::MAX_NOTE_LENGTH + 1);
+        assert!(
+            FocusEngine::finish(&db, T0 + 120_000, Some(reason.id.clone()), Some(too_long),)
+                .is_err()
+        );
+        assert!(db.load_active_session().unwrap().is_some());
+
+        // Nonexistent reason must also fail without clearing active_session.
+        assert!(
+            FocusEngine::finish(&db, T0 + 120_000, Some("missing-reason".to_string()), None,)
+                .is_err()
+        );
+        assert!(db.load_active_session().unwrap().is_some());
+
+        // Valid early end persists both reason and trimmed note.
+        let res = FocusEngine::finish(
+            &db,
+            T0 + 120_000,
+            Some(reason.id.clone()),
+            Some("  临时拉会  ".to_string()),
+        )
+        .unwrap();
+        let s = res.session.unwrap();
+        assert_eq!(s.status, SessionStatus::EarlyEnded);
+        assert_eq!(s.interrupt_reason_id.as_deref(), Some(reason.id.as_str()));
+        assert_eq!(s.interrupt_reason_name.as_deref(), Some("临时会议"));
+        assert_eq!(s.note.as_deref(), Some("临时拉会"));
+        assert!(db.load_active_session().unwrap().is_none());
+
+        // Completed/grace/count-up ignore supplied reason and note.
+        FocusEngine::start(&db, 10, None, T0 + 200_000).unwrap();
+        let comp = FocusEngine::finish(
+            &db,
+            T0 + 810_000,
+            Some(reason.id.clone()),
+            Some("should ignore".to_string()),
+        )
+        .unwrap()
+        .session
+        .unwrap();
+        assert_eq!(comp.status, SessionStatus::Completed);
+        assert_eq!(comp.interrupt_reason_id, None);
+        assert_eq!(comp.note, None);
     }
 }

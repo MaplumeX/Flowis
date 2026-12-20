@@ -14,6 +14,7 @@ import {
   type AppSettings,
   type FinishResult,
   type FocusSession,
+  type InterruptReason,
   type Tag,
   type TagColorKey,
   type ThemeMode,
@@ -93,6 +94,9 @@ export function useFocusEngine(customBridge?: FocusBridge) {
   const [dndGranted, setDndGranted] = useState<boolean>(false);
   const [immersiveActive, setImmersiveActive] = useState<boolean>(false);
   const [tags, setTags] = useState<Tag[]>([]);
+  const [interruptReasons, setInterruptReasons] = useState<InterruptReason[]>(
+    []
+  );
   const [snapshot, setSnapshot] = useState<TimerSnapshot>({
     phase: "idle",
     timerMode: "countdown",
@@ -142,17 +146,24 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     setLoading(true);
     setError(null);
     try {
-      const [loadedSettings, loadedTags, loadedSnap, reminderStatus] =
-        await Promise.all([
-          bridgeRef.current.getSettings(),
-          bridgeRef.current.listTags(),
-          bridgeRef.current.getTimerSnapshot(),
-          bridgeRef.current.getBackgroundReminderStatus().catch(() => null),
-        ]);
+      const [
+        loadedSettings,
+        loadedTags,
+        loadedReasons,
+        loadedSnap,
+        reminderStatus,
+      ] = await Promise.all([
+        bridgeRef.current.getSettings(),
+        bridgeRef.current.listTags(),
+        bridgeRef.current.listInterruptReasons(),
+        bridgeRef.current.getTimerSnapshot(),
+        bridgeRef.current.getBackgroundReminderStatus().catch(() => null),
+      ]);
       setSettings(loadedSettings);
       settingsRef.current = loadedSettings;
       setDndGranted(Boolean(reminderStatus?.supported && reminderStatus?.dndGranted));
       setTags(loadedTags);
+      setInterruptReasons(loadedReasons);
       setSnapshot(loadedSnap);
       selectedDurationMinRef.current = loadedSettings.lastDurationMin;
       setSelectedDurationMinState(loadedSettings.lastDurationMin);
@@ -179,14 +190,17 @@ export function useFocusEngine(customBridge?: FocusBridge) {
   const refreshLocalData = useCallback(async () => {
     if (previewState === "loading" || previewState === "error") return;
     try {
-      const [loadedSettings, loadedTags, loadedSnap] = await Promise.all([
-        bridgeRef.current.getSettings(),
-        bridgeRef.current.listTags(),
-        bridgeRef.current.getTimerSnapshot(),
-      ]);
+      const [loadedSettings, loadedTags, loadedReasons, loadedSnap] =
+        await Promise.all([
+          bridgeRef.current.getSettings(),
+          bridgeRef.current.listTags(),
+          bridgeRef.current.listInterruptReasons(),
+          bridgeRef.current.getTimerSnapshot(),
+        ]);
       setSettings(loadedSettings);
       settingsRef.current = loadedSettings;
       setTags(loadedTags);
+      setInterruptReasons(loadedReasons);
       setSnapshot(loadedSnap);
       if (loadedSnap.phase === "idle") {
         selectedDurationMinRef.current = loadedSettings.lastDurationMin;
@@ -333,26 +347,35 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     }
   }, []);
 
-  const finish = useCallback(async (): Promise<FinishResult | null> => {
-    setBusyAction(true);
-    setError(null);
-    try {
-      const res = await bridgeRef.current.finishFocus();
-      const nextSnap = await bridgeRef.current.getTimerSnapshot();
-      setImmersiveActive(false);
-      setSnapshot(nextSnap);
-      setPostFinish({
-        session: res.session,
-        discardedShort: res.discardedShort,
-      });
-      return res;
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "保存专注记录失败，请重试");
-      return null;
-    } finally {
-      setBusyAction(false);
-    }
-  }, []);
+  const finish = useCallback(
+    async (
+      interruptReasonId: string | null = null,
+      note: string | null = null
+    ): Promise<FinishResult | null> => {
+      setBusyAction(true);
+      setError(null);
+      try {
+        const res = await bridgeRef.current.finishFocus(
+          interruptReasonId,
+          note
+        );
+        const nextSnap = await bridgeRef.current.getTimerSnapshot();
+        setImmersiveActive(false);
+        setSnapshot(nextSnap);
+        setPostFinish({
+          session: res.session,
+          discardedShort: res.discardedShort,
+        });
+        return res;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "保存专注记录失败，请重试");
+        return null;
+      } finally {
+        setBusyAction(false);
+      }
+    },
+    []
+  );
 
   const selectTag = useCallback(
     async (tagId: string | null) => {
@@ -430,6 +453,54 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     setSnapshot(nextSnap);
   }, []);
 
+  const createInterruptReason = useCallback(
+    async (name: string): Promise<InterruptReason> => {
+      const created = await bridgeRef.current.createInterruptReason(name);
+      setInterruptReasons((prev) => [...prev, created]);
+      return created;
+    },
+    []
+  );
+
+  const updateInterruptReason = useCallback(
+    async (id: string, name: string): Promise<InterruptReason> => {
+      const updated = await bridgeRef.current.updateInterruptReason(id, name);
+      setInterruptReasons((prev) =>
+        prev.map((r) => (r.id === id ? updated : r))
+      );
+      return updated;
+    },
+    []
+  );
+
+  const archiveInterruptReason = useCallback(
+    async (id: string, archived: boolean): Promise<InterruptReason> => {
+      const updated = await bridgeRef.current.setInterruptReasonArchived(
+        id,
+        archived
+      );
+      setInterruptReasons((prev) =>
+        prev.map((r) => (r.id === id ? updated : r))
+      );
+      return updated;
+    },
+    []
+  );
+
+  const reorderInterruptReasons = useCallback(
+    async (ids: string[]): Promise<InterruptReason[]> => {
+      const next = await bridgeRef.current.reorderInterruptReasons(ids);
+      setInterruptReasons(next);
+      return next;
+    },
+    []
+  );
+
+  const deleteInterruptReason = useCallback(async (id: string) => {
+    await bridgeRef.current.deleteInterruptReason(id);
+    setInterruptReasons((prev) => prev.filter((r) => r.id !== id));
+  }, []);
+
   const saveSettings = useCallback(async (next: AppSettings) => {
     const saved = await bridgeRef.current.updateSettings(next);
     settingsRef.current = saved;
@@ -495,6 +566,7 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     dndActive,
     immersiveActive,
     tags,
+    interruptReasons,
     snapshot,
     selectedDurationMin,
     setSelectedDurationMin,
@@ -516,6 +588,11 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     archiveTag,
     reorderTags,
     deleteTag,
+    createInterruptReason,
+    updateInterruptReason,
+    archiveInterruptReason,
+    reorderInterruptReasons,
+    deleteInterruptReason,
     saveSettings,
     toggleFocusMode,
     toggleKeepScreenOn,

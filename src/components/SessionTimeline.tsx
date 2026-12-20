@@ -71,6 +71,11 @@ export function SessionTimeline({
                 session.tagName ?? "无事项",
                 formatTimeRange(session.startedAtMs, session.endedAtMs),
                 formatCompactDuration(session.actualFocusSec),
+                session.status === "early_ended" && session.interruptReasonName
+                  ? `提前结束：${session.interruptReasonName}`
+                  : session.status === "early_ended"
+                    ? "提前结束"
+                    : null,
                 session.note ? `备注：${session.note}` : null,
               ].filter(Boolean);
               return (
@@ -117,8 +122,17 @@ export function SessionTimeline({
                         )}
 
                         {session.status === "early_ended" && (
-                          <span className="shrink-0 text-xs text-text-muted">
-                            提前结束
+                          <span
+                            title={
+                              session.interruptReasonName
+                                ? `提前结束 · ${session.interruptReasonName}`
+                                : "提前结束"
+                            }
+                            className="max-w-[180px] shrink-0 truncate text-xs text-text-muted"
+                          >
+                            {session.interruptReasonName
+                              ? `提前结束 · ${session.interruptReasonName}`
+                              : "提前结束"}
                           </span>
                         )}
                       </div>

@@ -155,6 +155,7 @@ async fn two_clients_sync_merge_refresh_and_guard_account_switch() {
             note: Some("B 已更新备注".to_string()),
             new_started_at_ms: None,
             new_duration_min: None,
+            interrupt_reason_id: None,
         },
         now + 10_000,
     )
@@ -223,4 +224,184 @@ async fn two_clients_sync_merge_refresh_and_guard_account_switch() {
 
     let _ = std::fs::remove_dir_all(&dir_a);
     let _ = std::fs::remove_dir_all(&dir_b);
+}
+
+#[tokio::test]
+async fn two_clients_sync_interrupt_reasons_and_guard_old_server_ack() {
+    use flowis_lib::models::{FocusSession, SessionStatus};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let server_url = spawn_test_server().await;
+    let dir_a = temp_dir("flowis-ir-sync-a");
+    let dir_b = temp_dir("flowis-ir-sync-b");
+    let db_a = Database::open(&dir_a.join("flowis.db")).unwrap();
+    let sync_a = SyncManager::from_data_dir(&dir_a);
+    let db_b = Database::open(&dir_b.join("flowis.db")).unwrap();
+    let sync_b = SyncManager::from_data_dir(&dir_b);
+
+    let r_a = db_a.create_interrupt_reason("临时会议", 1_000).unwrap();
+    let r_b_dup = db_b.create_interrupt_reason("临时会议", 2_000).unwrap();
+    let base = 1_766_102_400_000i64;
+    db_a.insert_session(&FocusSession {
+        id: "ir-sess-a".to_string(),
+        tag_id: None,
+        tag_name: None,
+        tag_color_key: None,
+        started_at_ms: base,
+        ended_at_ms: base + 600_000,
+        planned_sec: 1500,
+        actual_focus_sec: 600,
+        overtime_sec: 0,
+        paused_sec: 0,
+        status: SessionStatus::EarlyEnded,
+        note: Some("会议".to_string()),
+        interrupt_reason_id: Some(r_a.id.clone()),
+        interrupt_reason_name: None,
+    })
+    .unwrap();
+    db_b.insert_session(&FocusSession {
+        id: "ir-sess-b".to_string(),
+        tag_id: None,
+        tag_name: None,
+        tag_color_key: None,
+        started_at_ms: base + 3_600_000,
+        ended_at_ms: base + 4_200_000,
+        planned_sec: 1500,
+        actual_focus_sec: 600,
+        overtime_sec: 0,
+        paused_sec: 0,
+        status: SessionStatus::EarlyEnded,
+        note: None,
+        interrupt_reason_id: Some(r_b_dup.id.clone()),
+        interrupt_reason_name: None,
+    })
+    .unwrap();
+
+    sync_a
+        .register(
+            &db_a,
+            RegisterAccountInput {
+                server_url: server_url.clone(),
+                allow_insecure_http: true,
+                username: "dave".to_string(),
+                password: "password-123".to_string(),
+                invite_code: None,
+                device_name: Some("A".to_string()),
+                confirm_local_wipe: false,
+            },
+        )
+        .await
+        .unwrap();
+    sync_b
+        .login(
+            &db_b,
+            LoginAccountInput {
+                server_url: server_url.clone(),
+                allow_insecure_http: true,
+                username: "dave".to_string(),
+                password: "password-123".to_string(),
+                device_name: Some("B".to_string()),
+                confirm_local_wipe: false,
+            },
+        )
+        .await
+        .unwrap();
+
+    // Canonical merge on B converged onto A's earlier reason id.
+    let reasons_b = db_b.list_interrupt_reasons().unwrap();
+    assert_eq!(reasons_b.len(), 1);
+    assert_eq!(reasons_b[0].id, r_a.id);
+    let sess_b = db_b.get_session_by_id("ir-sess-b").unwrap().unwrap();
+    assert_eq!(sess_b.interrupt_reason_id.as_deref(), Some(r_a.id.as_str()));
+
+    // Rename & delete propagate from B back to A.
+    db_b.update_interrupt_reason(&r_a.id, "临时拉会").unwrap();
+    sync_b.sync_now(&db_b).await.unwrap();
+    sync_a.sync_now(&db_a).await.unwrap();
+    assert_eq!(db_a.list_interrupt_reasons().unwrap()[0].name, "临时拉会");
+
+    db_b.delete_interrupt_reason(&r_a.id, base + 9_000_000)
+        .unwrap();
+    sync_b.sync_now(&db_b).await.unwrap();
+    sync_a.sync_now(&db_a).await.unwrap();
+    assert!(db_a.list_interrupt_reasons().unwrap().is_empty());
+    assert_eq!(
+        db_a.get_session_by_id("ir-sess-a")
+            .unwrap()
+            .unwrap()
+            .interrupt_reason_id,
+        None
+    );
+
+    // Legacy server returning push ACK without acceptedInterruptReasonIds must error & keep dirty!
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let legacy_url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let Ok(n) = socket.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+                let (status, body) = if first_line.contains("/api/v1/auth/register") {
+                    (
+                        "201 Created",
+                        r#"{"user":{"id":"u-old","username":"legacy"},"sessionId":"s-old","accessToken":"tok-old","accessExpiresAtMs":4000000000000,"refreshToken":"ref-old"}"#,
+                    )
+                } else if first_line.contains("/api/v1/sync/changes") {
+                    (
+                        "200 OK",
+                        r#"{"serverTimeMs":1000,"latestSeq":0,"hasMore":false,"tags":[],"sessions":[],"settings":[]}"#,
+                    )
+                } else if first_line.contains("/api/v1/sync/push") {
+                    (
+                        "200 OK",
+                        r#"{"serverTimeMs":1000,"latestSeq":1,"acceptedTagIds":[],"acceptedSessionIds":[],"acceptedSettingKeys":[]}"#,
+                    )
+                } else {
+                    ("404 Not Found", r#"{"error":"not found"}"#)
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let dir_old = temp_dir("flowis-ir-old-server");
+    let db_old = Database::open(&dir_old.join("flowis.db")).unwrap();
+    let sync_old = SyncManager::from_data_dir(&dir_old);
+    db_old.create_interrupt_reason("突发电话", 1_000).unwrap();
+    let _ = sync_old
+        .register(
+            &db_old,
+            RegisterAccountInput {
+                server_url: legacy_url,
+                allow_insecure_http: true,
+                username: "legacy".to_string(),
+                password: "password-123".to_string(),
+                invite_code: None,
+                device_name: Some("Old".to_string()),
+                confirm_local_wipe: false,
+            },
+        )
+        .await
+        .unwrap();
+    let err = sync_old.sync_now(&db_old).await.unwrap_err();
+    assert!(err.to_string().contains("版本较旧"));
+    assert_eq!(db_old.count_pending_changes().unwrap(), 1);
+
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+    let _ = std::fs::remove_dir_all(&dir_old);
 }

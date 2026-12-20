@@ -22,13 +22,14 @@ import {
 import { AboutView } from "./views/AboutView";
 import { AccountView } from "./views/AccountView";
 import { HistoryView } from "./views/HistoryView";
+import { InterruptReasonsView } from "./views/InterruptReasonsView";
 import { MattersView } from "./views/MattersView";
 import { MeView } from "./views/MeView";
 import { SettingsDisplayView } from "./views/SettingsDisplayView";
 import { SettingsFocusView } from "./views/SettingsFocusView";
 import { SettingsSystemView } from "./views/SettingsSystemView";
 import { StatsView } from "./views/StatsView";
-import type { FocusSession } from "./types/focus";
+import type { FocusSession, SessionStatusFilter } from "./types/focus";
 import { TimerView } from "./views/TimerView";
 
 interface NavigationState {
@@ -52,6 +53,12 @@ function readInitialNavigation(): NavigationState {
   if (hashBase === "#settings/focus") {
     return { tab: "me", stack: ["settings-focus"] };
   }
+  if (hashBase === "#settings/interrupt-reasons") {
+    return {
+      tab: "me",
+      stack: ["settings-focus", "settings-interrupt-reasons"],
+    };
+  }
   if (hashBase === "#settings/display") {
     return { tab: "me", stack: ["settings-display"] };
   }
@@ -67,6 +74,8 @@ function hashForDestination(destination: RootTab | PushedRoute): string {
       return "";
     case "settings-focus":
       return "#settings/focus";
+    case "settings-interrupt-reasons":
+      return "#settings/interrupt-reasons";
     case "settings-display":
       return "#settings/display";
     case "settings-system":
@@ -95,9 +104,11 @@ function syncHashForDestination(destination: RootTab | PushedRoute) {
 export default function App() {
   const engine = useFocusEngine();
   const [nav, setNav] = useState<NavigationState>(readInitialNavigation);
-  const [drilldownHistoryFilter, setDrilldownHistoryFilter] = useState<
-    string | null
-  >(null);
+  const [drilldownHistoryFilter, setDrilldownHistoryFilter] = useState<{
+    tagId: string | null;
+    statusFilter?: SessionStatusFilter;
+    interruptReasonId?: string | null;
+  }>({ tagId: null });
   const [tabHistoryBackfillOpen, setTabHistoryBackfillOpen] = useState(false);
   const [pushedHistoryBackfillOpen, setPushedHistoryBackfillOpen] =
     useState(false);
@@ -169,8 +180,12 @@ export default function App() {
   }, [engine.bridge]);
 
   const openHistoryDrilldown = useCallback(
-    (tagId: string | null) => {
-      setDrilldownHistoryFilter(tagId);
+    (next: {
+      tagId: string | null;
+      statusFilter?: SessionStatusFilter;
+      interruptReasonId?: string | null;
+    }) => {
+      setDrilldownHistoryFilter(next);
       setPushedHistoryBackfillOpen(false);
       pushRoute("history");
     },
@@ -362,6 +377,7 @@ export default function App() {
                   <TimerView
                     loading={engine.loading}
                     tags={engine.tags}
+                    interruptReasons={engine.interruptReasons}
                     snapshot={engine.snapshot}
                     selectedDurationMin={engine.selectedDurationMin}
                     selectedTimerMode={engine.selectedTimerMode}
@@ -377,12 +393,17 @@ export default function App() {
                     onStart={engine.start}
                     onPause={engine.pause}
                     onResume={engine.resume}
-                    onFinish={async () => {
-                      const res = await engine.finish();
+                    onFinish={async (interruptReasonId, note) => {
+                      const res = await engine.finish(interruptReasonId, note);
                       if (res?.saved) {
                         accountSync.scheduleMutationSync();
                       }
                       return res;
+                    }}
+                    onCreateInterruptReason={async (name) => {
+                      const created = await engine.createInterruptReason(name);
+                      accountSync.scheduleMutationSync();
+                      return created;
                     }}
                     onSelectTag={engine.selectTag}
                     onToggleFocusMode={engine.toggleFocusMode}
@@ -394,6 +415,7 @@ export default function App() {
                   <HistoryView
                     bridge={engine.bridge}
                     tags={engine.tags}
+                    interruptReasons={engine.interruptReasons}
                     defaultDurationMin={engine.settings.lastDurationMin}
                     quickDurationsMin={engine.settings.quickDurationsMin}
                     backfillOpen={tabHistoryBackfillOpen}
@@ -409,7 +431,18 @@ export default function App() {
                   <StatsView
                     bridge={engine.bridge}
                     onSelectMatterHistory={(tagId) =>
-                      openHistoryDrilldown(tagId)
+                      openHistoryDrilldown({
+                        tagId,
+                        statusFilter: "all",
+                        interruptReasonId: null,
+                      })
+                    }
+                    onSelectInterruptReasonHistory={(reasonId) =>
+                      openHistoryDrilldown({
+                        tagId: null,
+                        statusFilter: "early_ended",
+                        interruptReasonId: reasonId,
+                      })
                     }
                     onGoToTimer={() => switchTab("timer")}
                   />
@@ -528,7 +561,12 @@ export default function App() {
                     <HistoryView
                       bridge={engine.bridge}
                       tags={engine.tags}
-                      initialFilter={drilldownHistoryFilter}
+                      interruptReasons={engine.interruptReasons}
+                      initialFilter={drilldownHistoryFilter.tagId}
+                      initialStatusFilter={drilldownHistoryFilter.statusFilter}
+                      initialInterruptReasonId={
+                        drilldownHistoryFilter.interruptReasonId
+                      }
                       defaultDurationMin={engine.settings.lastDurationMin}
                       quickDurationsMin={engine.settings.quickDurationsMin}
                       backfillOpen={pushedHistoryBackfillOpen}
@@ -585,9 +623,51 @@ export default function App() {
                     <SettingsFocusView
                       bridge={engine.bridge}
                       settings={engine.settings}
+                      interruptReasons={engine.interruptReasons}
                       loading={engine.loading}
                       error={engine.error}
                       onSave={handleSaveSettings}
+                      onOpenInterruptReasons={() =>
+                        pushRoute("settings-interrupt-reasons")
+                      }
+                      onReload={engine.reload}
+                    />
+                  ) : route === "settings-interrupt-reasons" ? (
+                    <InterruptReasonsView
+                      bridge={engine.bridge}
+                      reasons={engine.interruptReasons}
+                      loading={engine.loading}
+                      error={engine.error}
+                      onCreateReason={async (name) => {
+                        const created = await engine.createInterruptReason(name);
+                        accountSync.scheduleMutationSync();
+                        return created;
+                      }}
+                      onUpdateReason={async (id, name) => {
+                        const updated = await engine.updateInterruptReason(
+                          id,
+                          name
+                        );
+                        accountSync.scheduleMutationSync();
+                        return updated;
+                      }}
+                      onArchiveReason={async (id, archived) => {
+                        const updated = await engine.archiveInterruptReason(
+                          id,
+                          archived
+                        );
+                        accountSync.scheduleMutationSync();
+                        return updated;
+                      }}
+                      onReorderReasons={async (ids) => {
+                        const next = await engine.reorderInterruptReasons(ids);
+                        accountSync.scheduleMutationSync();
+                        return next;
+                      }}
+                      onDeleteReason={async (id) => {
+                        await engine.deleteInterruptReason(id);
+                        accountSync.scheduleMutationSync();
+                      }}
                       onReload={engine.reload}
                     />
                   ) : route === "settings-display" ? (
