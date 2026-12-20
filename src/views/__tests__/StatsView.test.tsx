@@ -56,6 +56,61 @@ describe("StatsView", () => {
     expect(onSelectMatterHistory).toHaveBeenCalledWith("__untagged__");
   });
 
+  it("renders conditional 早退原因 breakdown card when early-ended sessions exist and drills down", async () => {
+    const bridge = createMockBridge({ richHistory: true });
+    const onSelectInterruptReasonHistory = vi.fn();
+
+    render(
+      <StatsView
+        bridge={bridge}
+        previewStateOverride={null}
+        onSelectMatterHistory={vi.fn()}
+        onSelectInterruptReasonHistory={onSelectInterruptReasonHistory}
+        onGoToTimer={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "月" })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "月" }));
+    await waitFor(() => {
+      expect(screen.getByText("早退原因")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "查看「临时会议」的早退记录" })
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "查看「临时会议」的早退记录" })
+    );
+    expect(onSelectInterruptReasonHistory).toHaveBeenCalledWith(
+      "reason-meeting"
+    );
+  });
+
+  it("hides 早退原因 card when selected period has zero early-ended sessions", async () => {
+    const bridge = createMockBridge({ empty: false });
+    render(
+      <StatsView
+        bridge={bridge}
+        previewStateOverride={null}
+        onSelectMatterHistory={vi.fn()}
+        onSelectInterruptReasonHistory={vi.fn()}
+        onGoToTimer={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "月" })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "月" }));
+    await waitFor(() => {
+      expect(screen.getByText("会话状态")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("早退原因")).not.toBeInTheDocument();
+  });
+
   it("renders global empty state and hides period controls when no sessions exist", async () => {
     const bridge = createMockBridge({ empty: true });
     const onGoToTimer = vi.fn();

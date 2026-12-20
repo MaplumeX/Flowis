@@ -9,10 +9,10 @@ use uuid::Uuid;
 
 use crate::models::{
     ActiveSessionRecord, AppSettings, CueMode, FocusSession, HistoryPayload, HistoryQuery,
-    HistorySummary, HourlyBucket, SessionStatus, StatsPayload, StatsQuery, StatusBreakdown,
-    StreakSummary, SyncChangesBatch, SyncDirtyBatch, SyncSessionRecord, SyncSettingRecord,
-    SyncStateRecord, SyncTagRecord, Tag, TagStatItem, ThemeMode, TimerMode, TrendBucket,
-    UpdateSessionInput,
+    HistorySummary, HourlyBucket, InterruptReason, InterruptReasonStatItem, SessionStatus,
+    StatsPayload, StatsQuery, StatusBreakdown, StreakSummary, SyncChangesBatch, SyncDirtyBatch,
+    SyncInterruptReasonRecord, SyncSessionRecord, SyncSettingRecord, SyncStateRecord,
+    SyncTagRecord, Tag, TagStatItem, ThemeMode, TimerMode, TrendBucket, UpdateSessionInput,
 };
 
 #[derive(Debug, Error)]
@@ -37,6 +37,9 @@ pub const MIN_DURATION_MIN: u32 = 1;
 pub const MAX_DURATION_MIN: u32 = 120;
 pub const MAX_QUICK_DURATIONS: usize = 6;
 pub const MAX_NOTE_LENGTH: usize = 200;
+pub const MAX_ACTIVE_INTERRUPT_REASONS: usize = 12;
+pub const MAX_INTERRUPT_REASON_LEN: usize = 16;
+pub const UNSPECIFIED_INTERRUPT_REASON_ID: &str = "__none__";
 pub const HISTORY_PAGE_SIZE: usize = 50;
 pub const MAX_HISTORY_PAGE_SIZE: usize = 200;
 pub const SYNCED_SETTING_KEYS: [&str; 5] = [
@@ -51,7 +54,7 @@ fn next_updated_at(prev: i64, now_ms: i64) -> i64 {
     now_ms.max(prev.saturating_add(1))
 }
 
-fn normalize_note(raw: Option<&str>) -> Result<Option<String>, DbError> {
+pub(crate) fn normalize_note(raw: Option<&str>) -> Result<Option<String>, DbError> {
     let Some(s) = raw else {
         return Ok(None);
     };
@@ -143,6 +146,23 @@ impl Database {
                 sync_dirty INTEGER NOT NULL DEFAULT 1
             );
 
+            CREATE TABLE IF NOT EXISTS interrupt_reasons (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL,
+                archived_at_ms INTEGER NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                updated_at_ms INTEGER NOT NULL DEFAULT 0,
+                deleted_at_ms INTEGER NULL,
+                sync_dirty INTEGER NOT NULL DEFAULT 1
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_interrupt_reasons_active_name
+                ON interrupt_reasons(name COLLATE NOCASE) WHERE deleted_at_ms IS NULL;
+
+            CREATE INDEX IF NOT EXISTS idx_interrupt_reasons_dirty
+                ON interrupt_reasons(sync_dirty) WHERE sync_dirty = 1;
+
             CREATE TABLE IF NOT EXISTS focus_sessions (
                 id TEXT PRIMARY KEY,
                 tag_id TEXT NULL REFERENCES tags(id) ON DELETE SET NULL,
@@ -154,6 +174,7 @@ impl Database {
                 paused_sec INTEGER NOT NULL,
                 status TEXT NOT NULL,
                 note TEXT NULL,
+                interrupt_reason_id TEXT NULL REFERENCES interrupt_reasons(id) ON DELETE SET NULL,
                 updated_at_ms INTEGER NOT NULL DEFAULT 0,
                 deleted_at_ms INTEGER NULL,
                 sync_dirty INTEGER NOT NULL DEFAULT 1
@@ -340,6 +361,19 @@ impl Database {
         if !col_names.iter().any(|c| c == "note") {
             conn.execute("ALTER TABLE focus_sessions ADD COLUMN note TEXT NULL", [])?;
         }
+        // Additive nullable FK preserves existing sessions on upgrade and keeps older
+        // explicit-column queries safe on downgrade. See ADR 2026-12-20-custom-interruption-reasons-and-review.
+        if !col_names.iter().any(|c| c == "interrupt_reason_id") {
+            conn.execute(
+                "ALTER TABLE focus_sessions ADD COLUMN interrupt_reason_id TEXT NULL REFERENCES interrupt_reasons(id) ON DELETE SET NULL",
+                [],
+            )?;
+        }
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_focus_sessions_interrupt_reason
+             ON focus_sessions(interrupt_reason_id)",
+            [],
+        )?;
         Ok(())
     }
 
@@ -811,6 +845,248 @@ impl Database {
         Ok(())
     }
 
+    pub fn list_interrupt_reasons(&self) -> Result<Vec<InterruptReason>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, name, created_at_ms, archived_at_ms, sort_order
+             FROM interrupt_reasons
+             WHERE deleted_at_ms IS NULL
+             ORDER BY sort_order ASC, created_at_ms ASC",
+        )?;
+        let rows = stmt.query_map([], Self::map_interrupt_reason_row)?;
+        let mut reasons = Vec::new();
+        for row in rows {
+            reasons.push(row?);
+        }
+        Ok(reasons)
+    }
+
+    fn map_interrupt_reason_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InterruptReason> {
+        Ok(InterruptReason {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            created_at_ms: row.get(2)?,
+            archived_at_ms: row.get(3)?,
+            sort_order: row.get(4)?,
+        })
+    }
+
+    pub fn ensure_interrupt_reason_exists(&self, id: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM interrupt_reasons WHERE id = ?1 AND deleted_at_ms IS NULL)",
+            params![id],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            return Err(DbError::NotFound("早退原因不存在".to_string()));
+        }
+        Ok(())
+    }
+
+    pub fn create_interrupt_reason(
+        &self,
+        name: &str,
+        now_ms: i64,
+    ) -> Result<InterruptReason, DbError> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(DbError::Invalid("早退原因不能为空".to_string()));
+        }
+        if trimmed.chars().count() > MAX_INTERRUPT_REASON_LEN {
+            return Err(DbError::Invalid(format!(
+                "早退原因不能超过 {MAX_INTERRUPT_REASON_LEN} 个字符"
+            )));
+        }
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        // Enforce 12-active cap on local creates so FinishConfirmSheet stays compact;
+        // remote pulls intentionally bypass this cap to prevent sync deadlocks.
+        // See ADR 2026-12-20-custom-interruption-reasons-and-review.
+        let active_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM interrupt_reasons
+             WHERE deleted_at_ms IS NULL AND archived_at_ms IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        if active_count as usize >= MAX_ACTIVE_INTERRUPT_REASONS {
+            return Err(DbError::Invalid(format!(
+                "最多保留 {MAX_ACTIVE_INTERRUPT_REASONS} 个活跃早退原因，请先归档或删除后再添加"
+            )));
+        }
+        let next_sort: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM interrupt_reasons WHERE deleted_at_ms IS NULL",
+            [],
+            |row| row.get(0),
+        )?;
+        let reason = InterruptReason {
+            id: Uuid::new_v4().to_string(),
+            name: trimmed.to_string(),
+            created_at_ms: now_ms,
+            archived_at_ms: None,
+            sort_order: next_sort,
+        };
+        let res = conn.execute(
+            "INSERT INTO interrupt_reasons
+                (id, name, created_at_ms, archived_at_ms, sort_order,
+                 updated_at_ms, deleted_at_ms, sync_dirty)
+             VALUES (?1, ?2, ?3, NULL, ?4, ?5, NULL, 1)",
+            params![
+                reason.id,
+                reason.name,
+                reason.created_at_ms,
+                reason.sort_order,
+                now_ms
+            ],
+        );
+        match res {
+            Ok(_) => Ok(reason),
+            Err(rusqlite::Error::SqliteFailure(err, _))
+                if err.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
+            {
+                Err(DbError::Invalid("已存在同名早退原因".to_string()))
+            }
+            Err(e) => Err(DbError::Sql(e)),
+        }
+    }
+
+    pub fn update_interrupt_reason(
+        &self,
+        id: &str,
+        name: &str,
+    ) -> Result<InterruptReason, DbError> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(DbError::Invalid("早退原因不能为空".to_string()));
+        }
+        if trimmed.chars().count() > MAX_INTERRUPT_REASON_LEN {
+            return Err(DbError::Invalid(format!(
+                "早退原因不能超过 {MAX_INTERRUPT_REASON_LEN} 个字符"
+            )));
+        }
+        let now_ms = crate::timer::now_epoch_ms();
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let updated = conn.execute(
+            "UPDATE interrupt_reasons
+             SET name = ?1,
+                 updated_at_ms = MAX(updated_at_ms + 1, ?3), sync_dirty = 1
+             WHERE id = ?2 AND deleted_at_ms IS NULL",
+            params![trimmed, id, now_ms],
+        );
+        match updated {
+            Ok(0) => return Err(DbError::NotFound("早退原因不存在".to_string())),
+            Ok(_) => {}
+            Err(rusqlite::Error::SqliteFailure(err, _))
+                if err.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
+            {
+                return Err(DbError::Invalid("已存在同名早退原因".to_string()))
+            }
+            Err(e) => return Err(DbError::Sql(e)),
+        }
+        let reason = conn.query_row(
+            "SELECT id, name, created_at_ms, archived_at_ms, sort_order
+             FROM interrupt_reasons WHERE id = ?1 AND deleted_at_ms IS NULL",
+            params![id],
+            Self::map_interrupt_reason_row,
+        )?;
+        Ok(reason)
+    }
+
+    pub fn set_interrupt_reason_archived(
+        &self,
+        id: &str,
+        archived: bool,
+        now_ms: i64,
+    ) -> Result<InterruptReason, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let current_archived: Option<Option<i64>> = conn
+            .query_row(
+                "SELECT archived_at_ms FROM interrupt_reasons WHERE id = ?1 AND deleted_at_ms IS NULL",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(existing_archived_at) = current_archived else {
+            return Err(DbError::NotFound("早退原因不存在".to_string()));
+        };
+
+        if !archived && existing_archived_at.is_some() {
+            let active_count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM interrupt_reasons
+                 WHERE deleted_at_ms IS NULL AND archived_at_ms IS NULL",
+                [],
+                |r| r.get(0),
+            )?;
+            if active_count as usize >= MAX_ACTIVE_INTERRUPT_REASONS {
+                return Err(DbError::Invalid(format!(
+                    "当前活跃早退原因已达 {MAX_ACTIVE_INTERRUPT_REASONS} 个上限，请先归档或删除其他原因后再恢复"
+                )));
+            }
+        }
+
+        let archived_at = if archived { Some(now_ms) } else { None };
+        conn.execute(
+            "UPDATE interrupt_reasons
+             SET archived_at_ms = ?1,
+                 updated_at_ms = MAX(updated_at_ms + 1, ?3), sync_dirty = 1
+             WHERE id = ?2 AND deleted_at_ms IS NULL",
+            params![archived_at, id, now_ms],
+        )?;
+        let reason = conn.query_row(
+            "SELECT id, name, created_at_ms, archived_at_ms, sort_order
+             FROM interrupt_reasons WHERE id = ?1 AND deleted_at_ms IS NULL",
+            params![id],
+            Self::map_interrupt_reason_row,
+        )?;
+        Ok(reason)
+    }
+
+    pub fn reorder_interrupt_reasons(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<InterruptReason>, DbError> {
+        let now_ms = crate::timer::now_epoch_ms();
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+        for (idx, id) in ids.iter().enumerate() {
+            tx.execute(
+                "UPDATE interrupt_reasons
+                 SET sort_order = ?1,
+                     updated_at_ms = MAX(updated_at_ms + 1, ?3), sync_dirty = 1
+                 WHERE id = ?2 AND deleted_at_ms IS NULL",
+                params![idx as i64, id, now_ms],
+            )?;
+        }
+        tx.commit()?;
+        drop(conn);
+        self.list_interrupt_reasons()
+    }
+
+    pub fn delete_interrupt_reason(&self, id: &str, now_ms: i64) -> Result<(), DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+        let changed = tx.execute(
+            "UPDATE interrupt_reasons
+             SET deleted_at_ms = ?2,
+                 updated_at_ms = MAX(updated_at_ms + 1, ?2), sync_dirty = 1
+             WHERE id = ?1 AND deleted_at_ms IS NULL",
+            params![id, now_ms],
+        )?;
+        if changed == 0 {
+            return Err(DbError::NotFound("早退原因不存在".to_string()));
+        }
+        // Soft-deleting a reason clears linked focus_sessions so totals stay intact and
+        // sessions roll cleanly into 未记录原因. See ADR 2026-12-20-custom-interruption-reasons-and-review.
+        tx.execute(
+            "UPDATE focus_sessions
+             SET interrupt_reason_id = NULL,
+                 updated_at_ms = MAX(updated_at_ms + 1, ?2), sync_dirty = 1
+             WHERE interrupt_reason_id = ?1 AND deleted_at_ms IS NULL",
+            params![id, now_ms],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn load_active_session(&self) -> Result<Option<ActiveSessionRecord>, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let rec = conn
@@ -925,12 +1201,31 @@ impl Database {
         let note = normalize_note(session.note.as_deref())?;
         let updated_at_ms = session.ended_at_ms.max(crate::timer::now_epoch_ms());
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        // Non-early_ended records must never store an interrupt_reason_id.
+        // See ADR 2026-12-20-custom-interruption-reasons-and-review.
+        let safe_reason_id = if session.status == SessionStatus::EarlyEnded {
+            if let Some(ref rid) = session.interrupt_reason_id {
+                let exists: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM interrupt_reasons WHERE id = ?1 AND deleted_at_ms IS NULL)",
+                    params![rid],
+                    |r| r.get(0),
+                )?;
+                if !exists {
+                    return Err(DbError::NotFound("早退原因不存在".to_string()));
+                }
+                Some(rid.as_str())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         conn.execute(
             "INSERT INTO focus_sessions
                 (id, tag_id, started_at_ms, ended_at_ms, planned_sec,
-                 actual_focus_sec, overtime_sec, paused_sec, status, note,
+                 actual_focus_sec, overtime_sec, paused_sec, status, note, interrupt_reason_id,
                  updated_at_ms, deleted_at_ms, sync_dirty)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, 1)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL, 1)",
             params![
                 session.id,
                 session.tag_id,
@@ -942,6 +1237,7 @@ impl Database {
                 session.paused_sec as i64,
                 session.status.as_str(),
                 note,
+                safe_reason_id,
                 updated_at_ms,
             ],
         )?;
@@ -996,9 +1292,9 @@ impl Database {
         tx.execute(
             "INSERT INTO focus_sessions
                 (id, tag_id, started_at_ms, ended_at_ms, planned_sec,
-                 actual_focus_sec, overtime_sec, paused_sec, status, note,
+                 actual_focus_sec, overtime_sec, paused_sec, status, note, interrupt_reason_id,
                  updated_at_ms, deleted_at_ms, sync_dirty)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, ?8, ?9, NULL, 1)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, ?8, NULL, ?9, NULL, 1)",
             params![
                 id,
                 tag_id,
@@ -1151,6 +1447,26 @@ impl Database {
             Self::check_interval_overlap(&tx, final_start, final_end, Some(&input.session_id))?;
         }
 
+        // Only early_ended sessions retain an interrupt_reason_id; normalizing duration to
+        // completed must clear it. See ADR 2026-12-20-custom-interruption-reasons-and-review.
+        let final_interrupt_reason_id = if final_status == SessionStatus::EarlyEnded.as_str() {
+            if let Some(ref rid) = input.interrupt_reason_id {
+                let exists: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM interrupt_reasons WHERE id = ?1 AND deleted_at_ms IS NULL)",
+                    params![rid],
+                    |r| r.get(0),
+                )?;
+                if !exists {
+                    return Err(DbError::NotFound("早退原因不存在".to_string()));
+                }
+                Some(rid.as_str())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         tx.execute(
             "UPDATE focus_sessions
              SET tag_id = ?1,
@@ -1162,9 +1478,10 @@ impl Database {
                  paused_sec = ?7,
                  status = ?8,
                  note = ?9,
-                 updated_at_ms = MAX(updated_at_ms + 1, ?11),
+                 interrupt_reason_id = ?10,
+                 updated_at_ms = MAX(updated_at_ms + 1, ?12),
                  sync_dirty = 1
-             WHERE id = ?10 AND deleted_at_ms IS NULL",
+             WHERE id = ?11 AND deleted_at_ms IS NULL",
             params![
                 input.tag_id,
                 final_start,
@@ -1175,6 +1492,7 @@ impl Database {
                 final_paused,
                 final_status,
                 normalized_note,
+                final_interrupt_reason_id,
                 input.session_id,
                 now_ms,
             ],
@@ -1235,6 +1553,25 @@ impl Database {
             None
         };
 
+        let safe_interrupt_reason_id = if session.status == SessionStatus::EarlyEnded {
+            if let Some(ref rid) = session.interrupt_reason_id {
+                let reason_exists: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM interrupt_reasons WHERE id = ?1 AND deleted_at_ms IS NULL)",
+                    params![rid],
+                    |r| r.get(0),
+                )?;
+                if reason_exists {
+                    Some(rid.as_str())
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         if existing_deleted.is_some() {
             // Resurrect soft-deleted tombstone in place with newer updated_at_ms so undo wins LWW.
             tx.execute(
@@ -1248,7 +1585,8 @@ impl Database {
                      paused_sec = ?8,
                      status = ?9,
                      note = ?10,
-                     updated_at_ms = MAX(updated_at_ms + 1, ?11),
+                     interrupt_reason_id = ?11,
+                     updated_at_ms = MAX(updated_at_ms + 1, ?12),
                      deleted_at_ms = NULL,
                      sync_dirty = 1
                  WHERE id = ?1",
@@ -1263,6 +1601,7 @@ impl Database {
                     session.paused_sec as i64,
                     session.status.as_str(),
                     normalized_note,
+                    safe_interrupt_reason_id,
                     now_ms,
                 ],
             )?;
@@ -1270,9 +1609,9 @@ impl Database {
             tx.execute(
                 "INSERT INTO focus_sessions
                     (id, tag_id, started_at_ms, ended_at_ms, planned_sec,
-                     actual_focus_sec, overtime_sec, paused_sec, status, note,
+                     actual_focus_sec, overtime_sec, paused_sec, status, note, interrupt_reason_id,
                      updated_at_ms, deleted_at_ms, sync_dirty)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, 1)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL, 1)",
                 params![
                     session.id,
                     safe_tag_id,
@@ -1284,6 +1623,7 @@ impl Database {
                     session.paused_sec as i64,
                     session.status.as_str(),
                     normalized_note,
+                    safe_interrupt_reason_id,
                     now_ms,
                 ],
             )?;
@@ -1302,9 +1642,12 @@ impl Database {
                 "SELECT s.id,
                         CASE WHEN t.id IS NOT NULL THEN s.tag_id ELSE NULL END,
                         t.name, t.color_key, s.started_at_ms, s.ended_at_ms,
-                        s.planned_sec, s.actual_focus_sec, s.overtime_sec, s.paused_sec, s.status, s.note
+                        s.planned_sec, s.actual_focus_sec, s.overtime_sec, s.paused_sec, s.status, s.note,
+                        CASE WHEN r.id IS NOT NULL AND s.status = 'early_ended' THEN s.interrupt_reason_id ELSE NULL END,
+                        CASE WHEN r.id IS NOT NULL AND s.status = 'early_ended' THEN r.name ELSE NULL END
                  FROM focus_sessions s
                  LEFT JOIN tags t ON s.tag_id = t.id AND t.deleted_at_ms IS NULL
+                 LEFT JOIN interrupt_reasons r ON s.interrupt_reason_id = r.id AND r.deleted_at_ms IS NULL
                  WHERE s.id = ?1 AND s.deleted_at_ms IS NULL",
                 params![id],
                 Self::map_session_row,
@@ -1416,6 +1759,16 @@ impl Database {
             }
         }
 
+        if let Some(ref rid) = query.interrupt_reason_id {
+            base_clauses.push("s.status = 'early_ended'".to_string());
+            if rid == UNSPECIFIED_INTERRUPT_REASON_ID {
+                base_clauses.push("s.interrupt_reason_id IS NULL".to_string());
+            } else {
+                base_clauses.push("s.interrupt_reason_id = ?".to_string());
+                base_params.push(SqlValue::Text(rid.clone()));
+            }
+        }
+
         if let Some(range_start) = query.range_start_ms {
             base_clauses.push("s.started_at_ms >= ?".to_string());
             base_params.push(SqlValue::Integer(range_start));
@@ -1478,9 +1831,12 @@ impl Database {
             "SELECT s.id,
                     CASE WHEN t.id IS NOT NULL THEN s.tag_id ELSE NULL END,
                     t.name, t.color_key, s.started_at_ms, s.ended_at_ms,
-                    s.planned_sec, s.actual_focus_sec, s.overtime_sec, s.paused_sec, s.status, s.note
+                    s.planned_sec, s.actual_focus_sec, s.overtime_sec, s.paused_sec, s.status, s.note,
+                    CASE WHEN r.id IS NOT NULL AND s.status = 'early_ended' THEN s.interrupt_reason_id ELSE NULL END,
+                    CASE WHEN r.id IS NOT NULL AND s.status = 'early_ended' THEN r.name ELSE NULL END
              FROM focus_sessions s
              LEFT JOIN tags t ON s.tag_id = t.id AND t.deleted_at_ms IS NULL
+             LEFT JOIN interrupt_reasons r ON s.interrupt_reason_id = r.id AND r.deleted_at_ms IS NULL
              {list_where}
              ORDER BY s.started_at_ms DESC, s.id DESC
              LIMIT ?"
@@ -1497,7 +1853,7 @@ impl Database {
             sessions.truncate(page_limit);
         }
 
-        // Keep used_tag_ids global so archived matters remain filterable across pages.
+        // Keep used_tag_ids and used_interrupt_reason_ids global so archived items stay filterable across pages.
         let mut used_stmt = conn.prepare(
             "SELECT DISTINCT s.tag_id
              FROM focus_sessions s
@@ -1508,10 +1864,21 @@ impl Database {
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
 
+        let mut used_reason_stmt = conn.prepare(
+            "SELECT DISTINCT s.interrupt_reason_id
+             FROM focus_sessions s
+             INNER JOIN interrupt_reasons r ON s.interrupt_reason_id = r.id AND r.deleted_at_ms IS NULL
+             WHERE s.deleted_at_ms IS NULL AND s.status = 'early_ended' AND s.interrupt_reason_id IS NOT NULL",
+        )?;
+        let used_interrupt_reason_ids: Vec<String> = used_reason_stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+
         Ok(HistoryPayload {
             summary,
             sessions,
             used_tag_ids,
+            used_interrupt_reason_ids,
             has_more,
             total_count,
         })
@@ -1615,14 +1982,18 @@ impl Database {
         let mut session_count: u64 = 0;
         let mut range_days = BTreeSet::new();
         let mut tag_map: HashMap<String, TagStatItem> = HashMap::new();
+        let mut reason_map: HashMap<String, InterruptReasonStatItem> = HashMap::new();
         let tz_offset_ms = i64::from(query.tz_offset_min) * 60_000;
 
         let mut stmt = conn.prepare(
             "SELECT CASE WHEN t.id IS NOT NULL THEN s.tag_id ELSE NULL END,
                     t.name, t.color_key, t.archived_at_ms,
-                    s.started_at_ms, s.actual_focus_sec, s.overtime_sec, s.status
+                    s.started_at_ms, s.actual_focus_sec, s.overtime_sec, s.status,
+                    CASE WHEN r.id IS NOT NULL THEN s.interrupt_reason_id ELSE NULL END,
+                    r.name, r.archived_at_ms
              FROM focus_sessions s
              LEFT JOIN tags t ON s.tag_id = t.id AND t.deleted_at_ms IS NULL
+             LEFT JOIN interrupt_reasons r ON s.interrupt_reason_id = r.id AND r.deleted_at_ms IS NULL
              WHERE s.deleted_at_ms IS NULL AND s.started_at_ms >= ?1 AND s.started_at_ms < ?2
              ORDER BY s.started_at_ms ASC",
         )?;
@@ -1637,12 +2008,26 @@ impl Database {
                 row.get::<_, i64>(5)?.max(0) as u64,
                 row.get::<_, i64>(6)?.max(0) as u64,
                 row.get::<_, String>(7)?,
+                row.get::<_, Option<String>>(8)?,
+                row.get::<_, Option<String>>(9)?,
+                row.get::<_, Option<i64>>(10)?,
             ))
         })?;
 
         for row in rows {
-            let (tag_id, tag_name, tag_color, archived_at, started_ms, focus_sec, ot_sec, status) =
-                row?;
+            let (
+                tag_id,
+                tag_name,
+                tag_color,
+                archived_at,
+                started_ms,
+                focus_sec,
+                ot_sec,
+                status,
+                reason_id,
+                reason_name,
+                reason_archived_at,
+            ) = row?;
             let planned_part = focus_sec.saturating_sub(ot_sec);
 
             total_focus_sec += focus_sec;
@@ -1675,6 +2060,29 @@ impl Database {
                 SessionStatus::EarlyEnded => {
                     status_breakdown.early_ended_count += 1;
                     status_breakdown.early_ended_focus_sec += focus_sec;
+                    let r_key =
+                        reason_id.unwrap_or_else(|| UNSPECIFIED_INTERRUPT_REASON_ID.to_string());
+                    let r_entry = reason_map.entry(r_key.clone()).or_insert_with(|| {
+                        if r_key == UNSPECIFIED_INTERRUPT_REASON_ID {
+                            InterruptReasonStatItem {
+                                reason_id: r_key,
+                                name: "未记录原因".to_string(),
+                                archived: false,
+                                session_count: 0,
+                                total_focus_sec: 0,
+                            }
+                        } else {
+                            InterruptReasonStatItem {
+                                reason_id: r_key,
+                                name: reason_name.unwrap_or_else(|| "未记录原因".to_string()),
+                                archived: reason_archived_at.is_some(),
+                                session_count: 0,
+                                total_focus_sec: 0,
+                            }
+                        }
+                    });
+                    r_entry.session_count += 1;
+                    r_entry.total_focus_sec += focus_sec;
                 }
             }
 
@@ -1715,6 +2123,19 @@ impl Database {
                 .then_with(|| a.name.cmp(&b.name))
         });
 
+        // Sort named interruption reasons descending by count then duration; pin 未记录原因 last.
+        let mut interrupt_reason_stats: Vec<InterruptReasonStatItem> =
+            reason_map.into_values().collect();
+        interrupt_reason_stats.sort_by(|a, b| {
+            let a_unspec = a.reason_id == UNSPECIFIED_INTERRUPT_REASON_ID;
+            let b_unspec = b.reason_id == UNSPECIFIED_INTERRUPT_REASON_ID;
+            a_unspec
+                .cmp(&b_unspec)
+                .then_with(|| b.session_count.cmp(&a.session_count))
+                .then_with(|| b.total_focus_sec.cmp(&a.total_focus_sec))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+
         Ok(StatsPayload {
             has_any_sessions,
             total_focus_sec,
@@ -1726,6 +2147,7 @@ impl Database {
             hourly_buckets,
             status_breakdown,
             streak,
+            interrupt_reason_stats,
         })
     }
 
@@ -1744,6 +2166,8 @@ impl Database {
             paused_sec: row.get::<_, i64>(9)?.max(0) as u64,
             status: SessionStatus::from_db(&status_str),
             note: row.get(11)?,
+            interrupt_reason_id: row.get(12)?,
+            interrupt_reason_name: row.get(13)?,
         })
     }
 
@@ -1824,6 +2248,11 @@ impl Database {
             conn.query_row("SELECT COUNT(*) FROM tags WHERE sync_dirty = 1", [], |r| {
                 r.get(0)
             })?;
+        let reasons: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM interrupt_reasons WHERE sync_dirty = 1",
+            [],
+            |r| r.get(0),
+        )?;
         let sessions: i64 = conn.query_row(
             "SELECT COUNT(*) FROM focus_sessions WHERE sync_dirty = 1",
             [],
@@ -1834,7 +2263,7 @@ impl Database {
             [],
             |r| r.get(0),
         )?;
-        Ok((tags + sessions + settings).max(0) as u64)
+        Ok((tags + reasons + sessions + settings).max(0) as u64)
     }
 
     pub fn has_local_user_data(&self) -> Result<bool, DbError> {
@@ -1845,6 +2274,14 @@ impl Database {
             |r| r.get(0),
         )?;
         if has_tags {
+            return Ok(true);
+        }
+        let has_reasons: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM interrupt_reasons WHERE deleted_at_ms IS NULL)",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_reasons {
             return Ok(true);
         }
         let has_sessions: bool = conn.query_row(
@@ -1869,6 +2306,7 @@ impl Database {
         let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let tx = conn.transaction()?;
         tx.execute("UPDATE tags SET sync_dirty = 1", [])?;
+        tx.execute("UPDATE interrupt_reasons SET sync_dirty = 1", [])?;
         tx.execute("UPDATE focus_sessions SET sync_dirty = 1", [])?;
         for key in SYNCED_SETTING_KEYS {
             let has_value: bool = tx.query_row(
@@ -1917,10 +2355,40 @@ impl Database {
         drop(tag_stmt);
         remaining = remaining.saturating_sub(tags.len());
 
+        let interrupt_reasons = if remaining > 0 {
+            let mut r_stmt = conn.prepare(
+                "SELECT id, name, created_at_ms, archived_at_ms, sort_order,
+                        updated_at_ms, deleted_at_ms
+                 FROM interrupt_reasons
+                 WHERE sync_dirty = 1
+                 ORDER BY updated_at_ms ASC, id ASC
+                 LIMIT ?1",
+            )?;
+            let collected: Vec<SyncInterruptReasonRecord> = r_stmt
+                .query_map(params![remaining as i64], |r| {
+                    Ok(SyncInterruptReasonRecord {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        created_at_ms: r.get(2)?,
+                        archived_at_ms: r.get(3)?,
+                        sort_order: r.get(4)?,
+                        updated_at_ms: r.get(5)?,
+                        deleted_at_ms: r.get(6)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(r_stmt);
+            remaining = remaining.saturating_sub(collected.len());
+            collected
+        } else {
+            Vec::new()
+        };
+
         let sessions = if remaining > 0 {
             let mut s_stmt = conn.prepare(
                 "SELECT id, tag_id, started_at_ms, ended_at_ms, planned_sec, actual_focus_sec,
-                        overtime_sec, paused_sec, status, note, updated_at_ms, deleted_at_ms
+                        overtime_sec, paused_sec, status, note, interrupt_reason_id,
+                        updated_at_ms, deleted_at_ms
                  FROM focus_sessions
                  WHERE sync_dirty = 1
                  ORDER BY updated_at_ms ASC, id ASC
@@ -1939,8 +2407,9 @@ impl Database {
                         paused_sec: r.get::<_, i64>(7)?.max(0) as u64,
                         status: r.get(8)?,
                         note: r.get(9)?,
-                        updated_at_ms: r.get(10)?,
-                        deleted_at_ms: r.get(11)?,
+                        interrupt_reason_id: r.get(10)?,
+                        updated_at_ms: r.get(11)?,
+                        deleted_at_ms: r.get(12)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1976,6 +2445,7 @@ impl Database {
 
         Ok(SyncDirtyBatch {
             tags,
+            interrupt_reasons,
             sessions,
             settings,
         })
@@ -1987,6 +2457,7 @@ impl Database {
     pub fn mark_pushed_clean(
         &self,
         tags: &[(String, i64)],
+        interrupt_reasons: &[(String, i64)],
         sessions: &[(String, i64)],
         settings: &[(String, i64)],
     ) -> Result<(), DbError> {
@@ -1995,6 +2466,12 @@ impl Database {
         for (id, updated_at_ms) in tags {
             tx.execute(
                 "UPDATE tags SET sync_dirty = 0 WHERE id = ?1 AND updated_at_ms = ?2",
+                params![id, updated_at_ms],
+            )?;
+        }
+        for (id, updated_at_ms) in interrupt_reasons {
+            tx.execute(
+                "UPDATE interrupt_reasons SET sync_dirty = 0 WHERE id = ?1 AND updated_at_ms = ?2",
                 params![id, updated_at_ms],
             )?;
         }
@@ -2147,6 +2624,104 @@ impl Database {
             applied_count += 1;
         }
 
+        // 1b. Apply remote interrupt reasons (LWW). Intentionally bypasses the local 12-active
+        // cap so offline multi-device creates never deadlock sync.
+        // See ADR 2026-12-20-custom-interruption-reasons-and-review.
+        for remote in &batch.interrupt_reasons {
+            let trimmed_name = remote.name.trim();
+            if remote.id.trim().is_empty() || trimmed_name.is_empty() {
+                continue;
+            }
+            let local: Option<(i64, Option<i64>)> = tx
+                .query_row(
+                    "SELECT updated_at_ms, deleted_at_ms FROM interrupt_reasons WHERE id = ?1",
+                    params![remote.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let should_apply = match local {
+                None => true,
+                Some((local_updated, _)) => remote.updated_at_ms >= local_updated,
+            };
+            if !should_apply {
+                continue;
+            }
+
+            if remote.deleted_at_ms.is_none() {
+                let colliding: Option<(String, i64, i64)> = tx
+                    .query_row(
+                        "SELECT id, created_at_ms, updated_at_ms FROM interrupt_reasons
+                         WHERE LOWER(name) = LOWER(?1) AND id != ?2 AND deleted_at_ms IS NULL",
+                        params![trimmed_name, remote.id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some((local_id, local_created, local_updated)) = colliding {
+                    let remote_wins_canonical = (remote.created_at_ms, remote.id.as_str())
+                        < (local_created, local_id.as_str());
+                    if remote_wins_canonical {
+                        let loser_ts = next_updated_at(local_updated, now_ms);
+                        tx.execute(
+                            "UPDATE interrupt_reasons SET deleted_at_ms = ?1, updated_at_ms = ?1, sync_dirty = 1
+                             WHERE id = ?2",
+                            params![loser_ts, local_id],
+                        )?;
+                        Self::upsert_clean_interrupt_reason(&tx, remote, trimmed_name)?;
+                        tx.execute(
+                            "UPDATE focus_sessions
+                             SET interrupt_reason_id = ?1, updated_at_ms = MAX(updated_at_ms + 1, ?3), sync_dirty = 1
+                             WHERE interrupt_reason_id = ?2",
+                            params![remote.id, local_id, now_ms],
+                        )?;
+                    } else {
+                        let loser_ts = next_updated_at(remote.updated_at_ms, now_ms);
+                        tx.execute(
+                            "INSERT INTO interrupt_reasons
+                                (id, name, created_at_ms, archived_at_ms, sort_order,
+                                 updated_at_ms, deleted_at_ms, sync_dirty)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)
+                             ON CONFLICT(id) DO UPDATE SET
+                                name = excluded.name,
+                                created_at_ms = excluded.created_at_ms,
+                                archived_at_ms = excluded.archived_at_ms,
+                                sort_order = excluded.sort_order,
+                                updated_at_ms = excluded.updated_at_ms,
+                                deleted_at_ms = excluded.deleted_at_ms,
+                                sync_dirty = 1",
+                            params![
+                                remote.id,
+                                trimmed_name,
+                                remote.created_at_ms,
+                                remote.archived_at_ms,
+                                remote.sort_order,
+                                loser_ts,
+                                Some(loser_ts),
+                            ],
+                        )?;
+                        tx.execute(
+                            "UPDATE focus_sessions
+                             SET interrupt_reason_id = ?1, updated_at_ms = MAX(updated_at_ms + 1, ?3), sync_dirty = 1
+                             WHERE interrupt_reason_id = ?2",
+                            params![local_id, remote.id, now_ms],
+                        )?;
+                    }
+                    applied_count += 1;
+                    continue;
+                }
+            }
+
+            Self::upsert_clean_interrupt_reason(&tx, remote, trimmed_name)?;
+            if remote.deleted_at_ms.is_some() {
+                tx.execute(
+                    "UPDATE focus_sessions
+                     SET interrupt_reason_id = NULL, updated_at_ms = MAX(updated_at_ms + 1, ?2), sync_dirty = 0
+                     WHERE interrupt_reason_id = ?1 AND deleted_at_ms IS NULL",
+                    params![remote.id, remote.updated_at_ms],
+                )?;
+            }
+            applied_count += 1;
+        }
+
         // 2. Apply remote sessions (LWW). Intentionally bypasses check_interval_overlap so
         // concurrent manual backfills across devices never deadlock sync.
         // See ADR 2026-12-19-self-hosted-account-and-sync.
@@ -2184,12 +2759,30 @@ impl Database {
             };
             let normalized_note = normalize_note(remote.note.as_deref()).unwrap_or(None);
             let status = SessionStatus::from_db(&remote.status);
+            let safe_interrupt_reason_id = if status == SessionStatus::EarlyEnded {
+                if let Some(ref rid) = remote.interrupt_reason_id {
+                    let live: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM interrupt_reasons WHERE id = ?1 AND deleted_at_ms IS NULL)",
+                        params![rid],
+                        |r| r.get(0),
+                    )?;
+                    if live {
+                        Some(rid.as_str())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             tx.execute(
                 "INSERT INTO focus_sessions
                     (id, tag_id, started_at_ms, ended_at_ms, planned_sec,
-                     actual_focus_sec, overtime_sec, paused_sec, status, note,
+                     actual_focus_sec, overtime_sec, paused_sec, status, note, interrupt_reason_id,
                      updated_at_ms, deleted_at_ms, sync_dirty)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0)
                  ON CONFLICT(id) DO UPDATE SET
                     tag_id = excluded.tag_id,
                     started_at_ms = excluded.started_at_ms,
@@ -2200,6 +2793,7 @@ impl Database {
                     paused_sec = excluded.paused_sec,
                     status = excluded.status,
                     note = excluded.note,
+                    interrupt_reason_id = excluded.interrupt_reason_id,
                     updated_at_ms = excluded.updated_at_ms,
                     deleted_at_ms = excluded.deleted_at_ms,
                     sync_dirty = 0",
@@ -2214,6 +2808,7 @@ impl Database {
                     remote.paused_sec as i64,
                     status.as_str(),
                     normalized_note,
+                    safe_interrupt_reason_id,
                     remote.updated_at_ms,
                     remote.deleted_at_ms,
                 ],
@@ -2298,6 +2893,37 @@ impl Database {
         Ok(())
     }
 
+    fn upsert_clean_interrupt_reason(
+        tx: &rusqlite::Transaction<'_>,
+        remote: &SyncInterruptReasonRecord,
+        trimmed_name: &str,
+    ) -> Result<(), DbError> {
+        tx.execute(
+            "INSERT INTO interrupt_reasons
+                (id, name, created_at_ms, archived_at_ms, sort_order,
+                 updated_at_ms, deleted_at_ms, sync_dirty)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                created_at_ms = excluded.created_at_ms,
+                archived_at_ms = excluded.archived_at_ms,
+                sort_order = excluded.sort_order,
+                updated_at_ms = excluded.updated_at_ms,
+                deleted_at_ms = excluded.deleted_at_ms,
+                sync_dirty = 0",
+            params![
+                remote.id,
+                trimmed_name,
+                remote.created_at_ms,
+                remote.archived_at_ms,
+                remote.sort_order,
+                remote.updated_at_ms,
+                remote.deleted_at_ms,
+            ],
+        )?;
+        Ok(())
+    }
+
     fn normalize_portable_setting(key: &str, raw: &str) -> Option<String> {
         match key {
             "grace_sec" => raw
@@ -2331,6 +2957,7 @@ impl Database {
         }
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM focus_sessions", [])?;
+        tx.execute("DELETE FROM interrupt_reasons", [])?;
         tx.execute("DELETE FROM tags", [])?;
         tx.execute("DELETE FROM setting_sync_meta", [])?;
         tx.execute(
@@ -2373,6 +3000,8 @@ mod tests {
             paused_sec: 0,
             status,
             note: None,
+            interrupt_reason_id: None,
+            interrupt_reason_name: None,
         }
     }
 
@@ -2770,6 +3399,8 @@ mod tests {
             paused_sec: 120,
             status: SessionStatus::Overtime,
             note: None,
+            interrupt_reason_id: None,
+            interrupt_reason_name: None,
         };
         db.insert_session(&long_session).unwrap();
 
@@ -2782,6 +3413,7 @@ mod tests {
                     note: Some("  写完章节草稿  ".to_string()),
                     new_started_at_ms: None,
                     new_duration_min: None,
+                    interrupt_reason_id: None,
                 },
                 now,
             )
@@ -2802,6 +3434,7 @@ mod tests {
                     note: Some("写完章节草稿".to_string()),
                     new_started_at_ms: Some(base + 10 * 60_000),
                     new_duration_min: None,
+                    interrupt_reason_id: None,
                 },
                 now,
             )
@@ -2822,6 +3455,7 @@ mod tests {
                     note: None,
                     new_started_at_ms: Some(base + 80 * 60_000),
                     new_duration_min: None,
+                    interrupt_reason_id: None,
                 },
                 now,
             )
@@ -2836,6 +3470,7 @@ mod tests {
                     note: Some("".to_string()),
                     new_started_at_ms: Some(base + 10 * 60_000),
                     new_duration_min: Some(45),
+                    interrupt_reason_id: None,
                 },
                 now,
             )
@@ -3020,14 +3655,15 @@ mod tests {
 
         // Simulate concurrent local edit before push ACK returns.
         db.update_tag(&tag.id, "深度编码", "sage").unwrap();
-        db.mark_pushed_clean(&[(tag.id.clone(), pushed_ts)], &[], &[])
+        db.mark_pushed_clean(&[(tag.id.clone(), pushed_ts)], &[], &[], &[])
             .unwrap();
         assert_eq!(db.count_pending_changes().unwrap(), 1);
 
         let dirty_after = db.collect_dirty_batch(100).unwrap();
         assert_eq!(dirty_after.tags[0].name, "深度编码");
         let new_ts = dirty_after.tags[0].updated_at_ms;
-        db.mark_pushed_clean(&[(tag.id, new_ts)], &[], &[]).unwrap();
+        db.mark_pushed_clean(&[(tag.id, new_ts)], &[], &[], &[])
+            .unwrap();
         assert_eq!(db.count_pending_changes().unwrap(), 0);
     }
 
@@ -3054,6 +3690,7 @@ mod tests {
                 updated_at_ms: 3_000,
                 deleted_at_ms: None,
             }],
+            interrupt_reasons: Vec::new(),
             sessions: vec![SyncSessionRecord {
                 id: "remote-overlap-sess".to_string(),
                 tag_id: Some("remote-older-tag".to_string()),
@@ -3065,6 +3702,7 @@ mod tests {
                 paused_sec: 0,
                 status: "completed".to_string(),
                 note: Some("来自另一台设备".to_string()),
+                interrupt_reason_id: None,
                 updated_at_ms: 4_000,
                 deleted_at_ms: None,
             }],
@@ -3159,5 +3797,257 @@ mod tests {
         db.clear_active_session().unwrap();
         db.wipe_local_user_data().unwrap();
         assert!(!db.has_local_user_data().unwrap());
+    }
+
+    #[test]
+    fn legacy_sessions_migration_creates_empty_interrupt_reasons_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "
+            CREATE TABLE tags (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                color_key TEXT NOT NULL DEFAULT 'stone',
+                created_at_ms INTEGER NOT NULL,
+                archived_at_ms INTEGER NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                updated_at_ms INTEGER NOT NULL DEFAULT 0,
+                deleted_at_ms INTEGER NULL,
+                sync_dirty INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE TABLE focus_sessions (
+                id TEXT PRIMARY KEY,
+                tag_id TEXT NULL REFERENCES tags(id) ON DELETE SET NULL,
+                started_at_ms INTEGER NOT NULL,
+                ended_at_ms INTEGER NOT NULL,
+                planned_sec INTEGER NOT NULL,
+                actual_focus_sec INTEGER NOT NULL,
+                overtime_sec INTEGER NOT NULL,
+                paused_sec INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                note TEXT NULL,
+                updated_at_ms INTEGER NOT NULL DEFAULT 0,
+                deleted_at_ms INTEGER NULL,
+                sync_dirty INTEGER NOT NULL DEFAULT 1
+            );
+            INSERT INTO focus_sessions
+                (id, tag_id, started_at_ms, ended_at_ms, planned_sec, actual_focus_sec, overtime_sec, paused_sec, status, note, updated_at_ms, deleted_at_ms, sync_dirty)
+            VALUES
+                ('leg-1', NULL, 1000, 1001000, 1500, 1000, 0, 0, 'early_ended', '旧记录', 1001000, NULL, 0);
+            ",
+        )
+        .unwrap();
+
+        let db = Database::from_connection_for_test(conn).unwrap();
+        assert!(db.list_interrupt_reasons().unwrap().is_empty());
+        let fetched = db.get_session_by_id("leg-1").unwrap().unwrap();
+        assert_eq!(fetched.interrupt_reason_id, None);
+        assert_eq!(fetched.interrupt_reason_name, None);
+    }
+
+    #[test]
+    fn interrupt_reason_crud_caps_archive_reorder_and_delete() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(db.list_interrupt_reasons().unwrap().is_empty());
+
+        assert!(db.create_interrupt_reason("   ", 1000).is_err());
+        assert!(db
+            .create_interrupt_reason("一二三四五六七八九十甲乙丙丁戊己庚", 1000)
+            .is_err());
+
+        let r1 = db.create_interrupt_reason("  临时会议  ", 1000).unwrap();
+        assert_eq!(r1.name, "临时会议");
+        assert!(db.create_interrupt_reason("临时会议", 1001).is_err());
+
+        let r2 = db.create_interrupt_reason("突发消息", 1002).unwrap();
+        for i in 3..=MAX_ACTIVE_INTERRUPT_REASONS {
+            db.create_interrupt_reason(&format!("原因{i}"), 1000 + i as i64)
+                .unwrap();
+        }
+        assert!(db.create_interrupt_reason("超额原因", 2000).is_err());
+
+        // Archive frees a slot in the 12-active cap; unarchiving when full must fail.
+        let archived = db
+            .set_interrupt_reason_archived(&r1.id, true, 2001)
+            .unwrap();
+        assert!(archived.archived_at_ms.is_some());
+        let r13 = db.create_interrupt_reason("新原因", 2002).unwrap();
+        assert!(db
+            .set_interrupt_reason_archived(&r1.id, false, 2003)
+            .is_err());
+
+        // Rename works case-insensitively uniqueness & reorder persists sort_order.
+        let renamed = db.update_interrupt_reason(&r2.id, "紧急沟通").unwrap();
+        assert_eq!(renamed.name, "紧急沟通");
+        let mut reorder_ids = vec![r13.id.clone(), r2.id.clone()];
+        for item in db.list_interrupt_reasons().unwrap() {
+            if item.archived_at_ms.is_none() && item.id != r13.id && item.id != r2.id {
+                reorder_ids.push(item.id);
+            }
+        }
+        let reordered = db.reorder_interrupt_reasons(&reorder_ids).unwrap();
+        let active_reordered: Vec<_> = reordered
+            .iter()
+            .filter(|r| r.archived_at_ms.is_none())
+            .collect();
+        assert_eq!(active_reordered[0].id, r13.id);
+        assert_eq!(active_reordered[1].id, r2.id);
+
+        // Delete clears linked session reason while preserving duration.
+        let base = 1_766_102_400_000;
+        let sess = FocusSession {
+            id: "ee-del".to_string(),
+            tag_id: None,
+            tag_name: None,
+            tag_color_key: None,
+            started_at_ms: base,
+            ended_at_ms: base + 600_000,
+            planned_sec: 1500,
+            actual_focus_sec: 600,
+            overtime_sec: 0,
+            paused_sec: 0,
+            status: SessionStatus::EarlyEnded,
+            note: None,
+            interrupt_reason_id: Some(r2.id.clone()),
+            interrupt_reason_name: None,
+        };
+        db.insert_session(&sess).unwrap();
+        db.delete_interrupt_reason(&r2.id, base + 700_000).unwrap();
+        let after = db.get_session_by_id("ee-del").unwrap().unwrap();
+        assert_eq!(after.interrupt_reason_id, None);
+        assert_eq!(after.interrupt_reason_name, None);
+        assert_eq!(after.actual_focus_sec, 600);
+        // After deleting r2, active count is 11 -> restoring r1 succeeds.
+        assert!(db
+            .set_interrupt_reason_archived(&r1.id, false, base + 800_000)
+            .is_ok());
+    }
+
+    #[test]
+    fn history_filter_update_restore_and_stats_reconcile_interrupt_reasons() {
+        let db = Database::open_in_memory().unwrap();
+        let r_meeting = db.create_interrupt_reason("临时会议", 1000).unwrap();
+        let r_phone = db.create_interrupt_reason("电话打断", 1001).unwrap();
+        let base = 1_766_102_400_000;
+        let now = base + 5 * DAY_MS;
+
+        let make_early = |id: &str, offset_ms: i64, sec: u64, rid: Option<&str>| FocusSession {
+            id: id.to_string(),
+            tag_id: None,
+            tag_name: None,
+            tag_color_key: None,
+            started_at_ms: base + offset_ms,
+            ended_at_ms: base + offset_ms + (sec as i64) * 1000,
+            planned_sec: 1500,
+            actual_focus_sec: sec,
+            overtime_sec: 0,
+            paused_sec: 0,
+            status: SessionStatus::EarlyEnded,
+            note: None,
+            interrupt_reason_id: rid.map(str::to_string),
+            interrupt_reason_name: None,
+        };
+        db.insert_session(&make_early("ee-1", 0, 600, Some(&r_meeting.id)))
+            .unwrap();
+        db.insert_session(&make_early("ee-2", HOUR_MS, 700, Some(&r_meeting.id)))
+            .unwrap();
+        db.insert_session(&make_early("ee-3", 2 * HOUR_MS, 500, Some(&r_phone.id)))
+            .unwrap();
+        db.insert_session(&make_early("ee-4", 3 * HOUR_MS, 300, None))
+            .unwrap();
+        // Completed session ignores interrupt_reason_id even if supplied.
+        let mut comp = make_session(
+            "c-1",
+            None,
+            base + 4 * HOUR_MS,
+            1500,
+            0,
+            SessionStatus::Completed,
+        );
+        comp.interrupt_reason_id = Some(r_phone.id.clone());
+        db.insert_session(&comp).unwrap();
+        assert_eq!(
+            db.get_session_by_id("c-1")
+                .unwrap()
+                .unwrap()
+                .interrupt_reason_id,
+            None
+        );
+
+        db.set_interrupt_reason_archived(&r_phone.id, true, now)
+            .unwrap();
+
+        let filtered = db
+            .get_history(&HistoryQuery {
+                interrupt_reason_id: Some(r_meeting.id.clone()),
+                today_start_ms: base,
+                week_start_ms: base,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(filtered.total_count, 2);
+        assert_eq!(filtered.used_interrupt_reason_ids.len(), 2);
+
+        let unspec = db
+            .get_history(&HistoryQuery {
+                interrupt_reason_id: Some(UNSPECIFIED_INTERRUPT_REASON_ID.to_string()),
+                today_start_ms: base,
+                week_start_ms: base,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(unspec.total_count, 1);
+        assert_eq!(unspec.sessions[0].id, "ee-4");
+
+        let stats = db
+            .get_stats(&StatsQuery {
+                range_start_ms: base,
+                range_end_ms: base + DAY_MS,
+                bucket_starts_ms: vec![base],
+                today_start_ms: base,
+                tz_offset_min: 0,
+            })
+            .unwrap();
+        assert_eq!(stats.status_breakdown.early_ended_count, 4);
+        assert_eq!(stats.interrupt_reason_stats.len(), 3);
+        assert_eq!(stats.interrupt_reason_stats[0].reason_id, r_meeting.id);
+        assert_eq!(stats.interrupt_reason_stats[0].session_count, 2);
+        assert_eq!(stats.interrupt_reason_stats[1].reason_id, r_phone.id);
+        assert!(stats.interrupt_reason_stats[1].archived);
+        assert_eq!(
+            stats.interrupt_reason_stats[2].reason_id,
+            UNSPECIFIED_INTERRUPT_REASON_ID
+        );
+        let total_from_reasons: u64 = stats
+            .interrupt_reason_stats
+            .iter()
+            .map(|r| r.session_count)
+            .sum();
+        assert_eq!(total_from_reasons, stats.status_breakdown.early_ended_count);
+
+        // Editing duration normalizes early_ended -> completed and clears interrupt_reason_id.
+        let normalized = db
+            .update_session(
+                &UpdateSessionInput {
+                    session_id: "ee-1".to_string(),
+                    tag_id: None,
+                    note: None,
+                    new_started_at_ms: None,
+                    new_duration_min: Some(25),
+                    interrupt_reason_id: Some(r_meeting.id.clone()),
+                },
+                now,
+            )
+            .unwrap();
+        assert_eq!(normalized.status, SessionStatus::Completed);
+        assert_eq!(normalized.interrupt_reason_id, None);
+
+        // Deleting & restoring after deleting the reason falls back to NULL safely.
+        let ee3 = db.get_session_by_id("ee-3").unwrap().unwrap();
+        db.delete_session("ee-3", now).unwrap();
+        db.delete_interrupt_reason(&r_phone.id, now + 1).unwrap();
+        let restored = db.restore_session(&ee3, now + 2).unwrap();
+        assert_eq!(restored.interrupt_reason_id, None);
+        assert_eq!(restored.status, SessionStatus::EarlyEnded);
     }
 }

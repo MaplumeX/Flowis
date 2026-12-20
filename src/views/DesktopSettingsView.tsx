@@ -1,4 +1,4 @@
-import { Cloud, Info, Palette, SlidersHorizontal } from "lucide-react";
+import { Cloud, Flag, Info, Palette, SlidersHorizontal } from "lucide-react";
 import type { FocusBridge } from "../lib/tauriBridge";
 import type {
   AccountState,
@@ -8,20 +8,27 @@ import type {
   RegisterAccountInput,
   ServerInfo,
 } from "../types/account";
-import type { AppSettings, PlatformInfo } from "../types/focus";
+import type { AppSettings, InterruptReason, PlatformInfo } from "../types/focus";
 import type { AvailableUpdateInfo, UpdateProgressPayload, UpdaterStatus } from "../lib/updater";
 import { AboutView } from "./AboutView";
 import { AccountView } from "./AccountView";
+import { InterruptReasonsView } from "./InterruptReasonsView";
 import { SettingsDisplayView } from "./SettingsDisplayView";
 import { SettingsFocusView } from "./SettingsFocusView";
 
-export type DesktopSettingsSection = "focus" | "display" | "account" | "about";
+export type DesktopSettingsSection =
+  | "focus"
+  | "interrupt-reasons"
+  | "display"
+  | "account"
+  | "about";
 
 interface DesktopSettingsViewProps {
   activeSection: DesktopSettingsSection;
   onSelectSection: (section: DesktopSettingsSection) => void;
   bridge: FocusBridge;
   settings: AppSettings;
+  interruptReasons: InterruptReason[];
   platformInfo: PlatformInfo;
   loading: boolean;
   error: string | null;
@@ -29,6 +36,14 @@ interface DesktopSettingsViewProps {
   hasAccountAttention: boolean;
   isActiveFocus: boolean;
   onSaveSettings: (next: AppSettings) => Promise<void>;
+  onCreateInterruptReason: (name: string) => Promise<InterruptReason>;
+  onUpdateInterruptReason: (id: string, name: string) => Promise<InterruptReason>;
+  onArchiveInterruptReason: (
+    id: string,
+    archived: boolean
+  ) => Promise<InterruptReason>;
+  onReorderInterruptReasons: (ids: string[]) => Promise<InterruptReason[]>;
+  onDeleteInterruptReason: (id: string) => Promise<void>;
   onReload: () => Promise<void>;
   updater: {
     appVersion: string;
@@ -76,6 +91,7 @@ const SECTIONS: ReadonlyArray<{
   Icon: typeof SlidersHorizontal;
 }> = [
   { id: "focus", label: "计时与心流", Icon: SlidersHorizontal },
+  { id: "interrupt-reasons", label: "提前结束原因", Icon: Flag },
   { id: "display", label: "外观与窗口", Icon: Palette },
   { id: "account", label: "账号与同步", Icon: Cloud },
   { id: "about", label: "关于 Flowis", Icon: Info },
@@ -88,6 +104,7 @@ export function DesktopSettingsView({
   onSelectSection,
   bridge,
   settings,
+  interruptReasons,
   platformInfo,
   loading,
   error,
@@ -95,6 +112,11 @@ export function DesktopSettingsView({
   hasAccountAttention,
   isActiveFocus,
   onSaveSettings,
+  onCreateInterruptReason,
+  onUpdateInterruptReason,
+  onArchiveInterruptReason,
+  onReorderInterruptReasons,
+  onDeleteInterruptReason,
   onReload,
   updater,
   account,
@@ -155,10 +177,25 @@ export function DesktopSettingsView({
           <SettingsFocusView
             bridge={bridge}
             settings={settings}
+            interruptReasons={interruptReasons}
             isDesktop={platformInfo.isDesktop}
             loading={loading}
             error={error}
             onSave={onSaveSettings}
+            onOpenInterruptReasons={() => onSelectSection("interrupt-reasons")}
+            onReload={onReload}
+          />
+        ) : activeSection === "interrupt-reasons" ? (
+          <InterruptReasonsView
+            bridge={bridge}
+            reasons={interruptReasons}
+            loading={loading}
+            error={error}
+            onCreateReason={onCreateInterruptReason}
+            onUpdateReason={onUpdateInterruptReason}
+            onArchiveReason={onArchiveInterruptReason}
+            onReorderReasons={onReorderInterruptReasons}
+            onDeleteReason={onDeleteInterruptReason}
             onReload={onReload}
           />
         ) : activeSection === "display" ? (

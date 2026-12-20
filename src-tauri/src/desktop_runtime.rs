@@ -350,7 +350,7 @@ fn handle_tray_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
                 || (snap.timer_mode == TimerMode::CountUp
                     && snap.elapsed_focus_sec >= MIN_SAVABLE_FOCUS_SEC);
             if safe_direct_finish {
-                if FocusEngine::finish(&db, now_epoch_ms()).is_ok() {
+                if FocusEngine::finish(&db, now_epoch_ms(), None, None).is_ok() {
                     sync_desktop_state(app, &db);
                     let _ = app.emit("flowis:timer-updated", ());
                 }

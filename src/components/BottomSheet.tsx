@@ -278,6 +278,7 @@ export function BottomSheet({
         title={title}
         subtitle={subtitle}
         ariaLabel={ariaLabel}
+        ariaLabelledBy={ariaLabelledBy}
         dismissDisabled={dismissDisabled}
         footer={footer}
       >

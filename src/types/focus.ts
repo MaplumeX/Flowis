@@ -9,6 +9,14 @@ export interface Tag {
   sortOrder: number;
 }
 
+export interface InterruptReason {
+  id: string;
+  name: string;
+  createdAtMs: number;
+  archivedAtMs: number | null;
+  sortOrder: number;
+}
+
 export type SessionStatus = "completed" | "overtime" | "early_ended";
 
 export interface FocusSession {
@@ -24,6 +32,8 @@ export interface FocusSession {
   pausedSec: number;
   status: SessionStatus;
   note: string | null;
+  interruptReasonId: string | null;
+  interruptReasonName: string | null;
 }
 
 export type SessionStatusFilter = "all" | SessionStatus;
@@ -32,6 +42,7 @@ export type HistoryDatePreset = "all" | "today" | "last_7d" | "last_30d" | "mont
 export interface HistoryQuery {
   tagId: string | null;
   statusFilter?: SessionStatusFilter;
+  interruptReasonId?: string | null;
   rangeStartMs?: number | null;
   rangeEndMs?: number | null;
   search?: string | null;
@@ -48,6 +59,7 @@ export interface UpdateSessionInput {
   note: string | null;
   newStartedAtMs?: number | null;
   newDurationMin?: number | null;
+  interruptReasonId?: string | null;
 }
 
 export type ThemeMode = "system" | "light" | "dark";
@@ -61,6 +73,9 @@ export const MIN_DURATION_MIN = 1;
 export const MAX_DURATION_MIN = 120;
 export const MAX_QUICK_DURATIONS = 6;
 export const MAX_NOTE_LENGTH = 200;
+export const MAX_ACTIVE_INTERRUPT_REASONS = 12;
+export const MAX_INTERRUPT_REASON_LEN = 16;
+export const UNSPECIFIED_INTERRUPT_REASON_ID = "__none__";
 export const HISTORY_PAGE_SIZE = 50;
 export const DEFAULT_QUICK_DURATIONS_MIN: readonly number[] = [15, 25, 45, 60];
 
@@ -163,6 +178,7 @@ export interface HistoryPayload {
   summary: HistorySummary;
   sessions: FocusSession[];
   usedTagIds: string[];
+  usedInterruptReasonIds: string[];
   hasMore: boolean;
   totalCount: number;
 }
@@ -216,6 +232,14 @@ export interface StreakSummary {
   activeToday: boolean;
 }
 
+export interface InterruptReasonStatItem {
+  reasonId: string;
+  name: string;
+  archived: boolean;
+  sessionCount: number;
+  totalFocusSec: number;
+}
+
 export interface StatsPayload {
   hasAnySessions: boolean;
   totalFocusSec: number;
@@ -227,6 +251,7 @@ export interface StatsPayload {
   hourlyBuckets: HourlyBucket[];
   statusBreakdown: StatusBreakdown;
   streak: StreakSummary;
+  interruptReasonStats: InterruptReasonStatItem[];
 }
 
 export const TAG_COLOR_KEYS: readonly TagColorKey[] = [

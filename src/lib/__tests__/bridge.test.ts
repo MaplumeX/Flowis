@@ -489,4 +489,118 @@ describe("createMockBridge state machine parity", () => {
     await expect(bridge.hideToTray()).resolves.toBeUndefined();
     await expect(bridge.exitApp()).resolves.toBeUndefined();
   });
+
+  it("mirrors Rust rules for custom interrupt reasons, caps, early-end capture, filtering, and stats", async () => {
+    let clock = new Date(2026, 11, 20, 10, 0, 0).getTime();
+    const bridge = createMockBridge({ empty: true, now: () => clock });
+    expect(await bridge.listInterruptReasons()).toEqual([]);
+
+    await expect(bridge.createInterruptReason("  ")).rejects.toThrow("不能为空");
+    await expect(
+      bridge.createInterruptReason("一二三四五六七八九十甲乙丙丁戊己庚")
+    ).rejects.toThrow("16");
+
+    const r1 = await bridge.createInterruptReason("  临时会议  ");
+    expect(r1.name).toBe("临时会议");
+    await expect(bridge.createInterruptReason("临时会议")).rejects.toThrow(
+      "已存在同名早退原因"
+    );
+
+    const r2 = await bridge.createInterruptReason("突发消息");
+    for (let i = 3; i <= 12; i += 1) {
+      await bridge.createInterruptReason(`原因${i}`);
+    }
+    await expect(bridge.createInterruptReason("超额")).rejects.toThrow("12");
+
+    // Archive frees one slot; restoring while full fails
+    await bridge.setInterruptReasonArchived(r1.id, true);
+    const r13 = await bridge.createInterruptReason("新原因");
+    await expect(
+      bridge.setInterruptReasonArchived(r1.id, false)
+    ).rejects.toThrow("12");
+
+    // Reorder persists sortOrder
+    const activeIds = (await bridge.listInterruptReasons())
+      .filter((r) => r.archivedAtMs === null)
+      .map((r) => r.id);
+    const swapped = [
+      r13.id,
+      r2.id,
+      ...activeIds.filter((id) => id !== r13.id && id !== r2.id),
+    ];
+    const reordered = (await bridge.reorderInterruptReasons(swapped)).filter(
+      (r) => r.archivedAtMs === null
+    );
+    expect(reordered[0].id).toBe(r13.id);
+    expect(reordered[1].id).toBe(r2.id);
+
+    // Validation failure on finishFocus preserves active session
+    await bridge.startFocus(25, null);
+    clock += 120_000;
+    await expect(
+      bridge.finishFocus(r2.id, "长".repeat(201))
+    ).rejects.toThrow("200");
+    expect((await bridge.getTimerSnapshot()).phase).toBe("focusing");
+
+    // Valid early-end persists reason + trimmed note
+    const ee1 = (await bridge.finishFocus(r2.id, "  紧急沟通  ")).session!;
+    expect(ee1.status).toBe("early_ended");
+    expect(ee1.interruptReasonId).toBe(r2.id);
+    expect(ee1.interruptReasonName).toBe("突发消息");
+    expect(ee1.note).toBe("紧急沟通");
+
+    // Unspecified early-end
+    clock += 300_000;
+    await bridge.startFocus(25, null);
+    clock += 120_000;
+    const ee2 = (await bridge.finishFocus(null, null)).session!;
+    expect(ee2.interruptReasonId).toBeNull();
+
+    // Filter history by reason & __none__
+    const filtered = await bridge.getHistory({
+      tagId: null,
+      interruptReasonId: r2.id,
+      todayStartMs: clock - 86_400_000,
+      weekStartMs: clock - 86_400_000,
+    });
+    expect(filtered.totalCount).toBe(1);
+    expect(filtered.sessions[0].id).toBe(ee1.id);
+    expect(filtered.usedInterruptReasonIds).toEqual([r2.id]);
+
+    const unspec = await bridge.getHistory({
+      tagId: null,
+      interruptReasonId: "__none__",
+      todayStartMs: clock - 86_400_000,
+      weekStartMs: clock - 86_400_000,
+    });
+    expect(unspec.totalCount).toBe(1);
+    expect(unspec.sessions[0].id).toBe(ee2.id);
+
+    // Stats reconcile counts and place __none__ last
+    const period = buildStatsPeriod("week", 0, new Date(clock));
+    const stats = await bridge.getStats(period.query);
+    expect(stats.statusBreakdown.earlyEndedCount).toBe(2);
+    expect(stats.interruptReasonStats.map((x) => x.reasonId)).toEqual([
+      r2.id,
+      "__none__",
+    ]);
+
+    // Deleting r2 clears linked session reason while preserving duration
+    await bridge.deleteInterruptReason(r2.id);
+    const afterDel = await bridge.getHistory({
+      tagId: null,
+      interruptReasonId: "__none__",
+      todayStartMs: clock - 86_400_000,
+      weekStartMs: clock - 86_400_000,
+    });
+    expect(afterDel.totalCount).toBe(2);
+    expect(
+      afterDel.sessions.find((s) => s.id === ee1.id)?.actualFocusSec
+    ).toBe(120);
+
+    // Restoring archived reason succeeds after freeing slot
+    await expect(
+      bridge.setInterruptReasonArchived(r1.id, false)
+    ).resolves.toMatchObject({ archivedAtMs: null });
+  });
 });

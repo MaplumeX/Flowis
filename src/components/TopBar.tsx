@@ -11,6 +11,7 @@ export type PushedRoute =
   | "account"
   | "about"
   | "settings-focus"
+  | "settings-interrupt-reasons"
   | "settings-display"
   | "settings-system";
 
@@ -41,6 +42,7 @@ const PAGE_TITLES: Record<Exclude<DesktopTopBarView, "timer">, string> = {
   about: "关于",
   settings: "设置",
   "settings-focus": "计时与心流",
+  "settings-interrupt-reasons": "提前结束原因",
   "settings-display": "外观与显示",
   "settings-system": "后台与权限",
 };
@@ -51,6 +53,7 @@ function isPushedOnlyRoute(view: DesktopTopBarView): boolean {
     view === "account" ||
     view === "about" ||
     view === "settings-focus" ||
+    view === "settings-interrupt-reasons" ||
     view === "settings-display" ||
     view === "settings-system"
   );

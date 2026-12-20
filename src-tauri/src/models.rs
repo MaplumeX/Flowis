@@ -12,6 +12,16 @@ pub struct Tag {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InterruptReason {
+    pub id: String,
+    pub name: String,
+    pub created_at_ms: i64,
+    pub archived_at_ms: Option<i64>,
+    pub sort_order: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionStatus {
     Completed,
@@ -52,6 +62,10 @@ pub struct FocusSession {
     pub paused_sec: u64,
     pub status: SessionStatus,
     pub note: Option<String>,
+    #[serde(default)]
+    pub interrupt_reason_id: Option<String>,
+    #[serde(default)]
+    pub interrupt_reason_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -262,6 +276,8 @@ pub struct HistorySummary {
 pub struct HistoryQuery {
     pub tag_id: Option<String>,
     pub status_filter: Option<String>,
+    #[serde(default)]
+    pub interrupt_reason_id: Option<String>,
     pub range_start_ms: Option<i64>,
     pub range_end_ms: Option<i64>,
     pub search: Option<String>,
@@ -280,6 +296,8 @@ pub struct UpdateSessionInput {
     pub note: Option<String>,
     pub new_started_at_ms: Option<i64>,
     pub new_duration_min: Option<u32>,
+    #[serde(default)]
+    pub interrupt_reason_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -288,6 +306,8 @@ pub struct HistoryPayload {
     pub summary: HistorySummary,
     pub sessions: Vec<FocusSession>,
     pub used_tag_ids: Vec<String>,
+    #[serde(default)]
+    pub used_interrupt_reason_ids: Vec<String>,
     pub has_more: bool,
     pub total_count: u64,
 }
@@ -353,6 +373,16 @@ pub struct StreakSummary {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct InterruptReasonStatItem {
+    pub reason_id: String,
+    pub name: String,
+    pub archived: bool,
+    pub session_count: u64,
+    pub total_focus_sec: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct StatsPayload {
     pub has_any_sessions: bool,
     pub total_focus_sec: u64,
@@ -364,6 +394,8 @@ pub struct StatsPayload {
     pub hourly_buckets: Vec<HourlyBucket>,
     pub status_breakdown: StatusBreakdown,
     pub streak: StreakSummary,
+    #[serde(default)]
+    pub interrupt_reason_stats: Vec<InterruptReasonStatItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -372,6 +404,18 @@ pub struct SyncTagRecord {
     pub id: String,
     pub name: String,
     pub color_key: String,
+    pub created_at_ms: i64,
+    pub archived_at_ms: Option<i64>,
+    pub sort_order: i64,
+    pub updated_at_ms: i64,
+    pub deleted_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncInterruptReasonRecord {
+    pub id: String,
+    pub name: String,
     pub created_at_ms: i64,
     pub archived_at_ms: Option<i64>,
     pub sort_order: i64,
@@ -392,6 +436,8 @@ pub struct SyncSessionRecord {
     pub paused_sec: u64,
     pub status: String,
     pub note: Option<String>,
+    #[serde(default)]
+    pub interrupt_reason_id: Option<String>,
     pub updated_at_ms: i64,
     pub deleted_at_ms: Option<i64>,
 }
@@ -408,13 +454,18 @@ pub struct SyncSettingRecord {
 #[serde(rename_all = "camelCase")]
 pub struct SyncDirtyBatch {
     pub tags: Vec<SyncTagRecord>,
+    #[serde(default)]
+    pub interrupt_reasons: Vec<SyncInterruptReasonRecord>,
     pub sessions: Vec<SyncSessionRecord>,
     pub settings: Vec<SyncSettingRecord>,
 }
 
 impl SyncDirtyBatch {
     pub fn is_empty(&self) -> bool {
-        self.tags.is_empty() && self.sessions.is_empty() && self.settings.is_empty()
+        self.tags.is_empty()
+            && self.interrupt_reasons.is_empty()
+            && self.sessions.is_empty()
+            && self.settings.is_empty()
     }
 }
 
@@ -425,6 +476,8 @@ pub struct SyncChangesBatch {
     pub latest_seq: u64,
     pub has_more: bool,
     pub tags: Vec<SyncTagRecord>,
+    #[serde(default)]
+    pub interrupt_reasons: Vec<SyncInterruptReasonRecord>,
     pub sessions: Vec<SyncSessionRecord>,
     pub settings: Vec<SyncSettingRecord>,
 }

@@ -11,7 +11,10 @@ import {
 } from "lucide-react";
 import { DurationEditor, type DurationEditorHandle, type DurationPreview } from "../components/DurationEditor";
 import { DurationRuler } from "../components/DurationRuler";
-import { FinishConfirmSheet } from "../components/FinishConfirmSheet";
+import {
+  FinishConfirmSheet,
+  type FinishConfirmPayload,
+} from "../components/FinishConfirmSheet";
 import { MatterPickerDialog } from "../components/MatterPickerDialog";
 import { TagPill } from "../components/TagPill";
 import { TimerDisplay } from "../components/TimerDisplay";
@@ -19,6 +22,7 @@ import { hapticConfirm, hapticTap } from "../lib/haptics";
 import { INDICATOR_SPRING, SNAPPY_TAP, STAGE_SWAP_VARIANTS } from "../lib/motion";
 import {
   TAG_COLOR_VAR,
+  type InterruptReason,
   type Tag,
   type TimerMode,
   type TimerSnapshot,
@@ -33,6 +37,7 @@ const TIMER_MODE_OPTIONS: readonly { value: TimerMode; label: string }[] = [
 interface TimerViewProps {
   loading: boolean;
   tags: Tag[];
+  interruptReasons?: InterruptReason[];
   snapshot: TimerSnapshot;
   selectedDurationMin: number;
   selectedTimerMode?: TimerMode;
@@ -50,7 +55,11 @@ interface TimerViewProps {
   onStart: () => Promise<void>;
   onPause: () => Promise<void>;
   onResume: () => Promise<void>;
-  onFinish: () => Promise<unknown>;
+  onFinish: (
+    interruptReasonId?: string | null,
+    note?: string | null
+  ) => Promise<unknown>;
+  onCreateInterruptReason?: (name: string) => Promise<InterruptReason>;
   onSelectTag: (tagId: string | null) => Promise<void>;
   onToggleFocusMode?: () => Promise<void>;
   onToggleKeepScreenOn?: () => Promise<void>;
@@ -61,6 +70,7 @@ interface TimerViewProps {
 export function TimerView({
   loading,
   tags,
+  interruptReasons = [],
   snapshot,
   selectedDurationMin,
   selectedTimerMode = "countdown",
@@ -79,6 +89,7 @@ export function TimerView({
   onPause,
   onResume,
   onFinish,
+  onCreateInterruptReason,
   onSelectTag,
   onToggleFocusMode,
   onToggleKeepScreenOn,
@@ -224,9 +235,9 @@ export function TimerView({
     }
   };
 
-  const handleConfirmEarlyFinish = async () => {
+  const handleConfirmEarlyFinish = async (payload?: FinishConfirmPayload) => {
     setConfirmFinishOpen(false);
-    await onFinish();
+    await onFinish(payload?.interruptReasonId ?? null, payload?.note ?? null);
   };
 
   const handleTagSelect = async (tagId: string | null) => {
@@ -638,7 +649,9 @@ export function TimerView({
         open={confirmFinishOpen}
         elapsedFocusSec={snapshot.elapsedFocusSec}
         busy={busyAction}
-        onConfirm={() => void handleConfirmEarlyFinish()}
+        interruptReasons={interruptReasons}
+        onCreateInterruptReason={onCreateInterruptReason}
+        onConfirm={(payload) => void handleConfirmEarlyFinish(payload)}
         onCancel={() => setConfirmFinishOpen(false)}
       />
     </div>

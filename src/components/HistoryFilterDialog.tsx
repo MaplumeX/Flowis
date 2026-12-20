@@ -1,16 +1,22 @@
 import { useEffect, useId, useState } from "react";
 import { motion } from "motion/react";
-import { Search } from "lucide-react";
+import { Archive, Search } from "lucide-react";
 import { CenterDialog } from "./CenterDialog";
 import { toLocalMonthInputValue } from "../lib/format";
 import { hapticConfirm, hapticTap } from "../lib/haptics";
 import { SNAPPY_TAP } from "../lib/motion";
-import type { HistoryDatePreset, SessionStatusFilter } from "../types/focus";
+import {
+  UNSPECIFIED_INTERRUPT_REASON_ID,
+  type HistoryDatePreset,
+  type InterruptReason,
+  type SessionStatusFilter,
+} from "../types/focus";
 
 export interface HistoryFilterState {
   datePreset: HistoryDatePreset;
   monthValue: string;
   statusFilter: SessionStatusFilter;
+  interruptReasonId: string | null;
   search: string;
 }
 
@@ -21,6 +27,7 @@ export function createDefaultHistoryFilters(
     datePreset: "all",
     monthValue: toLocalMonthInputValue(nowMs),
     statusFilter: "all",
+    interruptReasonId: null,
     search: "",
   };
 }
@@ -29,6 +36,7 @@ export function hasActiveHistoryFilters(filters: HistoryFilterState): boolean {
   return (
     filters.datePreset !== "all" ||
     filters.statusFilter !== "all" ||
+    filters.interruptReasonId !== null ||
     filters.search.trim().length > 0
   );
 }
@@ -51,6 +59,8 @@ const STATUS_OPTIONS: readonly { value: SessionStatusFilter; label: string }[] =
 interface HistoryFilterDialogProps {
   open: boolean;
   value: HistoryFilterState;
+  interruptReasons?: InterruptReason[];
+  usedInterruptReasonIds?: string[];
   now?: () => number;
   onApply: (next: HistoryFilterState) => void;
   onClose: () => void;
@@ -59,6 +69,8 @@ interface HistoryFilterDialogProps {
 export function HistoryFilterDialog({
   open,
   value,
+  interruptReasons = [],
+  usedInterruptReasonIds = [],
   now = () => Date.now(),
   onApply,
   onClose,
@@ -68,6 +80,17 @@ export function HistoryFilterDialog({
   const formId = useId();
   const monthId = useId();
   const searchId = useId();
+
+  const activeReasons = interruptReasons.filter((r) => r.archivedAtMs === null);
+  const usedReasonSet = new Set(usedInterruptReasonIds);
+  const archivedFilterReasons = interruptReasons.filter(
+    (r) => r.archivedAtMs !== null && usedReasonSet.has(r.id)
+  );
+  const showReasonFilter =
+    (draft.statusFilter === "all" || draft.statusFilter === "early_ended") &&
+    (activeReasons.length > 0 ||
+      archivedFilterReasons.length > 0 ||
+      draft.statusFilter === "early_ended");
 
   useEffect(() => {
     if (!open) return;
@@ -210,7 +233,14 @@ export function HistoryFilterDialog({
                   aria-pressed={active}
                   onClick={() => {
                     hapticTap();
-                    setDraft((prev) => ({ ...prev, statusFilter: opt.value }));
+                    setDraft((prev) => ({
+                      ...prev,
+                      statusFilter: opt.value,
+                      interruptReasonId:
+                        opt.value === "completed" || opt.value === "overtime"
+                          ? null
+                          : prev.interruptReasonId,
+                    }));
                   }}
                   className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 ${
                     active
@@ -224,6 +254,117 @@ export function HistoryFilterDialog({
             })}
           </div>
         </fieldset>
+
+        {/* Interruption Reason filter */}
+        {showReasonFilter && (
+          <fieldset className="border-0 p-0">
+            <legend className="text-xs font-medium text-text-secondary">
+              早退原因
+            </legend>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <motion.button
+                type="button"
+                whileTap={SNAPPY_TAP}
+                aria-pressed={draft.interruptReasonId === null}
+                onClick={() => {
+                  hapticTap();
+                  setDraft((prev) => ({ ...prev, interruptReasonId: null }));
+                }}
+                className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 ${
+                  draft.interruptReasonId === null
+                    ? "bg-accent font-semibold text-accent-fg"
+                    : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
+                }`}
+              >
+                全部
+              </motion.button>
+
+              <motion.button
+                type="button"
+                whileTap={SNAPPY_TAP}
+                aria-pressed={
+                  draft.interruptReasonId === UNSPECIFIED_INTERRUPT_REASON_ID
+                }
+                onClick={() => {
+                  hapticTap();
+                  setDraft((prev) => ({
+                    ...prev,
+                    statusFilter: "early_ended",
+                    interruptReasonId: UNSPECIFIED_INTERRUPT_REASON_ID,
+                  }));
+                }}
+                className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 ${
+                  draft.interruptReasonId === UNSPECIFIED_INTERRUPT_REASON_ID
+                    ? "bg-accent font-semibold text-accent-fg"
+                    : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
+                }`}
+              >
+                未记录原因
+              </motion.button>
+
+              {activeReasons.map((reason) => {
+                const active = draft.interruptReasonId === reason.id;
+                return (
+                  <motion.button
+                    key={reason.id}
+                    type="button"
+                    title={reason.name}
+                    whileTap={SNAPPY_TAP}
+                    aria-pressed={active}
+                    onClick={() => {
+                      hapticTap();
+                      setDraft((prev) => ({
+                        ...prev,
+                        statusFilter: "early_ended",
+                        interruptReasonId: reason.id,
+                      }));
+                    }}
+                    className={`inline-flex min-h-[36px] max-w-[160px] items-center rounded-full px-3 text-xs transition-colors duration-150 ${
+                      active
+                        ? "bg-accent font-semibold text-accent-fg"
+                        : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
+                    }`}
+                  >
+                    <span className="truncate">{reason.name}</span>
+                  </motion.button>
+                );
+              })}
+
+              {archivedFilterReasons.map((reason) => {
+                const active = draft.interruptReasonId === reason.id;
+                return (
+                  <motion.button
+                    key={reason.id}
+                    type="button"
+                    title={`${reason.name}（已归档）`}
+                    whileTap={SNAPPY_TAP}
+                    aria-pressed={active}
+                    onClick={() => {
+                      hapticTap();
+                      setDraft((prev) => ({
+                        ...prev,
+                        statusFilter: "early_ended",
+                        interruptReasonId: reason.id,
+                      }));
+                    }}
+                    className={`inline-flex min-h-[36px] max-w-[168px] items-center gap-1.5 rounded-full px-3 text-xs transition-colors duration-150 ${
+                      active
+                        ? "bg-accent font-semibold text-accent-fg"
+                        : "border border-border bg-surface font-medium text-text-muted hover:text-text-secondary"
+                    }`}
+                  >
+                    <Archive
+                      className="h-3 w-3 shrink-0"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{reason.name}</span>
+                  </motion.button>
+                );
+              })}
+            </div>
+          </fieldset>
+        )}
 
         {/* Note keyword search */}
         <div>
