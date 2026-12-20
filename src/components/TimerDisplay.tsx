@@ -1,39 +1,18 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useImperativeHandle,
-  useRef,
-  useState,
-  type Ref,
-} from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, CheckCircle2, Pause, Pencil, Sparkles } from "lucide-react";
-import { useAndroidBack } from "../hooks/useAndroidBack";
+import { CheckCircle2, Pause, Pencil, Sparkles } from "lucide-react";
 import {
   formatCompactDuration,
   formatGraceRemaining,
   formatTimerDigits,
 } from "../lib/format";
-import { hapticConfirm, hapticTap } from "../lib/haptics";
 import {
   BADGE_SWAP_VARIANTS,
   EMPHASIZED_DECEL,
   SNAPPY_TAP,
 } from "../lib/motion";
-import {
-  MAX_DURATION_MIN,
-  MIN_DURATION_MIN,
-  type TimerMode,
-  type TimerSnapshot,
-} from "../types/focus";
-
-export interface TimerDisplayHandle {
-  commitPendingEdit: () => void;
-}
+import type { TimerMode, TimerSnapshot } from "../types/focus";
 
 interface TimerDisplayProps {
-  ref?: Ref<TimerDisplayHandle>;
   snapshot: TimerSnapshot;
   selectedDurationMin: number;
   selectedTimerMode?: TimerMode;
@@ -41,11 +20,13 @@ interface TimerDisplayProps {
   immersive?: boolean;
   controlsVisible?: boolean;
   disabled?: boolean;
-  onChangeDuration?: (minutes: number) => void;
+  editing?: boolean;
+  editPreviewMin?: number | null;
+  editOutOfRange?: boolean;
+  onStartEdit?: () => void;
 }
 
 export function TimerDisplay({
-  ref,
   snapshot,
   selectedDurationMin,
   selectedTimerMode = "countdown",
@@ -53,105 +34,22 @@ export function TimerDisplay({
   immersive = false,
   controlsVisible = true,
   disabled = false,
-  onChangeDuration,
+  editing = false,
+  editPreviewMin = null,
+  editOutOfRange = false,
+  onStartEdit,
 }: TimerDisplayProps) {
   const isIdle = snapshot.phase === "idle";
   const isCountUp = isIdle
     ? selectedTimerMode === "count_up"
     : snapshot.timerMode === "count_up";
-  const canEditDuration =
+  const canStartEdit =
     !loading &&
     isIdle &&
     !isCountUp &&
     !immersive &&
     !disabled &&
-    Boolean(onChangeDuration);
-
-  const [isEditing, setIsEditing] = useState(false);
-  const [draft, setDraft] = useState(() => String(selectedDurationMin));
-  const editingRef = useRef(false);
-  const draftRef = useRef(draft);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const restoreFocusRef = useRef(false);
-  const hintId = useId();
-
-  const enterEditMode = useCallback(() => {
-    if (!canEditDuration || editingRef.current) return;
-    hapticTap();
-    const initial = String(selectedDurationMin);
-    draftRef.current = initial;
-    setDraft(initial);
-    editingRef.current = true;
-    setIsEditing(true);
-  }, [canEditDuration, selectedDurationMin]);
-
-  const commitEdit = useCallback(
-    (source: "confirm" | "blur" | "external" = "confirm") => {
-      if (!editingRef.current) return;
-      editingRef.current = false;
-      setIsEditing(false);
-
-      const trimmed = draftRef.current.trim();
-      if (!trimmed) return;
-      const parsed = Number.parseInt(trimmed, 10);
-      if (Number.isNaN(parsed)) return;
-
-      const clamped = Math.max(
-        MIN_DURATION_MIN,
-        Math.min(MAX_DURATION_MIN, parsed)
-      );
-      if (clamped !== selectedDurationMin) {
-        if (source === "confirm") {
-          hapticConfirm();
-        } else if (source === "blur") {
-          hapticTap();
-        }
-        onChangeDuration?.(clamped);
-      } else if (source === "confirm") {
-        hapticTap();
-      }
-    },
-    [onChangeDuration, selectedDurationMin]
-  );
-
-  const cancelEdit = useCallback(() => {
-    if (!editingRef.current) return;
-    editingRef.current = false;
-    setIsEditing(false);
-    hapticTap();
-  }, []);
-
-  useImperativeHandle(
-    ref,
-    () => ({
-      commitPendingEdit: () => commitEdit("external"),
-    }),
-    [commitEdit]
-  );
-
-  const showEditor = isEditing && canEditDuration;
-  useAndroidBack(showEditor, cancelEdit);
-
-  useEffect(() => {
-    if (!showEditor) return;
-    inputRef.current?.focus();
-    inputRef.current?.select();
-  }, [showEditor]);
-
-  useEffect(() => {
-    if (!isEditing && restoreFocusRef.current) {
-      restoreFocusRef.current = false;
-      triggerRef.current?.focus();
-    }
-  }, [isEditing]);
-
-  useEffect(() => {
-    if (!canEditDuration && editingRef.current) {
-      editingRef.current = false;
-      setIsEditing(false);
-    }
-  }, [canEditDuration]);
+    Boolean(onStartEdit);
 
   if (loading) {
     return (
@@ -167,49 +65,6 @@ export function TimerDisplay({
     );
   }
 
-  const handleDraftChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const sanitized = e.target.value.replace(/\D/g, "").slice(0, 3);
-    draftRef.current = sanitized;
-    setDraft(sanitized);
-  };
-
-  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing) return;
-    if (e.key === "Enter") {
-      e.preventDefault();
-      restoreFocusRef.current = true;
-      commitEdit("confirm");
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      restoreFocusRef.current = true;
-      cancelEdit();
-    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-      e.preventDefault();
-      const step = e.shiftKey ? 5 : 1;
-      const parsed = Number.parseInt(draftRef.current.trim(), 10);
-      const base = Number.isNaN(parsed) ? selectedDurationMin : parsed;
-      const next = Math.max(
-        MIN_DURATION_MIN,
-        Math.min(MAX_DURATION_MIN, base + (e.key === "ArrowUp" ? step : -step))
-      );
-      const nextStr = String(next);
-      draftRef.current = nextStr;
-      setDraft(nextStr);
-    }
-  };
-
-  const handleEditorBlur = (e: React.FocusEvent<HTMLDivElement>) => {
-    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-    commitEdit("blur");
-  };
-
-  const parsedDraft =
-    draft.trim() === "" ? null : Number.parseInt(draft.trim(), 10);
-  const isOutOfRange =
-    parsedDraft !== null &&
-    (parsedDraft < MIN_DURATION_MIN || parsedDraft > MAX_DURATION_MIN);
-
   const effectivePhase =
     snapshot.phase === "paused" && snapshot.pausedFromPhase
       ? snapshot.pausedFromPhase
@@ -221,9 +76,11 @@ export function TimerDisplay({
 
   let digitsText: string;
   if (isIdle) {
+    const idleDurationMin =
+      editing && editPreviewMin != null ? editPreviewMin : selectedDurationMin;
     digitsText = isCountUp
       ? "00:00"
-      : formatTimerDigits(selectedDurationMin * 60);
+      : formatTimerDigits(idleDurationMin * 60);
   } else if (isCountUp) {
     digitsText = formatTimerDigits(snapshot.elapsedFocusSec);
   } else if (isOvertime) {
@@ -337,7 +194,11 @@ export function TimerDisplay({
       {/* Main tabular time readout */}
       <div
         className={`tabular-digits mt-3 font-semibold leading-none tracking-tight transition-colors duration-300 ${
-          isOvertime ? "text-flow-digits" : "text-text"
+          isOvertime
+            ? "text-flow-digits"
+            : editing && editOutOfRange
+              ? "text-danger-fg"
+              : "text-text"
         } ${
           immersive
             ? isWideDigits
@@ -345,74 +206,20 @@ export function TimerDisplay({
               : "immersive-digits"
             : "flex min-h-[76px] items-center justify-center"
         }`}
-        style={
-          immersive || showEditor || canEditDuration
-            ? undefined
-            : { fontSize: "clamp(56px, 16vw, 72px)" }
-        }
-        role={showEditor ? undefined : "timer"}
-        aria-live={showEditor ? undefined : "off"}
+        style={immersive ? undefined : { fontSize: "clamp(56px, 16vw, 72px)" }}
+        role="timer"
+        aria-live="off"
       >
-        {showEditor ? (
-          <div
-            onBlur={handleEditorBlur}
-            className="inline-flex items-center justify-center gap-2.5"
-          >
-            <div
-              className={`inline-flex items-baseline rounded-lg border bg-surface-raised px-3.5 py-1 transition-colors duration-150 ${
-                isOutOfRange
-                  ? "border-danger-border"
-                  : "border-border-strong focus-within:border-text"
-              }`}
-              style={{ boxShadow: "var(--shadow-inset)" }}
-            >
-              <input
-                ref={inputRef}
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                autoFocus
-                value={draft}
-                aria-label="倒计时时长（分钟）"
-                aria-describedby={hintId}
-                aria-invalid={isOutOfRange ? "true" : "false"}
-                onChange={handleDraftChange}
-                onKeyDown={handleInputKeyDown}
-                className="tabular-digits w-[3.2ch] bg-transparent text-center font-semibold leading-none tracking-tight text-text"
-                style={{ fontSize: "clamp(48px, 14vw, 64px)" }}
-              />
-              <span
-                aria-hidden="true"
-                className="ml-1.5 select-none text-base font-medium text-text-muted"
-              >
-                分钟
-              </span>
-            </div>
-            <motion.button
-              type="button"
-              whileTap={SNAPPY_TAP}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => commitEdit("confirm")}
-              aria-label="确认时长"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition-colors duration-150 hover:bg-accent-hover"
-            >
-              <Check className="h-5 w-5" strokeWidth={2.2} />
-            </motion.button>
-          </div>
-        ) : canEditDuration ? (
+        {canStartEdit && !editing ? (
           <motion.button
-            ref={triggerRef}
             type="button"
             whileTap={SNAPPY_TAP}
-            onClick={enterEditMode}
+            onClick={onStartEdit}
             aria-label={`编辑倒计时时长，当前 ${selectedDurationMin} 分钟`}
             title="点击直接编辑倒计时时长"
             className="group relative inline-flex min-h-[56px] items-center justify-center rounded-lg px-7 py-1 transition-colors duration-150 hover:bg-accent-subtle active:bg-accent-subtle"
           >
-            <span
-              className="tabular-digits font-semibold leading-none tracking-tight text-text"
-              style={{ fontSize: "clamp(56px, 16vw, 72px)" }}
-            >
+            <span className="tabular-digits font-semibold leading-none tracking-tight text-text">
               {digitsText}
             </span>
             <Pencil
@@ -429,26 +236,7 @@ export function TimerDisplay({
       {/* Subtle hairline progress bar while active (GPU scaleX only, zero layout animation) */}
       <div className="mt-4 flex h-6 flex-col items-center justify-center">
         <AnimatePresence mode="wait" initial={false}>
-          {showEditor ? (
-            <motion.p
-              key="editing-hint"
-              id={hintId}
-              role={isOutOfRange ? "alert" : undefined}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.2, ease: EMPHASIZED_DECEL }}
-              className={
-                isOutOfRange
-                  ? "text-xs font-medium text-danger-fg"
-                  : "text-xs text-text-muted"
-              }
-            >
-              {isOutOfRange
-                ? `支持 ${MIN_DURATION_MIN}–${MAX_DURATION_MIN} 分钟，确认后自动调整`
-                : `输入 ${MIN_DURATION_MIN}–${MAX_DURATION_MIN} 分钟`}
-            </motion.p>
-          ) : !isIdle && isCountUp ? (
+          {!isIdle && isCountUp ? (
             <motion.p
               key="active-count-up"
               initial={{ opacity: 0, y: 4 }}

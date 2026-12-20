@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ANDROID_BACK_EVENT } from "../../hooks/useAndroidBack";
 import type { TimerSnapshot } from "../../types/focus";
 import { TimerView } from "../TimerView";
 
@@ -340,7 +341,7 @@ describe("TimerView", () => {
     expect(callOrder).toEqual(["change:42", "start"]);
   });
 
-  it("closes inline edit mode cleanly when switching to count-up", () => {
+  it("closes inline edit mode cleanly when switching to count-up", async () => {
     const onChangeTimerMode = vi.fn();
     const { rerender } = renderTimerView(makeSnapshot({ phase: "idle" }), {
       selectedDurationMin: 25,
@@ -378,9 +379,197 @@ describe("TimerView", () => {
       />
     );
 
-    expect(
-      screen.queryByRole("textbox", { name: "倒计时时长（分钟）" })
-    ).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("textbox", { name: "倒计时时长（分钟）" })
+      ).not.toBeInTheDocument()
+    );
     expect(screen.getByRole("timer")).toHaveTextContent("00:00");
+  });
+});
+
+describe("TimerView duration editor", () => {
+  it("keeps big digits as a live draft readout and swaps the ruler for the editor", () => {
+    renderTimerView(makeSnapshot({ phase: "idle" }), {
+      selectedDurationMin: 25,
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑倒计时时长，当前 25 分钟" })
+    );
+    const input = screen.getByRole("textbox", { name: "倒计时时长（分钟）" });
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("25");
+    expect(screen.getByText("输入 1–120 分钟")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("slider", { name: "选择专注时长（分钟）" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /编辑倒计时时长/ })
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "42" } });
+    expect(screen.getByRole("timer")).toHaveTextContent("42:00");
+  });
+
+  it("commits valid values via Enter, confirm button, and blur", () => {
+    const onChangeDuration = vi.fn();
+    renderTimerView(makeSnapshot({ phase: "idle" }), {
+      selectedDurationMin: 25,
+      onChangeDuration,
+    });
+
+    const openEditor = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "编辑倒计时时长，当前 25 分钟" })
+      );
+
+    openEditor();
+    let input = screen.getByRole("textbox", { name: "倒计时时长（分钟）" });
+    fireEvent.change(input, { target: { value: "40" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChangeDuration).toHaveBeenCalledWith(40);
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("timer")).toHaveTextContent("25:00");
+    expect(
+      screen.getByRole("slider", { name: "选择专注时长（分钟）" })
+    ).toBeInTheDocument();
+
+    openEditor();
+    input = screen.getByRole("textbox", { name: "倒计时时长（分钟）" });
+    fireEvent.change(input, { target: { value: "35" } });
+    fireEvent.click(screen.getByRole("button", { name: "确认时长" }));
+    expect(onChangeDuration).toHaveBeenCalledWith(35);
+
+    openEditor();
+    input = screen.getByRole("textbox", { name: "倒计时时长（分钟）" });
+    fireEvent.change(input, { target: { value: "50" } });
+    fireEvent.blur(input);
+    expect(onChangeDuration).toHaveBeenCalledWith(50);
+    expect(onChangeDuration).toHaveBeenCalledTimes(3);
+  });
+
+  it("strips non-digits and clamps out-of-range values with inline alert", () => {
+    const onChangeDuration = vi.fn();
+    renderTimerView(makeSnapshot({ phase: "idle" }), {
+      selectedDurationMin: 25,
+      onChangeDuration,
+    });
+
+    const openEditor = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "编辑倒计时时长，当前 25 分钟" })
+      );
+
+    openEditor();
+    let input = screen.getByRole("textbox", { name: "倒计时时长（分钟）" });
+    fireEvent.change(input, { target: { value: "3a8分" } });
+    expect(input).toHaveValue("38");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChangeDuration).toHaveBeenCalledWith(38);
+
+    openEditor();
+    input = screen.getByRole("textbox", { name: "倒计时时长（分钟）" });
+    fireEvent.change(input, { target: { value: "0" } });
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "支持 1–120 分钟，确认后自动调整"
+    );
+    const timer = screen.getByRole("timer");
+    expect(timer).toHaveTextContent("00:00");
+    expect(timer.className).toContain("text-danger-fg");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChangeDuration).toHaveBeenCalledWith(1);
+
+    openEditor();
+    input = screen.getByRole("textbox", { name: "倒计时时长（分钟）" });
+    fireEvent.change(input, { target: { value: "180" } });
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "支持 1–120 分钟，确认后自动调整"
+    );
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChangeDuration).toHaveBeenCalledWith(120);
+  });
+
+  it("ignores empty input and cancels on Escape and Android back", () => {
+    const onChangeDuration = vi.fn();
+    renderTimerView(makeSnapshot({ phase: "idle" }), {
+      selectedDurationMin: 25,
+      onChangeDuration,
+    });
+
+    const openEditor = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "编辑倒计时时长，当前 25 分钟" })
+      );
+
+    // Empty input on blur exits without committing
+    openEditor();
+    let input = screen.getByRole("textbox", { name: "倒计时时长（分钟）" });
+    fireEvent.change(input, { target: { value: "" } });
+    expect(screen.getByRole("timer")).toHaveTextContent("25:00");
+    fireEvent.blur(input);
+    expect(onChangeDuration).not.toHaveBeenCalled();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+
+    // Empty input on confirm exits without committing
+    openEditor();
+    input = screen.getByRole("textbox", { name: "倒计时时长（分钟）" });
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "确认时长" }));
+    expect(onChangeDuration).not.toHaveBeenCalled();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+
+    // Escape cancels without committing
+    openEditor();
+    input = screen.getByRole("textbox", { name: "倒计时时长（分钟）" });
+    fireEvent.change(input, { target: { value: "55" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onChangeDuration).not.toHaveBeenCalled();
+    expect(screen.getByRole("timer")).toHaveTextContent("25:00");
+    expect(
+      screen.getByRole("slider", { name: "选择专注时长（分钟）" })
+    ).toBeInTheDocument();
+
+    // Android back cancels without committing
+    openEditor();
+    input = screen.getByRole("textbox", { name: "倒计时时长（分钟）" });
+    fireEvent.change(input, { target: { value: "60" } });
+    act(() => {
+      window.dispatchEvent(new Event(ANDROID_BACK_EVENT));
+    });
+    expect(onChangeDuration).not.toHaveBeenCalled();
+    expect(screen.getByRole("timer")).toHaveTextContent("25:00");
+  });
+
+  it("supports ArrowUp/ArrowDown and Shift step adjustments clamped to 1–120", () => {
+    const onChangeDuration = vi.fn();
+    renderTimerView(makeSnapshot({ phase: "idle" }), {
+      selectedDurationMin: 2,
+      onChangeDuration,
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑倒计时时长，当前 2 分钟" })
+    );
+    const input = screen.getByRole("textbox", { name: "倒计时时长（分钟）" });
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(input).toHaveValue("3");
+    expect(screen.getByRole("timer")).toHaveTextContent("03:00");
+    fireEvent.keyDown(input, { key: "ArrowUp", shiftKey: true });
+    expect(input).toHaveValue("8");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input).toHaveValue("7");
+    fireEvent.keyDown(input, { key: "ArrowDown", shiftKey: true });
+    expect(input).toHaveValue("2");
+    fireEvent.keyDown(input, { key: "ArrowDown", shiftKey: true });
+    expect(input).toHaveValue("1");
+
+    fireEvent.change(input, { target: { value: "118" } });
+    fireEvent.keyDown(input, { key: "ArrowUp", shiftKey: true });
+    expect(input).toHaveValue("120");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChangeDuration).toHaveBeenCalledWith(120);
   });
 });
