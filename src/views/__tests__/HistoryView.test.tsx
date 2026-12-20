@@ -325,4 +325,29 @@ describe("HistoryView", () => {
     });
     expect(screen.queryByText(/目标 0m/)).not.toBeInTheDocument();
   });
+
+  it("displays interrupt reason on timeline and honors drill-down filter props", async () => {
+    const bridge = createMockBridge({ richHistory: true });
+    const tags = await bridge.listTags();
+    const reasons = await bridge.listInterruptReasons();
+
+    render(
+      <HistoryView
+        bridge={bridge}
+        tags={tags}
+        interruptReasons={reasons}
+        initialStatusFilter="early_ended"
+        initialInterruptReasonId="reason-meeting"
+        previewStateOverride={null}
+        onOpenMatters={vi.fn()}
+        onGoToTimer={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("提前结束 · 临时会议")).toBeInTheDocument();
+      expect(screen.getByText("早退原因：临时会议")).toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(1);
+    });
+  });
 });

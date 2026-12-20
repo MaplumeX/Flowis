@@ -164,6 +164,44 @@ describe("SettingsFocusView", () => {
     });
   });
 
+  it("renders interruption reasons entry with active count and opens manager route", async () => {
+    const bridge = createMockBridge();
+    const onOpenInterruptReasons = vi.fn();
+
+    render(
+      <SettingsFocusView
+        bridge={bridge}
+        settings={DEFAULT_SETTINGS}
+        interruptReasons={[
+          {
+            id: "r1",
+            name: "临时会议",
+            createdAtMs: 1000,
+            archivedAtMs: null,
+            sortOrder: 0,
+          },
+          {
+            id: "r2",
+            name: "旧原因",
+            createdAtMs: 900,
+            archivedAtMs: 2000,
+            sortOrder: 1,
+          },
+        ]}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+        onOpenInterruptReasons={onOpenInterruptReasons}
+      />
+    );
+
+    const entry = await screen.findByRole("button", { name: /提前结束原因/ });
+    expect(entry).toHaveTextContent("1 个");
+    fireEvent.click(entry);
+    expect(onOpenInterruptReasons).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(screen.getByText("仅 Android")).toBeInTheDocument();
+    });
+  });
+
   it("shows desktop degradation notice for DND when Android background APIs are unsupported", async () => {
     const bridge = createMockBridge({
       backgroundReminderStatus: {

@@ -194,6 +194,8 @@ struct RemoteAuthResponse {
 struct RemotePushAck {
     #[allow(dead_code)]
     latest_seq: u64,
+    #[serde(default)]
+    accepted_interrupt_reason_ids: Option<Vec<String>>,
 }
 
 fn default_device_name() -> String {
@@ -793,6 +795,11 @@ impl SyncManager {
                 .iter()
                 .map(|t| (t.id.clone(), t.updated_at_ms))
                 .collect();
+            let reason_marks: Vec<(String, i64)> = batch
+                .interrupt_reasons
+                .iter()
+                .map(|r| (r.id.clone(), r.updated_at_ms))
+                .collect();
             let session_marks: Vec<(String, i64)> = batch
                 .sessions
                 .iter()
@@ -803,7 +810,14 @@ impl SyncManager {
                 .iter()
                 .map(|s| (s.key.clone(), s.updated_at_ms))
                 .collect();
-            let batch_count = (tag_marks.len() + session_marks.len() + setting_marks.len()) as u64;
+            let batch_count =
+                (tag_marks.len() + reason_marks.len() + session_marks.len() + setting_marks.len())
+                    as u64;
+            let pushes_reasons = !batch.interrupt_reasons.is_empty()
+                || batch
+                    .sessions
+                    .iter()
+                    .any(|s| s.interrupt_reason_id.is_some());
 
             let body = serde_json::to_value(&batch).map_err(|e| SyncError::Local(e.to_string()))?;
             let resp = self
@@ -813,12 +827,20 @@ impl SyncManager {
                 let msg = parse_error_message(resp, "推送本地变更失败").await;
                 return Err(SyncError::Remote(msg));
             }
-            let _ack: RemotePushAck = resp
+            let ack: RemotePushAck = resp
                 .json()
                 .await
                 .map_err(|_| SyncError::Remote("推送响应格式异常".to_string()))?;
+            // Refuse to clear sync_dirty when an un-upgraded server omits acceptedInterruptReasonIds
+            // so custom interruption reasons and session links are never silently dropped.
+            // See ADR 2026-12-20-custom-interruption-reasons-and-review.
+            if pushes_reasons && ack.accepted_interrupt_reason_ids.is_none() {
+                return Err(SyncError::Remote(
+                    "当前同步服务端版本较旧，尚不支持早退原因同步，请升级服务端后重试".to_string(),
+                ));
+            }
 
-            db.mark_pushed_clean(&tag_marks, &session_marks, &setting_marks)
+            db.mark_pushed_clean(&tag_marks, &reason_marks, &session_marks, &setting_marks)
                 .map_err(|e| SyncError::Local(e.to_string()))?;
             pushed_total += batch_count;
             if (batch_count as usize) < SYNC_PUSH_LIMIT {

@@ -9,8 +9,9 @@ use tauri_plugin_focus_service::{
 use crate::db::Database;
 use crate::models::{
     AccountState, AppSettings, AuthActionResult, AuthDeviceSession, FinishResult, FocusSession,
-    HistoryPayload, HistoryQuery, LoginAccountInput, RegisterAccountInput, ServerInfo,
-    StatsPayload, StatsQuery, SyncResult, Tag, TimerPhase, TimerSnapshot, UpdateSessionInput,
+    HistoryPayload, HistoryQuery, InterruptReason, LoginAccountInput, RegisterAccountInput,
+    ServerInfo, StatsPayload, StatsQuery, SyncResult, Tag, TimerPhase, TimerSnapshot,
+    UpdateSessionInput,
 };
 use crate::sync::SyncManager;
 use crate::timer::{now_epoch_ms, FocusEngine};
@@ -138,8 +139,11 @@ pub fn resume_focus<R: Runtime>(
 pub fn finish_focus<R: Runtime>(
     app: AppHandle<R>,
     db: State<'_, Database>,
+    interrupt_reason_id: Option<String>,
+    note: Option<String>,
 ) -> Result<FinishResult, String> {
-    let res = FocusEngine::finish(&db, now_epoch_ms()).map_err(err_str)?;
+    let res =
+        FocusEngine::finish(&db, now_epoch_ms(), interrupt_reason_id, note).map_err(err_str)?;
     let _ = app.focus_service().stop_foreground_timer();
     let _ = app
         .focus_service()
@@ -214,6 +218,53 @@ pub fn reorder_tags(db: State<'_, Database>, ids: Vec<String>) -> Result<Vec<Tag
 #[tauri::command]
 pub fn delete_tag(db: State<'_, Database>, id: String) -> Result<(), String> {
     db.delete_tag(&id, now_epoch_ms()).map_err(err_str)
+}
+
+#[tauri::command]
+pub fn list_interrupt_reasons(db: State<'_, Database>) -> Result<Vec<InterruptReason>, String> {
+    db.list_interrupt_reasons().map_err(err_str)
+}
+
+#[tauri::command]
+pub fn create_interrupt_reason(
+    db: State<'_, Database>,
+    name: String,
+) -> Result<InterruptReason, String> {
+    db.create_interrupt_reason(&name, now_epoch_ms())
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn update_interrupt_reason(
+    db: State<'_, Database>,
+    id: String,
+    name: String,
+) -> Result<InterruptReason, String> {
+    db.update_interrupt_reason(&id, &name).map_err(err_str)
+}
+
+#[tauri::command]
+pub fn set_interrupt_reason_archived(
+    db: State<'_, Database>,
+    id: String,
+    archived: bool,
+) -> Result<InterruptReason, String> {
+    db.set_interrupt_reason_archived(&id, archived, now_epoch_ms())
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub fn reorder_interrupt_reasons(
+    db: State<'_, Database>,
+    ids: Vec<String>,
+) -> Result<Vec<InterruptReason>, String> {
+    db.reorder_interrupt_reasons(&ids).map_err(err_str)
+}
+
+#[tauri::command]
+pub fn delete_interrupt_reason(db: State<'_, Database>, id: String) -> Result<(), String> {
+    db.delete_interrupt_reason(&id, now_epoch_ms())
+        .map_err(err_str)
 }
 
 #[tauri::command]

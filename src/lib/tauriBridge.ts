@@ -3,10 +3,13 @@ import {
   DEFAULT_GRACE_SEC,
   DEFAULT_QUICK_DURATIONS_MIN,
   HISTORY_PAGE_SIZE,
+  MAX_ACTIVE_INTERRUPT_REASONS,
   MAX_DURATION_MIN,
   MAX_GRACE_SEC,
+  MAX_INTERRUPT_REASON_LEN,
   MAX_NOTE_LENGTH,
   MIN_DURATION_MIN,
+  UNSPECIFIED_INTERRUPT_REASON_ID,
   normalizeQuickDurations,
   type AppSettings,
   type BackgroundReminderStatus,
@@ -16,6 +19,8 @@ import {
   type HistoryPayload,
   type HistoryQuery,
   type HourlyBucket,
+  type InterruptReason,
+  type InterruptReasonStatItem,
   type SessionStatus,
   type StatsPayload,
   type StatsQuery,
@@ -45,7 +50,10 @@ export interface FocusBridge {
   startCountUp(tagId: string | null): Promise<TimerSnapshot>;
   pauseFocus(): Promise<TimerSnapshot>;
   resumeFocus(): Promise<TimerSnapshot>;
-  finishFocus(): Promise<FinishResult>;
+  finishFocus(
+    interruptReasonId?: string | null,
+    note?: string | null
+  ): Promise<FinishResult>;
   updateActiveTag(tagId: string | null): Promise<TimerSnapshot>;
   updateSessionTag(sessionId: string, tagId: string | null): Promise<FocusSession>;
   listTags(): Promise<Tag[]>;
@@ -54,6 +62,15 @@ export interface FocusBridge {
   setTagArchived(id: string, archived: boolean): Promise<Tag>;
   reorderTags(ids: string[]): Promise<Tag[]>;
   deleteTag(id: string): Promise<void>;
+  listInterruptReasons(): Promise<InterruptReason[]>;
+  createInterruptReason(name: string): Promise<InterruptReason>;
+  updateInterruptReason(id: string, name: string): Promise<InterruptReason>;
+  setInterruptReasonArchived(
+    id: string,
+    archived: boolean
+  ): Promise<InterruptReason>;
+  reorderInterruptReasons(ids: string[]): Promise<InterruptReason[]>;
+  deleteInterruptReason(id: string): Promise<void>;
   getHistory(query: HistoryQuery): Promise<HistoryPayload>;
   getStats(query: StatsQuery): Promise<StatsPayload>;
   createManualSession(
@@ -131,7 +148,8 @@ function createTauriBridge(): FocusBridge {
     startCountUp: (tagId) => invoke("start_count_up", { tagId }),
     pauseFocus: () => invoke("pause_focus"),
     resumeFocus: () => invoke("resume_focus"),
-    finishFocus: () => invoke("finish_focus"),
+    finishFocus: (interruptReasonId = null, note = null) =>
+      invoke("finish_focus", { interruptReasonId, note }),
     updateActiveTag: (tagId) => invoke("update_active_tag", { tagId }),
     updateSessionTag: (sessionId, tagId) =>
       invoke("update_session_tag", { sessionId, tagId }),
@@ -143,6 +161,16 @@ function createTauriBridge(): FocusBridge {
       invoke("set_tag_archived", { id, archived }),
     reorderTags: (ids) => invoke("reorder_tags", { ids }),
     deleteTag: (id) => invoke("delete_tag", { id }),
+    listInterruptReasons: () => invoke("list_interrupt_reasons"),
+    createInterruptReason: (name) =>
+      invoke("create_interrupt_reason", { name }),
+    updateInterruptReason: (id, name) =>
+      invoke("update_interrupt_reason", { id, name }),
+    setInterruptReasonArchived: (id, archived) =>
+      invoke("set_interrupt_reason_archived", { id, archived }),
+    reorderInterruptReasons: (ids) =>
+      invoke("reorder_interrupt_reasons", { ids }),
+    deleteInterruptReason: (id) => invoke("delete_interrupt_reason", { id }),
     getHistory: (query) => invoke("get_history", { query }),
     getStats: (query) => invoke("get_stats", { query }),
     createManualSession: (startedAtMs, durationMin, tagId, note = null) =>
@@ -374,6 +402,36 @@ export function createMockBridge(options?: {
           : []),
       ];
 
+  let interruptReasons: InterruptReason[] = options?.empty
+    ? []
+    : [
+        {
+          id: "reason-meeting",
+          name: "临时会议",
+          createdAtMs: baseNow - 86_400_000 * 6,
+          archivedAtMs: null,
+          sortOrder: 0,
+        },
+        {
+          id: "reason-message",
+          name: "突发消息",
+          createdAtMs: baseNow - 86_400_000 * 5,
+          archivedAtMs: null,
+          sortOrder: 1,
+        },
+        ...(options?.richHistory
+          ? [
+              {
+                id: "reason-battery",
+                name: "设备电量不足",
+                createdAtMs: baseNow - 86_400_000 * 14,
+                archivedAtMs: baseNow - 86_400_000 * 4,
+                sortOrder: 2,
+              },
+            ]
+          : []),
+      ];
+
   const todayMidnightMs = new Date(
     new Date(baseNow).getFullYear(),
     new Date(baseNow).getMonth(),
@@ -397,6 +455,8 @@ export function createMockBridge(options?: {
             pausedSec: 0,
             status: "overtime",
             note: "完成需求大纲与核心用户路径梳理，顺手进入心流收尾。",
+            interruptReasonId: null,
+            interruptReasonName: null,
           },
           {
             id: "sess-2",
@@ -411,6 +471,8 @@ export function createMockBridge(options?: {
             pausedSec: 45,
             status: "completed",
             note: null,
+            interruptReasonId: null,
+            interruptReasonName: null,
           },
           {
             id: "sess-3",
@@ -425,6 +487,8 @@ export function createMockBridge(options?: {
             pausedSec: 0,
             status: "overtime",
             note: "读完第三章并整理摘录卡片",
+            interruptReasonId: null,
+            interruptReasonName: null,
           },
           {
             id: "sess-4",
@@ -440,6 +504,8 @@ export function createMockBridge(options?: {
             pausedSec: 0,
             status: "completed",
             note: "重构本地存储接口边界",
+            interruptReasonId: null,
+            interruptReasonName: null,
           },
           {
             id: "sess-5",
@@ -455,6 +521,8 @@ export function createMockBridge(options?: {
             pausedSec: 120,
             status: "early_ended",
             note: "临时被打断，明日续写第二段",
+            interruptReasonId: "reason-meeting",
+            interruptReasonName: "临时会议",
           },
           {
             id: "sess-6",
@@ -470,6 +538,8 @@ export function createMockBridge(options?: {
             pausedSec: 0,
             status: "overtime",
             note: null,
+            interruptReasonId: null,
+            interruptReasonName: null,
           },
           {
             id: "sess-7",
@@ -485,6 +555,8 @@ export function createMockBridge(options?: {
             pausedSec: 0,
             status: "completed",
             note: null,
+            interruptReasonId: null,
+            interruptReasonName: null,
           },
         ]
       : [
@@ -501,6 +573,8 @@ export function createMockBridge(options?: {
           pausedSec: 0,
           status: "overtime",
           note: "完成需求大纲与核心用户路径梳理，顺手进入心流收尾。",
+          interruptReasonId: null,
+          interruptReasonName: null,
         },
         {
           id: "sess-2",
@@ -515,6 +589,8 @@ export function createMockBridge(options?: {
           pausedSec: 45,
           status: "completed",
           note: null,
+          interruptReasonId: null,
+          interruptReasonName: null,
         },
         {
           id: "sess-3",
@@ -529,6 +605,8 @@ export function createMockBridge(options?: {
           pausedSec: 0,
           status: "overtime",
           note: "整理第三章阅读摘录",
+          interruptReasonId: null,
+          interruptReasonName: null,
         },
       ];
 
@@ -619,10 +697,16 @@ export function createMockBridge(options?: {
 
   function hydrateSession(s: FocusSession): FocusSession {
     const tag = s.tagId ? tags.find((t) => t.id === s.tagId) ?? null : null;
+    const reason =
+      s.status === "early_ended" && s.interruptReasonId
+        ? interruptReasons.find((r) => r.id === s.interruptReasonId) ?? null
+        : null;
     return {
       ...s,
       tagName: tag ? tag.name : null,
       tagColorKey: tag ? tag.colorKey : null,
+      interruptReasonId: reason ? reason.id : null,
+      interruptReasonName: reason ? reason.name : null,
     };
   }
 
@@ -676,16 +760,16 @@ export function createMockBridge(options?: {
       }
       return computeSnapshot();
     },
-    async finishFocus() {
+    async finishFocus(interruptReasonId = null, note = null) {
       if (!active) {
         return { saved: false, discardedShort: false, session: null };
       }
       const snap = computeSnapshot();
       const basePhase = snap.pausedFromPhase ?? snap.phase;
       const rec = active;
-      active = null;
 
       if (basePhase === "focusing" && snap.elapsedFocusSec < 60) {
+        active = null;
         return { saved: false, discardedShort: true, session: null };
       }
 
@@ -704,6 +788,27 @@ export function createMockBridge(options?: {
         }
       }
 
+      // Mirror Rust: validate note and reason before clearing active session.
+      // See ADR 2026-12-20-custom-interruption-reasons-and-review.
+      let finalReasonId: string | null = null;
+      let finalNote: string | null = null;
+      if (status === "early_ended") {
+        const trimmedNote = note?.trim() ?? "";
+        if (trimmedNote.length > MAX_NOTE_LENGTH) {
+          throw new Error(`备注不能超过 ${MAX_NOTE_LENGTH} 个字符`);
+        }
+        const trimmedReason = interruptReasonId?.trim() || null;
+        if (
+          trimmedReason !== null &&
+          !interruptReasons.some((r) => r.id === trimmedReason)
+        ) {
+          throw new Error("早退原因不存在");
+        }
+        finalReasonId = trimmedReason;
+        finalNote = trimmedNote || null;
+      }
+
+      active = null;
       const created = hydrateSession({
         id: rec.sessionId,
         tagId: rec.tagId,
@@ -716,7 +821,9 @@ export function createMockBridge(options?: {
         overtimeSec,
         pausedSec: snap.pausedSec,
         status,
-        note: null,
+        note: finalNote,
+        interruptReasonId: finalReasonId,
+        interruptReasonName: null,
       });
       sessions = [created, ...sessions];
       return { saved: true, discardedShort: false, session: created };
@@ -813,6 +920,117 @@ export function createMockBridge(options?: {
           : s
       );
     },
+    async listInterruptReasons() {
+      return [...interruptReasons].sort(
+        (a, b) => a.sortOrder - b.sortOrder || a.createdAtMs - b.createdAtMs
+      );
+    },
+    async createInterruptReason(name) {
+      const trimmed = name.trim();
+      if (!trimmed) throw new Error("早退原因不能为空");
+      if (Array.from(trimmed).length > MAX_INTERRUPT_REASON_LEN) {
+        throw new Error(`早退原因不能超过 ${MAX_INTERRUPT_REASON_LEN} 个字符`);
+      }
+      if (
+        interruptReasons.some(
+          (r) => r.name.toLowerCase() === trimmed.toLowerCase()
+        )
+      ) {
+        throw new Error("已存在同名早退原因");
+      }
+      const activeCount = interruptReasons.filter(
+        (r) => r.archivedAtMs === null
+      ).length;
+      if (activeCount >= MAX_ACTIVE_INTERRUPT_REASONS) {
+        throw new Error(
+          `最多保留 ${MAX_ACTIVE_INTERRUPT_REASONS} 个活跃早退原因，请先归档或删除后再添加`
+        );
+      }
+      const nextSort =
+        interruptReasons.reduce((max, r) => Math.max(max, r.sortOrder), -1) + 1;
+      const created: InterruptReason = {
+        id: `reason-${++seq}`,
+        name: trimmed,
+        createdAtMs: nowFn(),
+        archivedAtMs: null,
+        sortOrder: nextSort,
+      };
+      interruptReasons = [...interruptReasons, created];
+      return created;
+    },
+    async updateInterruptReason(id, name) {
+      const trimmed = name.trim();
+      if (!trimmed) throw new Error("早退原因不能为空");
+      if (Array.from(trimmed).length > MAX_INTERRUPT_REASON_LEN) {
+        throw new Error(`早退原因不能超过 ${MAX_INTERRUPT_REASON_LEN} 个字符`);
+      }
+      if (
+        interruptReasons.some(
+          (r) => r.id !== id && r.name.toLowerCase() === trimmed.toLowerCase()
+        )
+      ) {
+        throw new Error("已存在同名早退原因");
+      }
+      const idx = interruptReasons.findIndex((r) => r.id === id);
+      if (idx === -1) throw new Error("早退原因不存在");
+      const updated: InterruptReason = {
+        ...interruptReasons[idx],
+        name: trimmed,
+      };
+      interruptReasons = [
+        ...interruptReasons.slice(0, idx),
+        updated,
+        ...interruptReasons.slice(idx + 1),
+      ];
+      sessions = sessions.map((s) =>
+        s.interruptReasonId === id ? hydrateSession(s) : s
+      );
+      return updated;
+    },
+    async setInterruptReasonArchived(id, archived) {
+      const idx = interruptReasons.findIndex((r) => r.id === id);
+      if (idx === -1) throw new Error("早退原因不存在");
+      const current = interruptReasons[idx];
+      if (!archived && current.archivedAtMs !== null) {
+        const activeCount = interruptReasons.filter(
+          (r) => r.archivedAtMs === null
+        ).length;
+        if (activeCount >= MAX_ACTIVE_INTERRUPT_REASONS) {
+          throw new Error(
+            `当前活跃早退原因已达 ${MAX_ACTIVE_INTERRUPT_REASONS} 个上限，请先归档或删除其他原因后再恢复`
+          );
+        }
+      }
+      const updated: InterruptReason = {
+        ...current,
+        archivedAtMs: archived ? nowFn() : null,
+      };
+      interruptReasons = [
+        ...interruptReasons.slice(0, idx),
+        updated,
+        ...interruptReasons.slice(idx + 1),
+      ];
+      return updated;
+    },
+    async reorderInterruptReasons(ids) {
+      const orderMap = new Map(ids.map((id, i) => [id, i]));
+      interruptReasons = interruptReasons
+        .map((r) =>
+          orderMap.has(r.id) ? { ...r, sortOrder: orderMap.get(r.id)! } : r
+        )
+        .sort(
+          (a, b) => a.sortOrder - b.sortOrder || a.createdAtMs - b.createdAtMs
+        );
+      return [...interruptReasons];
+    },
+    async deleteInterruptReason(id) {
+      interruptReasons = interruptReasons.filter((r) => r.id !== id);
+      sessions = sessions.map((s) =>
+        s.interruptReasonId === id
+          ? { ...s, interruptReasonId: null, interruptReasonName: null }
+          : s
+      );
+    },
     async getHistory(query) {
       const hydrated = sessions
         .map(hydrateSession)
@@ -836,6 +1054,24 @@ export function createMockBridge(options?: {
           s.status !== query.statusFilter
         ) {
           return false;
+        }
+        if (
+          query.interruptReasonId !== undefined &&
+          query.interruptReasonId !== null
+        ) {
+          if (s.status !== "early_ended") return false;
+          if (
+            query.interruptReasonId === UNSPECIFIED_INTERRUPT_REASON_ID &&
+            s.interruptReasonId !== null
+          ) {
+            return false;
+          }
+          if (
+            query.interruptReasonId !== UNSPECIFIED_INTERRUPT_REASON_ID &&
+            s.interruptReasonId !== query.interruptReasonId
+          ) {
+            return false;
+          }
         }
         if (
           query.rangeStartMs !== undefined &&
@@ -880,6 +1116,14 @@ export function createMockBridge(options?: {
             .filter((id): id is string => id !== null)
         )
       );
+      const usedInterruptReasonIds = Array.from(
+        new Set(
+          hydrated
+            .filter((s) => s.status === "early_ended")
+            .map((s) => s.interruptReasonId)
+            .filter((id): id is string => id !== null)
+        )
+      );
       return {
         summary: {
           todayFocusSec: todayRows.reduce((a, b) => a + b.actualFocusSec, 0),
@@ -891,6 +1135,7 @@ export function createMockBridge(options?: {
         },
         sessions: pageSessions,
         usedTagIds,
+        usedInterruptReasonIds,
         hasMore,
         totalCount,
       };
@@ -940,6 +1185,7 @@ export function createMockBridge(options?: {
         earlyEndedFocusSec: 0,
       };
       const tagMap = new Map<string, TagStatItem>();
+      const reasonMap = new Map<string, InterruptReasonStatItem>();
       const rangeDays = new Set<number>();
       const tzOffsetMs = query.tzOffsetMin * 60_000;
       let totalFocusSec = 0;
@@ -983,6 +1229,26 @@ export function createMockBridge(options?: {
         } else {
           statusBreakdown.earlyEndedCount += 1;
           statusBreakdown.earlyEndedFocusSec += s.actualFocusSec;
+          const rKey = s.interruptReasonId ?? UNSPECIFIED_INTERRUPT_REASON_ID;
+          let rItem = reasonMap.get(rKey);
+          if (!rItem) {
+            const matchedReason = s.interruptReasonId
+              ? interruptReasons.find((r) => r.id === s.interruptReasonId)
+              : null;
+            rItem = {
+              reasonId: rKey,
+              name:
+                rKey === UNSPECIFIED_INTERRUPT_REASON_ID
+                  ? "未记录原因"
+                  : s.interruptReasonName ?? "未记录原因",
+              archived: Boolean(matchedReason?.archivedAtMs),
+              sessionCount: 0,
+              totalFocusSec: 0,
+            };
+            reasonMap.set(rKey, rItem);
+          }
+          rItem.sessionCount += 1;
+          rItem.totalFocusSec += s.actualFocusSec;
         }
 
         const key = s.tagId ?? "__untagged__";
@@ -1011,6 +1277,18 @@ export function createMockBridge(options?: {
           b.sessionCount - a.sessionCount ||
           a.name.localeCompare(b.name)
       );
+      const interruptReasonStats = Array.from(reasonMap.values()).sort(
+        (a, b) => {
+          const aUnspec = a.reasonId === UNSPECIFIED_INTERRUPT_REASON_ID ? 1 : 0;
+          const bUnspec = b.reasonId === UNSPECIFIED_INTERRUPT_REASON_ID ? 1 : 0;
+          return (
+            aUnspec - bUnspec ||
+            b.sessionCount - a.sessionCount ||
+            b.totalFocusSec - a.totalFocusSec ||
+            a.name.localeCompare(b.name)
+          );
+        }
+      );
 
       return {
         hasAnySessions: hydrated.length > 0,
@@ -1028,6 +1306,7 @@ export function createMockBridge(options?: {
           totalActiveDays: activeDaySet.size,
           activeToday,
         },
+        interruptReasonStats,
       };
     },
     async createManualSession(startedAtMs, durationMin, tagId, note = null) {
@@ -1080,6 +1359,8 @@ export function createMockBridge(options?: {
         pausedSec: 0,
         status: "completed",
         note: trimmedNote || null,
+        interruptReasonId: null,
+        interruptReasonName: null,
       });
       sessions = [created, ...sessions].sort(
         (a, b) => b.startedAtMs - a.startedAtMs || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0)
@@ -1163,6 +1444,19 @@ export function createMockBridge(options?: {
         }
       }
 
+      const finalInterruptReasonId =
+        finalStatus === "early_ended"
+          ? input.interruptReasonId !== undefined
+            ? input.interruptReasonId
+            : prev.interruptReasonId
+          : null;
+      if (
+        finalInterruptReasonId !== null &&
+        !interruptReasons.some((r) => r.id === finalInterruptReasonId)
+      ) {
+        throw new Error("早退原因不存在");
+      }
+
       const updated = hydrateSession({
         ...prev,
         tagId: input.tagId,
@@ -1174,6 +1468,7 @@ export function createMockBridge(options?: {
         pausedSec: finalPaused,
         status: finalStatus,
         note: trimmedNote || null,
+        interruptReasonId: finalInterruptReasonId,
       });
       sessions = [
         ...sessions.slice(0, idx),
@@ -1217,10 +1512,17 @@ export function createMockBridge(options?: {
         session.tagId !== null && tags.some((t) => t.id === session.tagId)
           ? session.tagId
           : null;
+      const safeInterruptReasonId =
+        session.status === "early_ended" &&
+        session.interruptReasonId !== null &&
+        interruptReasons.some((r) => r.id === session.interruptReasonId)
+          ? session.interruptReasonId
+          : null;
       const restored = hydrateSession({
         ...session,
         tagId: safeTagId,
         note: trimmedNote || null,
+        interruptReasonId: safeInterruptReasonId,
       });
       sessions = [restored, ...sessions].sort(
         (a, b) => b.startedAtMs - a.startedAtMs || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0)
@@ -1336,7 +1638,8 @@ export function createMockBridge(options?: {
       if (input.password.length < 8) throw new Error("密码长度需在 8–128 个字符之间");
       const targetUserId = `mock-${trimmedUser.toLowerCase()}`;
       const targetOwnerKey = `${normalizedUrl}|${targetUserId}`;
-      const hasLocal = tags.length > 0 || sessions.length > 0;
+      const hasLocal =
+        tags.length > 0 || interruptReasons.length > 0 || sessions.length > 0;
       if (
         mockOwnerKey &&
         mockOwnerKey !== targetOwnerKey &&
@@ -1354,6 +1657,7 @@ export function createMockBridge(options?: {
       if (mockOwnerKey && mockOwnerKey !== targetOwnerKey && input.confirmLocalWipe) {
         if (active) throw new Error("当前有进行中的专注，请先结束专注后再清除本机数据");
         tags = [];
+        interruptReasons = [];
         sessions = [];
       }
       mockPassword = input.password;
@@ -1398,7 +1702,8 @@ export function createMockBridge(options?: {
       if (!trimmedUser || !input.password) throw new Error("请输入用户名和密码");
       const targetUserId = `mock-${trimmedUser.toLowerCase()}`;
       const targetOwnerKey = `${normalizedUrl}|${targetUserId}`;
-      const hasLocal = tags.length > 0 || sessions.length > 0;
+      const hasLocal =
+        tags.length > 0 || interruptReasons.length > 0 || sessions.length > 0;
       if (
         mockOwnerKey &&
         mockOwnerKey !== targetOwnerKey &&
@@ -1416,6 +1721,7 @@ export function createMockBridge(options?: {
       if (mockOwnerKey && mockOwnerKey !== targetOwnerKey && input.confirmLocalWipe) {
         if (active) throw new Error("当前有进行中的专注，请先结束专注后再清除本机数据");
         tags = [];
+        interruptReasons = [];
         sessions = [];
       }
       mockOwnerKey = targetOwnerKey;
@@ -1480,6 +1786,7 @@ export function createMockBridge(options?: {
       };
       if (clearLocalData) {
         tags = [];
+        interruptReasons = [];
         sessions = [];
         mockOwnerKey = null;
         accountState.lastOwnerUsername = null;
@@ -1525,6 +1832,7 @@ export function createMockBridge(options?: {
       mockOwnerKey = null;
       if (clearLocalData) {
         tags = [];
+        interruptReasons = [];
         sessions = [];
       }
       return { ...accountState };

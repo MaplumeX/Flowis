@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
+import { StatsInterruptBreakdown } from "../components/StatsInterruptBreakdown";
 import { StatsMatterBreakdown } from "../components/StatsMatterBreakdown";
 import { StatsOverviewCard } from "../components/StatsOverviewCard";
 import { StatsTimeAndStatus } from "../components/StatsTimeAndStatus";
@@ -24,6 +25,7 @@ interface StatsViewProps {
   bridge: FocusBridge;
   previewStateOverride?: string | null;
   onSelectMatterHistory: (tagId: string) => void;
+  onSelectInterruptReasonHistory?: (reasonId: string) => void;
   onGoToTimer: () => void;
 }
 
@@ -60,12 +62,14 @@ const EMPTY_STATS: StatsPayload = {
     totalActiveDays: 0,
     activeToday: false,
   },
+  interruptReasonStats: [],
 };
 
 export function StatsView({
   bridge,
   previewStateOverride,
   onSelectMatterHistory,
+  onSelectInterruptReasonHistory,
   onGoToTimer,
 }: StatsViewProps) {
   const [hashPreviewState, setHashPreviewState] = useState<string | null>(() =>
@@ -321,6 +325,20 @@ export function StatsView({
                 statusBreakdown={stats.statusBreakdown}
                 loading={loading}
               />
+
+              {!loading &&
+                onSelectInterruptReasonHistory &&
+                stats.statusBreakdown.earlyEndedCount > 0 &&
+                stats.interruptReasonStats.length > 0 && (
+                  <StatsInterruptBreakdown
+                    items={stats.interruptReasonStats}
+                    totalEarlyEndedCount={stats.statusBreakdown.earlyEndedCount}
+                    onSelectReason={(reasonId) => {
+                      hapticTap(bridge);
+                      onSelectInterruptReasonHistory(reasonId);
+                    }}
+                  />
+                )}
             </>
           )}
         </>

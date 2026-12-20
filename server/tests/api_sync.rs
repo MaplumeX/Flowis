@@ -520,6 +520,211 @@ async fn sync_lww_canonical_tag_dedup_and_unified_pagination_over_500() {
     assert_eq!(seen_setting_keys.len(), 2);
 }
 
+#[tokio::test]
+async fn interrupt_reasons_sync_dedup_delete_and_four_table_pagination() {
+    let db = ServerDb::open_in_memory().unwrap();
+    let app = build_router(AppState::new(db, make_test_config(true, None)));
+    let auth = register_user(&app, "carol", "password-123", "dev-c").await;
+    let token = auth["accessToken"].as_str().unwrap();
+
+    // Push two active interrupt reasons with identical case-insensitive names, plus an early_ended
+    // session referencing the loser and a completed session attempting to attach a reason.
+    let (st, push_res) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/sync/push",
+        Some(token),
+        Some(json!({
+            "interruptReasons": [
+                {
+                    "id": "ir-older", "name": "临时会议", "createdAtMs": 1000,
+                    "archivedAtMs": null, "sortOrder": 0, "updatedAtMs": 2000, "deletedAtMs": null
+                },
+                {
+                    "id": "ir-newer", "name": "临时会议", "createdAtMs": 2000,
+                    "archivedAtMs": null, "sortOrder": 1, "updatedAtMs": 2500, "deletedAtMs": null
+                }
+            ],
+            "sessions": [
+                {
+                    "id": "ee-1", "tagId": null, "startedAtMs": 10000, "endedAtMs": 610000,
+                    "plannedSec": 1500, "actualFocusSec": 600, "overtimeSec": 0, "pausedSec": 0,
+                    "status": "early_ended", "note": "拉会", "interruptReasonId": "ir-newer",
+                    "updatedAtMs": 3000, "deletedAtMs": null
+                },
+                {
+                    "id": "comp-1", "tagId": null, "startedAtMs": 700000, "endedAtMs": 2200000,
+                    "plannedSec": 1500, "actualFocusSec": 1500, "overtimeSec": 0, "pausedSec": 0,
+                    "status": "completed", "note": null, "interruptReasonId": "ir-older",
+                    "updatedAtMs": 3100, "deletedAtMs": null
+                }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        push_res["acceptedInterruptReasonIds"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let (st, changes) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/sync/changes?since=0&limit=500",
+        Some(token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let reasons = changes["interruptReasons"].as_array().unwrap();
+    let winner = reasons.iter().find(|r| r["id"] == "ir-older").unwrap();
+    let loser = reasons.iter().find(|r| r["id"] == "ir-newer").unwrap();
+    assert!(winner["deletedAtMs"].is_null());
+    assert!(!loser["deletedAtMs"].is_null());
+
+    let sessions = changes["sessions"].as_array().unwrap();
+    let ee1 = sessions.iter().find(|s| s["id"] == "ee-1").unwrap();
+    let comp1 = sessions.iter().find(|s| s["id"] == "comp-1").unwrap();
+    assert_eq!(ee1["interruptReasonId"], "ir-older");
+    assert!(comp1["interruptReasonId"].is_null());
+
+    // Soft-deleting the winning reason clears linked early_ended session references.
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/sync/push",
+        Some(token),
+        Some(json!({
+            "interruptReasons": [
+                {
+                    "id": "ir-older", "name": "临时会议", "createdAtMs": 1000,
+                    "archivedAtMs": null, "sortOrder": 0, "updatedAtMs": 5000, "deletedAtMs": 5000
+                }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, after_del) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/sync/changes?since=0&limit=500",
+        Some(token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let ee1_after = after_del["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "ee-1")
+        .unwrap();
+    assert!(ee1_after["interruptReasonId"].is_null());
+
+    // Verify gapless pagination across all 4 tables (tags, interruptReasons, sessions, settings).
+    let mut bulk_reasons = Vec::new();
+    for i in 0..20 {
+        bulk_reasons.push(json!({
+            "id": format!("bulk-ir-{i}"), "name": format!("原因{i}"),
+            "createdAtMs": 10_000 + i, "archivedAtMs": null, "sortOrder": i,
+            "updatedAtMs": 10_000 + i, "deletedAtMs": null
+        }));
+    }
+    let mut bulk_tags = Vec::new();
+    for i in 0..20 {
+        bulk_tags.push(json!({
+            "id": format!("bulk-t-{i}"), "name": format!("事项{i}"), "colorKey": "stone",
+            "createdAtMs": 10_000 + i, "archivedAtMs": null, "sortOrder": i,
+            "updatedAtMs": 10_000 + i, "deletedAtMs": null
+        }));
+    }
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/sync/push",
+        Some(token),
+        Some(json!({
+            "tags": bulk_tags,
+            "interruptReasons": bulk_reasons,
+            "settings": [{ "key": "grace_sec", "value": "30", "updatedAtMs": 20_000 }]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let mut since = 0u64;
+    let mut seen_reasons = std::collections::HashSet::new();
+    let mut seen_tags = std::collections::HashSet::new();
+    loop {
+        let (st, page) = send_json(
+            &app,
+            Method::GET,
+            &format!("/api/v1/sync/changes?since={since}&limit=12"),
+            Some(token),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        for r in page["interruptReasons"].as_array().unwrap() {
+            seen_reasons.insert(r["id"].as_str().unwrap().to_string());
+        }
+        for t in page["tags"].as_array().unwrap() {
+            seen_tags.insert(t["id"].as_str().unwrap().to_string());
+        }
+        since = page["latestSeq"].as_u64().unwrap();
+        if !page["hasMore"].as_bool().unwrap() {
+            break;
+        }
+    }
+    assert_eq!(seen_reasons.len(), 22);
+    assert_eq!(seen_tags.len(), 20);
+}
+
+#[test]
+fn server_db_migrates_legacy_sync_sessions_without_interrupt_reason_id() {
+    let dir = std::env::temp_dir().join(format!("flowis-srv-mig-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("flowis-server.db");
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "
+            CREATE TABLE users (
+                id TEXT PRIMARY KEY, username TEXT NOT NULL, username_normalized TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL, created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL
+            );
+            CREATE TABLE user_seq (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, last_seq INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE sync_sessions (
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                id TEXT NOT NULL, tag_id TEXT NULL, started_at_ms INTEGER NOT NULL, ended_at_ms INTEGER NOT NULL,
+                planned_sec INTEGER NOT NULL, actual_focus_sec INTEGER NOT NULL, overtime_sec INTEGER NOT NULL,
+                paused_sec INTEGER NOT NULL, status TEXT NOT NULL, note TEXT NULL,
+                updated_at_ms INTEGER NOT NULL, deleted_at_ms INTEGER NULL, server_seq INTEGER NOT NULL,
+                PRIMARY KEY (user_id, id)
+            );
+            INSERT INTO users VALUES ('u1', 'olduser', 'olduser', 'hash', 1000, 1000);
+            INSERT INTO user_seq VALUES ('u1', 1);
+            INSERT INTO sync_sessions VALUES ('u1', 's1', NULL, 1000, 601000, 1500, 600, 0, 0, 'early_ended', 'old', 601000, NULL, 1);
+            ",
+        )
+        .unwrap();
+    }
+
+    let db = ServerDb::open(&db_path).unwrap();
+    let pulled = db.pull_changes("u1", 0, 100, 900_000).unwrap();
+    assert_eq!(pulled.sessions.len(), 1);
+    assert_eq!(pulled.sessions[0].interrupt_reason_id, None);
+    assert!(pulled.interrupt_reasons.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn jwt_secret_auto_persists_with_0600_and_reuses_value() {
     let dir = std::env::temp_dir().join(format!("flowis-secret-test-{}", uuid::Uuid::new_v4()));

@@ -11,6 +11,7 @@ export type PushedRoute =
   | "account"
   | "about"
   | "settings-focus"
+  | "settings-interrupt-reasons"
   | "settings-display"
   | "settings-system";
 
@@ -34,6 +35,7 @@ const PAGE_TITLES: Record<Exclude<AppRoute, "timer">, string> = {
   account: "账号与同步",
   about: "关于",
   "settings-focus": "计时与心流",
+  "settings-interrupt-reasons": "提前结束原因",
   "settings-display": "外观与显示",
   "settings-system": "后台与权限",
 };
@@ -44,6 +46,7 @@ function isPushedOnlyRoute(view: AppRoute): boolean {
     view === "account" ||
     view === "about" ||
     view === "settings-focus" ||
+    view === "settings-interrupt-reasons" ||
     view === "settings-display" ||
     view === "settings-system"
   );

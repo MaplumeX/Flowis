@@ -75,6 +75,8 @@ describe("SessionFormDialog", () => {
       pausedSec: 120,
       status: "overtime",
       note: "初稿",
+      interruptReasonId: null,
+      interruptReasonName: null,
     };
 
     const onUpdate = vi.fn().mockResolvedValue(undefined);
@@ -114,6 +116,7 @@ describe("SessionFormDialog", () => {
         note: "定稿并提交评审",
         newStartedAtMs: null,
         newDurationMin: null,
+        interruptReasonId: null,
       });
     });
 
@@ -156,6 +159,7 @@ describe("SessionFormDialog", () => {
         note: "初稿",
         newStartedAtMs: null,
         newDurationMin: 45,
+        interruptReasonId: null,
       });
     });
 
@@ -180,6 +184,8 @@ describe("SessionFormDialog", () => {
       pausedSec: 0,
       status: "completed",
       note: "自由探索",
+      interruptReasonId: null,
+      interruptReasonName: null,
     };
 
     const onUpdate = vi.fn().mockResolvedValue(undefined);
@@ -200,5 +206,99 @@ describe("SessionFormDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "45m" }));
     expect(screen.getByText("修改时长后将转为固定时长记录。")).toBeInTheDocument();
+  });
+
+  it("edits interrupt reason on early_ended sessions and clears with warning on duration change", async () => {
+    const startMs = new Date(2026, 11, 19, 9, 0, 0).getTime();
+    const fixedNow = startMs + 120 * 60_000;
+    const earlySession: FocusSession = {
+      id: "sess-ee",
+      tagId: null,
+      tagName: null,
+      tagColorKey: null,
+      startedAtMs: startMs,
+      endedAtMs: startMs + 10 * 60_000,
+      plannedSec: 25 * 60,
+      actualFocusSec: 10 * 60,
+      overtimeSec: 0,
+      pausedSec: 0,
+      status: "early_ended",
+      note: null,
+      interruptReasonId: "r-arch",
+      interruptReasonName: "旧原因",
+    };
+
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(
+      <SessionFormDialog
+        mode="edit"
+        open
+        session={earlySession}
+        tags={TAGS}
+        interruptReasons={[
+          {
+            id: "r1",
+            name: "临时会议",
+            createdAtMs: 1000,
+            archivedAtMs: null,
+            sortOrder: 0,
+          },
+          {
+            id: "r-arch",
+            name: "旧原因",
+            createdAtMs: 900,
+            archivedAtMs: 2000,
+            sortOrder: 1,
+          },
+        ]}
+        now={() => fixedNow}
+        onUpdate={onUpdate}
+        onRequestDelete={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    // Archived current reason stays visible & selected
+    expect(screen.getByRole("button", { name: "旧原因" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    fireEvent.click(screen.getByRole("button", { name: "临时会议" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => {
+      expect(onUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: "sess-ee",
+          interruptReasonId: "r1",
+        })
+      );
+    });
+
+    // Re-open and change duration -> clears reason with warning
+    rerender(
+      <SessionFormDialog
+        mode="edit"
+        open
+        session={earlySession}
+        tags={TAGS}
+        interruptReasons={[
+          {
+            id: "r-arch",
+            name: "旧原因",
+            createdAtMs: 900,
+            archivedAtMs: 2000,
+            sortOrder: 1,
+          },
+        ]}
+        now={() => fixedNow}
+        onUpdate={onUpdate}
+        onRequestDelete={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "25m" }));
+    expect(
+      screen.getByText("修改时长后将按新时长重新记录，原有早退原因会被清除。")
+    ).toBeInTheDocument();
   });
 });

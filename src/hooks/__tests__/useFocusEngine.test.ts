@@ -22,4 +22,37 @@ describe("useFocusEngine", () => {
     expect(result.current.snapshot.plannedSec).toBe(2520);
     expect(result.current.settings.lastDurationMin).toBe(42);
   });
+
+  it("loads and mutates custom interrupt reasons and forwards finish payload", async () => {
+    let clock = 1_700_000_000_000;
+    const bridge = createMockBridge({ empty: true, now: () => clock });
+    const finishSpy = vi.spyOn(bridge, "finishFocus");
+
+    const { result } = renderHook(() => useFocusEngine(bridge));
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false);
+    });
+    expect(result.current.interruptReasons).toEqual([]);
+
+    let createdId = "";
+    await act(async () => {
+      const created = await result.current.createInterruptReason("临时打断");
+      createdId = created.id;
+    });
+    expect(result.current.interruptReasons).toHaveLength(1);
+
+    await act(async () => {
+      await result.current.start();
+    });
+    clock += 120_000;
+    await act(async () => {
+      await result.current.finish(createdId, "接快递");
+    });
+
+    expect(finishSpy).toHaveBeenCalledWith(createdId, "接快递");
+    expect(result.current.postFinish?.session?.interruptReasonId).toBe(
+      createdId
+    );
+    expect(result.current.postFinish?.session?.note).toBe("接快递");
+  });
 });

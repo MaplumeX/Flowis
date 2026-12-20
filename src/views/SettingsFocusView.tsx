@@ -14,6 +14,7 @@ import type { FocusBridge } from "../lib/tauriBridge";
 import {
   DEFAULT_GRACE_SEC,
   DEFAULT_QUICK_DURATIONS_MIN,
+  MAX_ACTIVE_INTERRUPT_REASONS,
   MAX_DURATION_MIN,
   MAX_GRACE_SEC,
   MAX_QUICK_DURATIONS,
@@ -22,14 +23,17 @@ import {
   normalizeQuickDurations,
   type AppSettings,
   type CueMode,
+  type InterruptReason,
 } from "../types/focus";
 
 interface SettingsFocusViewProps {
   bridge: FocusBridge;
   settings: AppSettings;
+  interruptReasons?: InterruptReason[];
   loading?: boolean;
   error?: string | null;
   onSave: (next: AppSettings) => Promise<void>;
+  onOpenInterruptReasons?: () => void;
   onReload?: () => Promise<void>;
 }
 
@@ -42,9 +46,11 @@ const CUE_OPTIONS: { value: CueMode; label: string }[] = [
 export function SettingsFocusView({
   bridge,
   settings,
+  interruptReasons = [],
   loading = false,
   error = null,
   onSave,
+  onOpenInterruptReasons,
   onReload,
 }: SettingsFocusViewProps) {
   const [saving, setSaving] = useState(false);
@@ -66,6 +72,9 @@ export function SettingsFocusView({
   const isQuickDefault = isDefaultQuickDurations(quickDurations);
   const isQuickFull = quickDurations.length >= MAX_QUICK_DURATIONS;
   const isQuickAtMin = quickDurations.length <= 1;
+  const activeReasonCount = interruptReasons.filter(
+    (r) => r.archivedAtMs === null
+  ).length;
 
   const latestSettingsRef = useRef(settings);
   const graceDraftRef = useRef(graceDraft);
@@ -418,6 +427,34 @@ export function SettingsFocusView({
               </p>
             )}
           </div>
+
+          {onOpenInterruptReasons && (
+            <button
+              type="button"
+              onClick={() => {
+                hapticTap(bridge);
+                onOpenInterruptReasons();
+              }}
+              className="flex min-h-[60px] w-full items-center justify-between gap-4 p-4 text-left transition-colors duration-150 hover:bg-surface-sunken/60"
+            >
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-text">提前结束原因</p>
+                <p className="mt-0.5 text-xs text-text-muted">
+                  管理早退弹窗的可选原因（最多 {MAX_ACTIVE_INTERRUPT_REASONS} 个）
+                </p>
+              </div>
+              <span className="flex shrink-0 items-center gap-1.5">
+                <span className="tabular-digits text-xs font-medium text-text-muted">
+                  {activeReasonCount > 0 ? `${activeReasonCount} 个` : "暂无"}
+                </span>
+                <ChevronRight
+                  className="h-4 w-4 text-text-muted"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              </span>
+            </button>
+          )}
         </div>
       </section>
 

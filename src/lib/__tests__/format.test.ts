@@ -67,6 +67,8 @@ describe("format utilities", () => {
       pausedSec: 0,
       status: "completed",
       note: null,
+      interruptReasonId: null,
+      interruptReasonName: null,
     });
 
     const groups = groupSessionsByDate(
