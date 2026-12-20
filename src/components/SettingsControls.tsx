@@ -26,7 +26,7 @@ export function SegmentedControl<T extends string | number>({
   return (
     <LayoutGroup id={`${groupId}-${scopeId}`}>
       <div
-        className={`mt-3 grid ${columnsClass} gap-1 rounded-md bg-surface-sunken p-1`}
+        className={`mt-3 grid ${columnsClass} gap-1 rounded-md bg-surface-sunken p-1 md:rounded-[8px] md:p-0.5`}
       >
         {options.map((opt) => {
           const active = value === opt.value;
@@ -38,7 +38,7 @@ export function SegmentedControl<T extends string | number>({
               aria-pressed={active}
               whileTap={SNAPPY_TAP}
               onClick={() => onChange(opt.value)}
-              className={`relative min-h-[42px] rounded-md px-2 text-xs transition-colors duration-150 ${
+              className={`relative min-h-[42px] rounded-md px-2 text-xs transition-colors duration-150 md:min-h-[34px] md:rounded-[6px] ${
                 tabular ? "tabular-digits" : ""
               } ${
                 active
@@ -52,7 +52,7 @@ export function SegmentedControl<T extends string | number>({
                   layoutId="segment-active-thumb"
                   transition={INDICATOR_SPRING}
                   aria-hidden="true"
-                  className="absolute inset-0 rounded-md bg-surface-raised"
+                  className="absolute inset-0 rounded-md bg-surface-raised md:rounded-[6px]"
                   style={{ boxShadow: "var(--shadow-sm)" }}
                 />
               )}
@@ -113,7 +113,7 @@ export function SettingsLoadingSkeleton({
 }) {
   return (
     <div
-      className="flex flex-1 flex-col gap-5 pt-4 pb-8"
+      className="mx-auto flex w-full max-w-[640px] flex-1 flex-col gap-5 pt-4 pb-8"
       aria-busy="true"
       aria-label={label}
     >

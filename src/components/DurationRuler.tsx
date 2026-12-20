@@ -252,7 +252,7 @@ export function DurationRuler({
                 disabled={disabled}
                 whileTap={SNAPPY_TAP}
                 onClick={() => commitMinutes(anchor, "tap")}
-                className={`tabular-digits relative inline-flex min-h-[44px] min-w-[56px] items-center justify-center rounded-full px-3.5 text-sm transition-colors duration-150 ${
+                className={`tabular-digits relative inline-flex min-h-[44px] min-w-[56px] items-center justify-center rounded-full px-3.5 text-sm transition-colors duration-150 md:min-h-[32px] md:min-w-[48px] md:rounded-[8px] md:px-2.5 md:text-xs ${
                   active
                     ? "font-semibold text-text"
                     : "bg-transparent font-medium text-text-muted hover:text-text-secondary"
@@ -265,7 +265,7 @@ export function DurationRuler({
                     layoutId="ruler-anchor-active"
                     transition={INDICATOR_SPRING}
                     aria-hidden="true"
-                    className="absolute inset-0 rounded-full bg-accent-subtle"
+                    className="absolute inset-0 rounded-full bg-accent-subtle md:rounded-[8px]"
                   />
                 )}
                 <span className="relative z-10">{anchor}m</span>

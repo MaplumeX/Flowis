@@ -39,7 +39,12 @@ export interface UpdateProgressPayload {
 }
 
 export interface InstallLaunchResult {
-  status: "installer_launched" | "needs_permission" | "cancelled" | "unsupported";
+  status:
+    | "installer_launched"
+    | "restart_required"
+    | "needs_permission"
+    | "cancelled"
+    | "unsupported";
 }
 
 export type UpdaterStatus =
@@ -167,6 +172,12 @@ export function mapUpdateError(raw: unknown): string {
   }
   if (message.includes("SHA256_MISMATCH")) {
     return "安装包校验未通过，已自动删除损坏文件，请重试或前往浏览器下载。";
+  }
+  if (/signature|minisign|校验失败/i.test(message)) {
+    return "更新包签名校验未通过，已中止安装，请重试或前往 GitHub Releases 手动下载。";
+  }
+  if (/404|not found/i.test(message)) {
+    return "暂未找到可自动更新的桌面发布清单，可前往 GitHub Releases 查看版本。";
   }
   if (/timeout|timed out/i.test(message)) {
     return "连接更新服务器超时，请检查网络后重试。";

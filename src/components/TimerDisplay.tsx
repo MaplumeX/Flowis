@@ -24,6 +24,7 @@ interface TimerDisplayProps {
   editPreviewMin?: number | null;
   editOutOfRange?: boolean;
   onStartEdit?: () => void;
+  onWheelAdjust?: (deltaMin: number) => void;
 }
 
 export function TimerDisplay({
@@ -38,6 +39,7 @@ export function TimerDisplay({
   editPreviewMin = null,
   editOutOfRange = false,
   onStartEdit,
+  onWheelAdjust,
 }: TimerDisplayProps) {
   const isIdle = snapshot.phase === "idle";
   const isCountUp = isIdle
@@ -204,9 +206,15 @@ export function TimerDisplay({
             ? isWideDigits
               ? "immersive-digits-wide"
               : "immersive-digits"
-            : "flex min-h-[76px] items-center justify-center"
+            : "timer-digits-main flex min-h-[76px] items-center justify-center md:min-h-[112px]"
         }`}
-        style={immersive ? undefined : { fontSize: "clamp(56px, 16vw, 72px)" }}
+        onWheel={(e) => {
+          if (!canStartEdit || editing || !onWheelAdjust) return;
+          const dominant =
+            Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+          if (dominant === 0) return;
+          onWheelAdjust(dominant > 0 ? 1 : -1);
+        }}
         role="timer"
         aria-live="off"
       >

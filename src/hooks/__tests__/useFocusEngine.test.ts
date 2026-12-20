@@ -23,6 +23,36 @@ describe("useFocusEngine", () => {
     expect(result.current.settings.lastDurationMin).toBe(42);
   });
 
+  it("loads platformInfo and toggles alwaysOnTop via bridge", async () => {
+    const bridge = createMockBridge({
+      platformInfo: {
+        platform: "windows",
+        isDesktop: true,
+        supportsTray: true,
+        supportsAlwaysOnTop: true,
+        supportsNativeNotification: true,
+        supportsAndroidPermissions: false,
+        supportsUpdater: true,
+      },
+    });
+    const pinSpy = vi.spyOn(bridge, "setAlwaysOnTop");
+
+    const { result } = renderHook(() => useFocusEngine(bridge));
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false);
+    });
+
+    expect(result.current.platformInfo.isDesktop).toBe(true);
+    expect(result.current.settings.alwaysOnTop).toBe(false);
+
+    await act(async () => {
+      await result.current.toggleAlwaysOnTop();
+    });
+
+    expect(pinSpy).toHaveBeenCalledWith(true);
+    expect(result.current.settings.alwaysOnTop).toBe(true);
+  });
+
   it("loads and mutates custom interrupt reasons and forwards finish payload", async () => {
     let clock = 1_700_000_000_000;
     const bridge = createMockBridge({ empty: true, now: () => clock });

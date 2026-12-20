@@ -113,6 +113,20 @@ export interface AppSettings {
   focusModeEnabled: boolean;
   focusModeDnd: boolean;
   autoCheckUpdates: boolean;
+  closeToTray: boolean;
+  alwaysOnTop: boolean;
+}
+
+export type PlatformKind = "android" | "windows" | "macos" | "linux" | "web";
+
+export interface PlatformInfo {
+  platform: PlatformKind;
+  isDesktop: boolean;
+  supportsTray: boolean;
+  supportsAlwaysOnTop: boolean;
+  supportsNativeNotification: boolean;
+  supportsAndroidPermissions: boolean;
+  supportsUpdater: boolean;
 }
 
 export interface BackgroundReminderStatus {

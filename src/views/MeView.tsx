@@ -22,6 +22,7 @@ interface MeViewProps {
   error?: string | null;
   appVersion?: string;
   hasUpdate?: boolean;
+  isDesktop?: boolean;
   accountState?: AccountState;
   accountSyncing?: boolean;
   onReload?: () => Promise<void>;
@@ -50,6 +51,7 @@ export function MeView({
   error = null,
   appVersion,
   hasUpdate = false,
+  isDesktop = false,
   accountState,
   accountSyncing = false,
   onReload,
@@ -70,7 +72,13 @@ export function MeView({
   const quickDurations = normalizeQuickDurations(settings.quickDurationsMin);
   const focusSummary = `${settings.graceSec}s 缓冲 · ${quickDurations.length} 项快捷`;
   const displaySummary = `${THEME_LABELS[settings.themeMode]}${
-    settings.keepScreenOn ? " · 常亮" : ""
+    isDesktop
+      ? settings.alwaysOnTop
+        ? " · 置顶"
+        : ""
+      : settings.keepScreenOn
+        ? " · 常亮"
+        : ""
   }`;
   const missingPermissionCount = reminderStatus?.supported
     ? Number(!reminderStatus.batteryOptimizationIgnored) +
@@ -102,7 +110,7 @@ export function MeView({
   );
 
   return (
-    <div className="flex flex-1 flex-col gap-6 pt-3 pb-4">
+    <div className="mx-auto flex w-full max-w-[640px] flex-1 flex-col gap-6 pt-3 pb-4">
       {error && <SettingsErrorBanner error={error} onReload={onReload} />}
 
       {/* Group 1: Account & Sync */}

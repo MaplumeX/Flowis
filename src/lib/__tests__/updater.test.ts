@@ -62,5 +62,11 @@ describe("src/lib/updater.ts", () => {
     expect(mapUpdateError(new Error("Unable to resolve host"))).toContain(
       "浏览器下载",
     );
+    expect(mapUpdateError(new Error("更新包签名校验失败"))).toContain(
+      "签名校验未通过",
+    );
+    expect(mapUpdateError(new Error("HTTP 404 Not Found"))).toContain(
+      "桌面发布清单",
+    );
   });
 });

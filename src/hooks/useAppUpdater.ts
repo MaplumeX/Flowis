@@ -25,6 +25,7 @@ interface UseAppUpdaterOptions {
   autoCheckEnabled: boolean;
   settingsLoaded: boolean;
   isActiveFocus: boolean;
+  isDesktop?: boolean;
 }
 
 export function useAppUpdater({
@@ -32,6 +33,7 @@ export function useAppUpdater({
   autoCheckEnabled,
   settingsLoaded,
   isActiveFocus,
+  isDesktop = false,
 }: UseAppUpdaterOptions) {
   const [previewState, setPreviewState] = useState<string | null>(() =>
     getPreviewStateOverride(),
@@ -74,10 +76,9 @@ export function useAppUpdater({
     statusRef.current = status;
   }, [status]);
 
-  // Listen to native Kotlin streaming download progress events.
+  // Listen to native Kotlin or desktop Rust streaming download progress events.
   useEffect(() => {
-    const onProgress = (event: Event) => {
-      const detail = (event as CustomEvent<UpdateProgressPayload>).detail;
+    const applyProgress = (detail: UpdateProgressPayload | null | undefined) => {
       if (!detail) return;
       setProgress(detail);
       if (detail.phase === "downloading") {
@@ -88,14 +89,39 @@ export function useAppUpdater({
         setStatus("ready");
       }
     };
+    const onProgress = (event: Event) => {
+      applyProgress((event as CustomEvent<UpdateProgressPayload>).detail);
+    };
     window.addEventListener("flowis:update-progress", onProgress);
+
+    let active = true;
+    let unlistenTauri: (() => void) | null = null;
+    if (isTauriRuntime()) {
+      void import("@tauri-apps/api/event")
+        .then(async ({ listen }) => {
+          const fn = await listen<UpdateProgressPayload>(
+            "flowis:update-progress",
+            (evt) => applyProgress(evt.payload),
+          );
+          if (!active) {
+            fn();
+          } else {
+            unlistenTauri = fn;
+          }
+        })
+        .catch(() => {});
+    }
+
     return () => {
+      active = false;
       window.removeEventListener("flowis:update-progress", onProgress);
+      unlistenTauri?.();
     };
   }, []);
 
-  // Re-check install permission when returning from Android Settings.
+  // Re-check Android install permission when returning from Android Settings.
   useEffect(() => {
+    if (isDesktop) return;
     const syncPermission = () => {
       if (statusRef.current !== "needs-permission") return;
       void bridge
@@ -117,7 +143,7 @@ export function useAppUpdater({
       window.removeEventListener("focus", syncPermission);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [bridge]);
+  }, [bridge, isDesktop]);
 
   const checkForUpdates = useCallback(
     async ({ silent = false }: { silent?: boolean } = {}) => {
@@ -147,18 +173,21 @@ export function useAppUpdater({
         setLastCheckedAt(now);
         writeLastCheckAt(now);
 
+        const hasValidPayload = isDesktop
+          ? Boolean(res.latestVersion)
+          : Boolean(res.latestVersion && res.apkUrl && res.sha256);
+
         if (
+          hasValidPayload &&
           res.latestVersion &&
-          res.apkUrl &&
-          res.sha256 &&
           isNewerVersion(res.latestVersion, appVersionRef.current)
         ) {
           setAvailableUpdate({
             version: res.latestVersion,
             pubDate: res.pubDate,
             notes: res.notes ?? "",
-            apkUrl: res.apkUrl,
-            sha256: res.sha256,
+            apkUrl: res.apkUrl ?? "",
+            sha256: res.sha256 ?? "",
             size: res.size,
             releasePageUrl: res.releasePageUrl || RELEASES_URL,
           });
@@ -179,7 +208,7 @@ export function useAppUpdater({
         }
       }
     },
-    [bridge],
+    [bridge, isDesktop],
   );
 
   // Resolve installed version and kick off throttled silent check once settings load.
@@ -285,6 +314,8 @@ export function useAppUpdater({
       } else if (result.status === "cancelled") {
         setStatus("available");
         setProgress(null);
+      } else if (result.status === "restart_required") {
+        setStatus("ready");
       } else {
         setStatus("ready");
       }
@@ -332,7 +363,7 @@ export function useAppUpdater({
         }
       }
     },
-    [bridge],
+    [bridge, isDesktop],
   );
 
   const dismissBanner = useCallback(() => {

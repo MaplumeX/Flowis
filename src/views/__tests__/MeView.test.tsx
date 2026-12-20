@@ -15,6 +15,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   focusModeEnabled: false,
   focusModeDnd: false,
   autoCheckUpdates: true,
+  closeToTray: true,
+  alwaysOnTop: false,
 };
 
 const SAMPLE_TAGS: Tag[] = [

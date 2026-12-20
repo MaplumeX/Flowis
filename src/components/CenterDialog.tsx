@@ -12,6 +12,7 @@ export interface CenterDialogProps {
   subtitle?: string;
   headerAction?: ReactNode;
   ariaLabel?: string;
+  ariaLabelledBy?: string;
   dismissDisabled?: boolean;
   maxHeightClassName?: string;
   children: ReactNode;
@@ -28,6 +29,7 @@ export function CenterDialog({
   subtitle,
   headerAction,
   ariaLabel,
+  ariaLabelledBy,
   dismissDisabled = false,
   maxHeightClassName = "max-h-[78dvh]",
   children,
@@ -53,7 +55,7 @@ export function CenterDialog({
           role="dialog"
           aria-modal="true"
           aria-label={!title ? ariaLabel : undefined}
-          aria-labelledby={title ? titleId : undefined}
+          aria-labelledby={title ? titleId : ariaLabelledBy}
         >
           <motion.div
             initial={{ opacity: 0 }}

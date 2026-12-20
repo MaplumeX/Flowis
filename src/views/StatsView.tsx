@@ -138,7 +138,7 @@ export function StatsView({
     !loading && !error && stats.hasAnySessions && stats.sessionCount === 0;
 
   return (
-    <div className="flex flex-1 flex-col gap-5 pt-3 pb-10">
+    <div className="mx-auto flex w-full max-w-[960px] flex-1 flex-col gap-5 pt-3 pb-10">
       {error && (
         <div
           role="alert"
@@ -183,7 +183,7 @@ export function StatsView({
               hapticTap(bridge);
               onGoToTimer();
             }}
-            className="mt-6 inline-flex h-[48px] items-center justify-center rounded-full bg-accent px-7 text-sm font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover"
+            className="mt-6 inline-flex h-[48px] items-center justify-center rounded-full bg-accent px-7 text-sm font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover md:h-[40px] md:rounded-[8px] md:px-6"
             style={{ boxShadow: "var(--shadow-sm)" }}
           >
             去专注
@@ -191,13 +191,13 @@ export function StatsView({
         </section>
       ) : !error ? (
         <>
-          {/* Period segmented control + prev/next pagination */}
-          <div className="flex flex-col gap-3">
+          {/* Period segmented control + prev/next pagination (single compact row on desktop) */}
+          <div className="flex flex-col gap-3 md:flex-row-reverse md:items-center md:justify-between">
             <LayoutGroup id="stats-period-tabs">
               <div
                 role="tablist"
                 aria-label="选择统计周期"
-                className="grid grid-cols-3 rounded-full border border-border bg-surface-sunken p-1"
+                className="grid grid-cols-3 rounded-full border border-border bg-surface-sunken p-1 md:w-[162px] md:shrink-0 md:rounded-[8px] md:p-0.5"
               >
                 {PERIOD_OPTIONS.map((opt) => {
                   const active = period === opt.value;
@@ -213,7 +213,7 @@ export function StatsView({
                         setPeriod(opt.value);
                         setOffset(0);
                       }}
-                      className={`relative inline-flex min-h-[40px] items-center justify-center rounded-full text-sm transition-colors duration-150 ${
+                      className={`relative inline-flex min-h-[40px] items-center justify-center rounded-full text-sm transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:text-xs ${
                         active
                           ? "font-semibold text-text"
                           : "font-medium text-text-muted hover:text-text-secondary"
@@ -225,7 +225,7 @@ export function StatsView({
                           layoutId="stats-period-indicator"
                           transition={INDICATOR_SPRING}
                           aria-hidden="true"
-                          className="absolute inset-0 rounded-full bg-surface-raised"
+                          className="absolute inset-0 rounded-full bg-surface-raised md:rounded-[6px]"
                           style={{ boxShadow: "var(--shadow-sm)" }}
                         />
                       )}
@@ -236,7 +236,7 @@ export function StatsView({
               </div>
             </LayoutGroup>
 
-            <div className="flex items-center justify-between gap-2 px-1">
+            <div className="flex items-center justify-between gap-2 px-1 md:justify-start md:px-0">
               <motion.button
                 type="button"
                 whileTap={SNAPPY_TAP}
@@ -245,12 +245,12 @@ export function StatsView({
                   setOffset((prev) => prev - 1);
                 }}
                 aria-label="上一期"
-                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text md:h-8 md:w-8 md:rounded-[8px]"
               >
-                <ChevronLeft className="h-5 w-5" strokeWidth={1.8} />
+                <ChevronLeft className="h-5 w-5 md:h-4 md:w-4" strokeWidth={1.8} />
               </motion.button>
 
-              <p className="tabular-digits text-sm font-semibold text-text">
+              <p className="tabular-digits text-sm font-semibold text-text md:min-w-[132px] md:text-center">
                 {periodSpec.label}
               </p>
 
@@ -263,9 +263,9 @@ export function StatsView({
                   setOffset((prev) => Math.min(0, prev + 1));
                 }}
                 aria-label="下一期"
-                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:cursor-not-allowed disabled:text-disabled-fg disabled:hover:bg-transparent"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:cursor-not-allowed disabled:text-disabled-fg disabled:hover:bg-transparent md:h-8 md:w-8 md:rounded-[8px]"
               >
-                <ChevronRight className="h-5 w-5" strokeWidth={1.8} />
+                <ChevronRight className="h-5 w-5 md:h-4 md:w-4" strokeWidth={1.8} />
               </motion.button>
             </div>
           </div>
@@ -294,7 +294,7 @@ export function StatsView({
                     hapticTap(bridge);
                     setOffset(0);
                   }}
-                  className="mt-4 inline-flex min-h-[40px] items-center rounded-full bg-accent-subtle px-5 text-xs font-semibold text-text transition-colors duration-150 hover:bg-border"
+                  className="mt-4 inline-flex min-h-[40px] items-center rounded-full bg-accent-subtle px-5 text-xs font-semibold text-text transition-colors duration-150 hover:bg-border md:min-h-[34px] md:rounded-[8px] md:px-4"
                 >
                   回到当前周期
                 </motion.button>
@@ -310,21 +310,23 @@ export function StatsView({
                 loading={loading}
               />
 
-              <StatsMatterBreakdown
-                items={stats.tagStats}
-                totalFocusSec={stats.totalFocusSec}
-                loading={loading}
-                onSelectTag={(tagId) => {
-                  hapticTap(bridge);
-                  onSelectMatterHistory(tagId);
-                }}
-              />
+              <div className="grid grid-cols-1 gap-5 min-[960px]:grid-cols-2 min-[960px]:items-start">
+                <StatsMatterBreakdown
+                  items={stats.tagStats}
+                  totalFocusSec={stats.totalFocusSec}
+                  loading={loading}
+                  onSelectTag={(tagId) => {
+                    hapticTap(bridge);
+                    onSelectMatterHistory(tagId);
+                  }}
+                />
 
-              <StatsTimeAndStatus
-                hourlyBuckets={stats.hourlyBuckets}
-                statusBreakdown={stats.statusBreakdown}
-                loading={loading}
-              />
+                <StatsTimeAndStatus
+                  hourlyBuckets={stats.hourlyBuckets}
+                  statusBreakdown={stats.statusBreakdown}
+                  loading={loading}
+                />
+              </div>
 
               {!loading &&
                 onSelectInterruptReasonHistory &&

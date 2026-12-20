@@ -83,7 +83,7 @@ function SortableMatterRow({
           dragControls.start(e);
         }}
         aria-label={`拖动排序 ${tag.name}`}
-        className="inline-flex h-10 w-10 shrink-0 cursor-grab touch-none items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text active:cursor-grabbing"
+        className="inline-flex h-10 w-10 shrink-0 cursor-grab touch-none items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text active:cursor-grabbing md:h-8 md:w-8 md:rounded-[6px]"
       >
         <GripVertical className="h-4 w-4" strokeWidth={1.75} />
       </button>
@@ -256,7 +256,7 @@ export function MattersView({
   if (effectiveLoading) {
     return (
       <div
-        className="flex flex-1 flex-col gap-5 pt-4 pb-8"
+        className="mx-auto flex w-full max-w-[640px] flex-1 flex-col gap-5 pt-4 pb-8"
         aria-busy="true"
         aria-label="加载事项列表"
       >
@@ -286,7 +286,7 @@ export function MattersView({
   const isGlobalEmpty = !effectiveError && activeTags.length === 0 && archivedTags.length === 0;
 
   return (
-    <div className="flex flex-1 flex-col gap-6 pt-4 pb-8">
+    <div className="mx-auto flex w-full max-w-[640px] flex-1 flex-col gap-6 pt-4 pb-8">
       {displayError && (
         <div
           role="alert"
@@ -333,7 +333,7 @@ export function MattersView({
               hapticTap(bridge);
               setFormState({ mode: "create" });
             }}
-            className="mt-6 inline-flex h-[48px] items-center justify-center gap-1.5 rounded-full bg-accent px-6 text-sm font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover"
+            className="mt-6 inline-flex h-[48px] items-center justify-center gap-1.5 rounded-full bg-accent px-6 text-sm font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover md:h-[40px] md:rounded-[8px] md:px-5"
             style={{ boxShadow: "var(--shadow-sm)" }}
           >
             <Plus className="h-4 w-4" strokeWidth={2} />
@@ -356,7 +356,7 @@ export function MattersView({
                   type="button"
                   whileTap={SNAPPY_TAP}
                   onClick={toggleSortMode}
-                  className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors duration-150 ${
+                  className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors duration-150 md:min-h-[32px] md:rounded-[8px] md:px-3 ${
                     isSorting
                       ? "bg-accent text-accent-fg hover:bg-accent-hover"
                       : "border border-border-strong bg-surface-raised text-text-secondary hover:bg-accent-subtle hover:text-text"
@@ -384,7 +384,7 @@ export function MattersView({
                     hapticTap(bridge);
                     setFormState({ mode: "create" });
                   }}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-accent px-4 text-xs font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-accent px-4 text-xs font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover md:min-h-[32px] md:rounded-[8px] md:px-3"
                   style={{ boxShadow: "var(--shadow-sm)" }}
                 >
                   <Plus className="h-3.5 w-3.5" strokeWidth={2} />
@@ -455,7 +455,7 @@ export function MattersView({
                           setFormState({ mode: "edit", tag });
                         }}
                         aria-label={`编辑事项 ${tag.name}`}
-                        className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-40"
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-40 md:h-8 md:w-8 md:rounded-[6px]"
                       >
                         <Pencil className="h-4 w-4" strokeWidth={1.75} />
                       </motion.button>
@@ -466,7 +466,7 @@ export function MattersView({
                         whileTap={SNAPPY_TAP}
                         onClick={() => void handleArchiveToggle(tag, true)}
                         aria-label={`归档事项 ${tag.name}`}
-                        className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-40"
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-40 md:h-8 md:w-8 md:rounded-[6px]"
                       >
                         <Archive className="h-4 w-4" strokeWidth={1.75} />
                       </motion.button>
@@ -480,7 +480,7 @@ export function MattersView({
                           setPendingDelete(tag);
                         }}
                         aria-label={`删除事项 ${tag.name}`}
-                        className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-danger-subtle hover:text-danger-fg disabled:opacity-40"
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-danger-subtle hover:text-danger-fg disabled:opacity-40 md:h-8 md:w-8 md:rounded-[6px]"
                       >
                         <Trash2 className="h-4 w-4" strokeWidth={1.75} />
                       </motion.button>
@@ -541,7 +541,7 @@ export function MattersView({
                             whileTap={SNAPPY_TAP}
                             onClick={() => void handleArchiveToggle(tag, false)}
                             aria-label={`恢复事项 ${tag.name}`}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full px-3 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-40"
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full px-3 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-40 md:min-h-[30px] md:rounded-[6px] md:px-2.5"
                           >
                             <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
                             <span>恢复</span>
@@ -556,7 +556,7 @@ export function MattersView({
                               setPendingDelete(tag);
                             }}
                             aria-label={`删除事项 ${tag.name}`}
-                            className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-danger-subtle hover:text-danger-fg disabled:opacity-40"
+                            className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-danger-subtle hover:text-danger-fg disabled:opacity-40 md:h-8 md:w-8 md:rounded-[6px]"
                           >
                             <Trash2 className="h-4 w-4" strokeWidth={1.75} />
                           </motion.button>

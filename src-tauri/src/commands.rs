@@ -1,20 +1,25 @@
 use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_focus_service::{
-    BackInterceptPayload, BackgroundReminderStatus, CheckUpdatePayload, CuePayload,
-    DownloadUpdatePayload, ExternalUrlPayload, FocusDndPayload, FocusServiceExt,
+    BackInterceptPayload, BackgroundReminderStatus, FocusDndPayload, FocusServiceExt,
     ForegroundTimerPayload, HapticPayload, ImmersiveModePayload, InstallLaunchResult,
     ScreenOnPayload, SystemBarsPayload, UpdateCheckResult,
+};
+#[cfg(mobile)]
+use tauri_plugin_focus_service::{
+    CheckUpdatePayload, CuePayload, DownloadUpdatePayload, ExternalUrlPayload,
 };
 
 use crate::db::Database;
 use crate::models::{
     AccountState, AppSettings, AuthActionResult, AuthDeviceSession, FinishResult, FocusSession,
-    HistoryPayload, HistoryQuery, InterruptReason, LoginAccountInput, RegisterAccountInput,
-    ServerInfo, StatsPayload, StatsQuery, SyncResult, Tag, TimerPhase, TimerSnapshot,
-    UpdateSessionInput,
+    HistoryPayload, HistoryQuery, InterruptReason, LoginAccountInput, PlatformInfo,
+    RegisterAccountInput, ServerInfo, StatsPayload, StatsQuery, SyncResult, Tag, TimerPhase,
+    TimerSnapshot, UpdateSessionInput,
 };
 use crate::sync::SyncManager;
 use crate::timer::{now_epoch_ms, FocusEngine};
+#[cfg(desktop)]
+use crate::{desktop_runtime, updater_desktop};
 
 fn err_str(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -83,6 +88,9 @@ pub fn get_timer_snapshot<R: Runtime>(
             .set_focus_dnd(FocusDndPayload { enabled: false });
     }
     if snap.cue_just_triggered {
+        #[cfg(desktop)]
+        desktop_runtime::handle_desktop_cue(&app, &db);
+        #[cfg(mobile)]
         if let Ok(settings) = db.get_settings() {
             let _ = app.focus_service().trigger_cue(CuePayload {
                 cue_mode: settings.cue_mode.as_str().to_string(),
@@ -101,6 +109,8 @@ pub fn start_focus<R: Runtime>(
 ) -> Result<TimerSnapshot, String> {
     let snap = FocusEngine::start(&db, planned_min, tag_id, now_epoch_ms()).map_err(err_str)?;
     sync_foreground_service(&app, &db, true);
+    #[cfg(desktop)]
+    desktop_runtime::sync_desktop_state(&app, &db);
     Ok(snap)
 }
 
@@ -112,6 +122,8 @@ pub fn start_count_up<R: Runtime>(
 ) -> Result<TimerSnapshot, String> {
     let snap = FocusEngine::start_count_up(&db, tag_id, now_epoch_ms()).map_err(err_str)?;
     sync_foreground_service(&app, &db, true);
+    #[cfg(desktop)]
+    desktop_runtime::sync_desktop_state(&app, &db);
     Ok(snap)
 }
 
@@ -122,6 +134,8 @@ pub fn pause_focus<R: Runtime>(
 ) -> Result<TimerSnapshot, String> {
     let snap = FocusEngine::pause(&db, now_epoch_ms()).map_err(err_str)?;
     sync_foreground_service(&app, &db, false);
+    #[cfg(desktop)]
+    desktop_runtime::sync_desktop_state(&app, &db);
     Ok(snap)
 }
 
@@ -132,6 +146,8 @@ pub fn resume_focus<R: Runtime>(
 ) -> Result<TimerSnapshot, String> {
     let snap = FocusEngine::resume(&db, now_epoch_ms()).map_err(err_str)?;
     sync_foreground_service(&app, &db, false);
+    #[cfg(desktop)]
+    desktop_runtime::sync_desktop_state(&app, &db);
     Ok(snap)
 }
 
@@ -151,6 +167,8 @@ pub fn finish_focus<R: Runtime>(
     let _ = app
         .focus_service()
         .set_focus_dnd(FocusDndPayload { enabled: false });
+    #[cfg(desktop)]
+    desktop_runtime::sync_desktop_state(&app, &db);
     Ok(res)
 }
 
@@ -162,6 +180,8 @@ pub fn update_active_tag<R: Runtime>(
 ) -> Result<TimerSnapshot, String> {
     let snap = FocusEngine::update_active_tag(&db, tag_id, now_epoch_ms()).map_err(err_str)?;
     sync_foreground_service(&app, &db, false);
+    #[cfg(desktop)]
+    desktop_runtime::sync_desktop_state(&app, &db);
     Ok(snap)
 }
 
@@ -331,7 +351,73 @@ pub fn update_settings<R: Runtime>(
 ) -> Result<AppSettings, String> {
     let saved = db.save_settings(&settings).map_err(err_str)?;
     sync_foreground_service(&app, &db, false);
+    #[cfg(desktop)]
+    desktop_runtime::sync_desktop_state(&app, &db);
     Ok(saved)
+}
+
+#[tauri::command]
+pub fn get_platform_info<R: Runtime>(app: AppHandle<R>) -> PlatformInfo {
+    #[cfg(desktop)]
+    {
+        desktop_runtime::build_platform_info(updater_desktop::is_updater_enabled(&app))
+    }
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        PlatformInfo {
+            platform: "android".to_string(),
+            is_desktop: false,
+            supports_tray: false,
+            supports_always_on_top: false,
+            supports_native_notification: false,
+            supports_android_permissions: true,
+            supports_updater: true,
+        }
+    }
+}
+
+#[tauri::command]
+pub fn set_always_on_top<R: Runtime>(
+    app: AppHandle<R>,
+    db: State<'_, Database>,
+    enabled: bool,
+) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        let mut settings = db.get_settings().map_err(err_str)?;
+        settings.always_on_top = enabled;
+        db.save_settings(&settings).map_err(err_str)?;
+        desktop_runtime::sync_desktop_state(&app, &db);
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (&app, &db, enabled);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hide_to_tray<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        use tauri::Manager;
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.hide();
+        }
+    }
+    #[cfg(mobile)]
+    let _ = app;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn exit_app<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    #[cfg(desktop)]
+    app.exit(0);
+    #[cfg(mobile)]
+    let _ = app;
+    Ok(())
 }
 
 #[tauri::command]
@@ -391,13 +477,21 @@ pub fn open_dnd_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn check_app_update<R: Runtime>(
+pub async fn check_app_update<R: Runtime>(
     app: AppHandle<R>,
     manifest_url: String,
 ) -> Result<UpdateCheckResult, String> {
-    app.focus_service()
-        .check_app_update(CheckUpdatePayload { manifest_url })
-        .map_err(err_str)
+    #[cfg(desktop)]
+    {
+        let _ = manifest_url;
+        updater_desktop::check_update(&app).await
+    }
+    #[cfg(mobile)]
+    {
+        app.focus_service()
+            .check_app_update(CheckUpdatePayload { manifest_url })
+            .map_err(err_str)
+    }
 }
 
 #[tauri::command]
@@ -409,35 +503,58 @@ pub fn can_install_packages<R: Runtime>(app: AppHandle<R>) -> Result<bool, Strin
 }
 
 #[tauri::command]
-pub fn download_and_install_update<R: Runtime>(
+pub async fn download_and_install_update<R: Runtime>(
     app: AppHandle<R>,
     apk_url: String,
     sha256: String,
     size: Option<u64>,
 ) -> Result<InstallLaunchResult, String> {
-    app.focus_service()
-        .download_and_install_update(DownloadUpdatePayload {
-            apk_url,
-            sha256,
-            size,
-        })
-        .map_err(err_str)
+    #[cfg(desktop)]
+    {
+        let _ = (apk_url, sha256, size);
+        updater_desktop::download_and_install(&app).await
+    }
+    #[cfg(mobile)]
+    {
+        app.focus_service()
+            .download_and_install_update(DownloadUpdatePayload {
+                apk_url,
+                sha256,
+                size,
+            })
+            .map_err(err_str)
+    }
 }
 
 #[tauri::command]
 pub fn reopen_cached_installer<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<InstallLaunchResult, String> {
-    app.focus_service()
-        .reopen_cached_installer()
-        .map_err(err_str)
+    #[cfg(desktop)]
+    {
+        updater_desktop::restart_to_apply(&app)
+    }
+    #[cfg(mobile)]
+    {
+        app.focus_service()
+            .reopen_cached_installer()
+            .map_err(err_str)
+    }
 }
 
 #[tauri::command]
 pub fn cancel_update_download<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    app.focus_service()
-        .cancel_update_download()
-        .map_err(err_str)
+    #[cfg(desktop)]
+    {
+        updater_desktop::cancel_download(&app);
+        Ok(())
+    }
+    #[cfg(mobile)]
+    {
+        app.focus_service()
+            .cancel_update_download()
+            .map_err(err_str)
+    }
 }
 
 #[tauri::command]
@@ -449,9 +566,20 @@ pub fn open_unknown_sources_settings<R: Runtime>(app: AppHandle<R>) -> Result<()
 
 #[tauri::command]
 pub fn open_external_url<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
-    app.focus_service()
-        .open_external_url(ExternalUrlPayload { url })
-        .map_err(err_str)
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        let validated = desktop_runtime::validate_external_url(&url)?;
+        app.opener()
+            .open_url(&validated, None::<&str>)
+            .map_err(err_str)
+    }
+    #[cfg(mobile)]
+    {
+        app.focus_service()
+            .open_external_url(ExternalUrlPayload { url })
+            .map_err(err_str)
+    }
 }
 
 #[tauri::command]

@@ -1,7 +1,8 @@
-name: Release Android APK
+name: Release (Android, Desktop & Sync Server)
 
 # Triggers strictly on stable vX.Y.Z tags (no pre-release channel) plus manual dry-run dispatch.
-# See ADR 2026-12-18-android-release-and-ci-testing-pipeline.
+# See ADR 2026-12-18-android-release-and-ci-testing-pipeline and
+# ADR 2026-12-20-desktop-client-runtime-and-release-pipeline.
 on:
   push:
     tags:
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Build and verify signed APK as an Actions artifact without creating a GitHub Release"
+        description: "Build and verify artifacts without creating a GitHub Release"
         required: true
         type: boolean
         default: true
@@ -63,7 +64,9 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "src-tauri -> target"
+          workspaces: |
+            src-tauri -> target
+            server -> target
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -83,12 +86,10 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
 
-  release-android:
-    name: Build & Publish Signed APK (arm64-v8a)
+  build-android:
+    name: Build Signed Android APK (arm64-v8a)
     needs: [verify]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -187,19 +188,19 @@ jobs:
           echo "${BADGING}" | grep -Fq "name='com.flowis.app'"
           echo "${BADGING}" | grep -Fq "versionName='${EXPECTED_VERSION}'"
 
-      - name: Prepare release artifacts and SHA256SUMS
+      - name: Prepare Android release artifacts and latest.json
         env:
           EXPECTED_VERSION: ${{ needs.verify.outputs.version }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
         run: |
           set -euo pipefail
-          mkdir -p release-artifacts
+          mkdir -p android-artifacts
           APK_NAME="Flowis-${RELEASE_TAG}-arm64-v8a.apk"
           cp "src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk" \
-            "release-artifacts/${APK_NAME}"
-          (cd release-artifacts && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
+            "android-artifacts/${APK_NAME}"
+          (cd android-artifacts && sha256sum "${APK_NAME}" > android-SHA256SUMS.txt)
 
-          # Emit latest.json alongside the APK so Android clients avoid GitHub API rate limits.
+          # Emit latest.json unchanged so Android clients continue updating without API rate limits.
           # See ADR 2026-12-19-android-in-app-updater-and-about-view.
           PREV_TAG="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -Fxv "${RELEASE_TAG}" | head -n 1 || true)"
           if [ -n "${PREV_TAG}" ]; then
@@ -210,57 +211,210 @@ jobs:
           node scripts/release-manifest.mjs \
             --version "${EXPECTED_VERSION}" \
             --repo "${GITHUB_REPOSITORY}" \
-            --apk "release-artifacts/${APK_NAME}" \
-            --sums "release-artifacts/SHA256SUMS.txt" \
+            --apk "android-artifacts/${APK_NAME}" \
+            --sums "android-artifacts/android-SHA256SUMS.txt" \
             --notes-file release-notes.txt \
-            --out "release-artifacts/latest.json"
-
-          ls -lh release-artifacts
-          cat release-artifacts/SHA256SUMS.txt
-          cat release-artifacts/latest.json
+            --out "android-artifacts/latest.json"
+          rm -f android-artifacts/android-SHA256SUMS.txt
+          ls -lh android-artifacts
 
       - name: Cleanup temporary keystore
         if: always()
         run: rm -f "${RUNNER_TEMP}/flowis-release.keystore"
 
-      - name: Upload dry-run APK artifact
-        if: github.event_name == 'workflow_dispatch' && inputs.dry_run == true
+      - name: Upload Android artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Flowis-${{ needs.verify.outputs.tag }}-arm64-v8a-dry-run
-          path: release-artifacts/*
+          name: android-release
+          path: android-artifacts/*
           retention-days: 7
           if-no-files-found: error
 
-      - name: Create GitHub Release
-        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false)
+  build-desktop:
+    name: Build Desktop (${{ matrix.platform }})
+    needs: [verify]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x86_64
+            os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - platform: darwin-aarch64
+            os: macos-latest
+            rust_target: aarch64-apple-darwin
+            bundles: dmg,app
+          - platform: darwin-x86_64
+            os: macos-latest
+            rust_target: x86_64-apple-darwin
+            bundles: dmg,app
+          # Ubuntu 22.04 ensures AppImage links against an older glibc for broad distro support.
+          # See ADR 2026-12-20-desktop-client-runtime-and-release-pipeline.
+          - platform: linux-x86_64
+            os: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+            bundles: appimage,deb
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install Tauri Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libgtk-3-dev \
+            libssl-dev \
+            patchelf \
+            pkg-config
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+          key: desktop-release-${{ matrix.platform }}
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare updater signing config overlay
+        id: signing
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+          IS_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
         run: |
           set -euo pipefail
-          APK_NAME="Flowis-${RELEASE_TAG}-arm64-v8a.apk"
-          CHECKSUM="$(cat release-artifacts/SHA256SUMS.txt)"
-          cat > release-notes-header.md <<EOF
-          ## Android 安装包（arm64-v8a）
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] && [ -n "${TAURI_UPDATER_PUBKEY:-}" ]; then
+            OVERLAY_PATH="${RUNNER_TEMP}/tauri-updater-overlay.json"
+            node -e '
+              const fs = require("node:fs");
+              const cfg = {
+                bundle: { createUpdaterArtifacts: true },
+                plugins: {
+                  updater: {
+                    pubkey: process.env.TAURI_UPDATER_PUBKEY.trim(),
+                    endpoints: [
+                      `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/latest/download/desktop-latest.json`
+                    ]
+                  }
+                }
+              };
+              fs.writeFileSync(process.argv[1], JSON.stringify(cfg, null, 2));
+            ' "${OVERLAY_PATH}"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "config_arg=${OVERLAY_PATH}" >> "$GITHUB_OUTPUT"
+          elif [ "${IS_DRY_RUN}" = "true" ]; then
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY or TAURI_UPDATER_PUBKEY missing; building unsigned dry-run desktop installers."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "config_arg=" >> "$GITHUB_OUTPUT"
+          else
+            echo "ERROR: Formal release requires TAURI_SIGNING_PRIVATE_KEY and TAURI_UPDATER_PUBKEY secrets." >&2
+            exit 1
+          fi
 
-          - 适用于 64 位 Android 设备（Android 8.0 / API 26 及以上）
-          - 正式签名版本支持直接覆盖升级，保留本地 SQLite 专注记录
+      - name: Build desktop bundle (${{ matrix.platform }})
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          CONFIG_ARG: ${{ steps.signing.outputs.config_arg }}
+          RUST_TARGET: ${{ matrix.rust_target }}
+          BUNDLES: ${{ matrix.bundles }}
+        run: |
+          set -euo pipefail
+          if [ "${SIGNED}" = "true" ]; then
+            pnpm tauri build --target "${RUST_TARGET}" --bundles "${BUNDLES}" --config "${CONFIG_ARG}" --ci
+          else
+            pnpm tauri build --target "${RUST_TARGET}" --bundles "${BUNDLES}" --ci
+          fi
 
-          ### SHA-256 校验
-          \`\`\`
-          ${CHECKSUM}
-          \`\`\`
-          EOF
+      - name: Collect and normalize platform artifacts
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          RUST_TARGET: ${{ matrix.rust_target }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="src-tauri/target/${RUST_TARGET}/release/bundle"
+          OUT_DIR="desktop-artifacts/${PLATFORM}"
+          mkdir -p "${OUT_DIR}"
 
-          gh release create "${RELEASE_TAG}" \
-            "release-artifacts/${APK_NAME}" \
-            "release-artifacts/SHA256SUMS.txt" \
-            "release-artifacts/latest.json" \
-            --target "${GITHUB_SHA}" \
-            --title "Flowis ${RELEASE_TAG}" \
-            --notes "$(cat release-notes-header.md)" \
-            --generate-notes
+          case "${PLATFORM}" in
+            windows-x86_64)
+              EXE="$(find "${BUNDLE_DIR}/nsis" -maxdepth 1 -name '*-setup.exe' | head -n 1)"
+              test -f "${EXE}"
+              DEST_NAME="Flowis-${RELEASE_TAG}-windows-x86_64-setup.exe"
+              cp "${EXE}" "${OUT_DIR}/${DEST_NAME}"
+              if [ "${SIGNED}" = "true" ]; then
+                test -f "${EXE}.sig"
+                cp "${EXE}.sig" "${OUT_DIR}/${DEST_NAME}.sig"
+                echo "${PLATFORM}=${DEST_NAME}:${DEST_NAME}.sig" > "${OUT_DIR}/updater-entry.txt"
+              fi
+              ;;
+            darwin-aarch64|darwin-x86_64)
+              DMG="$(find "${BUNDLE_DIR}/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)"
+              test -f "${DMG}"
+              cp "${DMG}" "${OUT_DIR}/Flowis-${RELEASE_TAG}-${PLATFORM}.dmg"
+              if [ "${SIGNED}" = "true" ]; then
+                TARBALL="$(find "${BUNDLE_DIR}/macos" -maxdepth 1 -name '*.app.tar.gz' | head -n 1)"
+                test -f "${TARBALL}"
+                test -f "${TARBALL}.sig"
+                DEST_NAME="Flowis-${RELEASE_TAG}-${PLATFORM}.app.tar.gz"
+                cp "${TARBALL}" "${OUT_DIR}/${DEST_NAME}"
+                cp "${TARBALL}.sig" "${OUT_DIR}/${DEST_NAME}.sig"
+                echo "${PLATFORM}=${DEST_NAME}:${DEST_NAME}.sig" > "${OUT_DIR}/updater-entry.txt"
+              fi
+              ;;
+            linux-x86_64)
+              APPIMAGE="$(find "${BUNDLE_DIR}/appimage" -maxdepth 1 -name '*.AppImage' | head -n 1)"
+              DEB="$(find "${BUNDLE_DIR}/deb" -maxdepth 1 -name '*.deb' | head -n 1)"
+              test -f "${APPIMAGE}"
+              test -f "${DEB}"
+              DEST_APPIMAGE="Flowis-${RELEASE_TAG}-linux-x86_64.AppImage"
+              cp "${APPIMAGE}" "${OUT_DIR}/${DEST_APPIMAGE}"
+              cp "${DEB}" "${OUT_DIR}/Flowis-${RELEASE_TAG}-linux-x86_64.deb"
+              if [ "${SIGNED}" = "true" ]; then
+                test -f "${APPIMAGE}.sig"
+                cp "${APPIMAGE}.sig" "${OUT_DIR}/${DEST_APPIMAGE}.sig"
+                echo "${PLATFORM}=${DEST_APPIMAGE}:${DEST_APPIMAGE}.sig" > "${OUT_DIR}/updater-entry.txt"
+              fi
+              ;;
+          esac
+          ls -lh "${OUT_DIR}"
+
+      - name: Upload desktop artifact (${{ matrix.platform }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: desktop-artifacts/${{ matrix.platform }}/*
+          retention-days: 7
+          if-no-files-found: error
 
   release-server-docker:
     name: Build & Publish Sync Server Image (GHCR)
@@ -307,3 +461,132 @@ jobs:
           tags: ${{ steps.image.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  publish-release:
+    name: Publish Unified GitHub Release
+    needs: [verify, build-android, build-desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-release
+          path: staging/android
+
+      - name: Download all desktop artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: staging/desktop
+
+      - name: Assemble release assets, desktop-latest.json, and SHA256SUMS.txt
+        env:
+          EXPECTED_VERSION: ${{ needs.verify.outputs.version }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          IS_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-artifacts
+          cp staging/android/* release-artifacts/
+
+          ENTRY_ARGS=()
+          ENTRY_COUNT=0
+          for dir in staging/desktop/desktop-*; do
+            test -d "${dir}" || continue
+            for file in "${dir}"/*; do
+              name="$(basename "${file}")"
+              if [ "${name}" = "updater-entry.txt" ]; then
+                spec="$(tr -d '\r\n' < "${file}")"
+                platform="${spec%%=*}"
+                rest="${spec#*=}"
+                artifact_name="${rest%%:*}"
+                sig_name="${rest#*:}"
+                ENTRY_ARGS+=(--entry "${platform}=${artifact_name}:release-artifacts/${sig_name}")
+                ENTRY_COUNT=$((ENTRY_COUNT + 1))
+              else
+                cp "${file}" "release-artifacts/${name}"
+              fi
+            done
+          done
+
+          if [ "${IS_DRY_RUN}" != "true" ] && [ "${ENTRY_COUNT}" -ne 4 ]; then
+            echo "ERROR: Expected 4 signed desktop updater entries for formal release, got ${ENTRY_COUNT}." >&2
+            exit 1
+          fi
+
+          if [ "${ENTRY_COUNT}" -gt 0 ]; then
+            PREV_TAG="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -Fxv "${RELEASE_TAG}" | head -n 1 || true)"
+            if [ -n "${PREV_TAG}" ]; then
+              git log --no-merges --pretty=format:"- %s" "${PREV_TAG}..HEAD" | head -n 20 > release-notes.txt || true
+            else
+              git log --no-merges --pretty=format:"- %s" -n 10 > release-notes.txt || true
+            fi
+            node scripts/desktop-updater-manifest.mjs \
+              --version "${EXPECTED_VERSION}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --notes-file release-notes.txt \
+              "${ENTRY_ARGS[@]}" \
+              --out release-artifacts/desktop-latest.json
+          else
+            echo "::warning::No signed desktop updater entries found; skipping desktop-latest.json in dry-run."
+          fi
+
+          (
+            cd release-artifacts
+            sha256sum *.apk *.exe *.dmg *.AppImage *.deb *.app.tar.gz 2>/dev/null > SHA256SUMS.txt || true
+          )
+          ls -lh release-artifacts
+          cat release-artifacts/SHA256SUMS.txt
+
+      - name: Upload combined dry-run artifact
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: Flowis-${{ needs.verify.outputs.tag }}-all-dry-run
+          path: release-artifacts/*
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Create atomic GitHub Release
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          CHECKSUM="$(cat release-artifacts/SHA256SUMS.txt)"
+          cat > release-notes-header.md <<EOF
+          ## 安装包
+
+          ### Android（arm64-v8a）
+          - \`Flowis-${RELEASE_TAG}-arm64-v8a.apk\`：适用于 64 位 Android 设备（Android 8.0 / API 26 及以上），正式签名版本支持直接覆盖升级。
+
+          ### 桌面端（Windows / macOS / Linux）
+          - **Windows（x86_64）**：\`Flowis-${RELEASE_TAG}-windows-x86_64-setup.exe\`（NSIS 安装包，支持签名自动更新）
+          - **macOS（Apple Silicon / Intel）**：\`Flowis-${RELEASE_TAG}-darwin-aarch64.dmg\` / \`Flowis-${RELEASE_TAG}-darwin-x86_64.dmg\`
+            - 未经 Apple 付费公证的开源构建首次打开时若被 Gatekeeper 拦截，请在「访达」中右键应用选择「打开」，或执行：\`xattr -cr /Applications/Flowis.app\`
+          - **Linux（x86_64）**：\`Flowis-${RELEASE_TAG}-linux-x86_64.AppImage\`（支持签名自动更新，基于 Ubuntu 22.04 glibc 构建）与 \`.deb\` 安装包
+
+          ### SHA-256 校验
+          \`\`\`
+          ${CHECKSUM}
+          \`\`\`
+          EOF
+
+          ASSETS=(release-artifacts/*)
+          gh release create "${RELEASE_TAG}" \
+            "${ASSETS[@]}" \
+            --target "${GITHUB_SHA}" \
+            --title "Flowis ${RELEASE_TAG}" \
+            --notes "$(cat release-notes-header.md)" \
+            --generate-notes

@@ -46,8 +46,10 @@ interface TimerViewProps {
   busyAction: boolean;
   focusModeEnabled?: boolean;
   keepScreenOn?: boolean;
+  isDesktop?: boolean;
   immersiveActive?: boolean;
   dndActive?: boolean;
+  trayFinishSignal?: number;
   onChangeDuration: (minutes: number) => void;
   onChangeTimerMode?: (mode: TimerMode) => void | Promise<void>;
   onStart: () => Promise<void>;
@@ -77,8 +79,10 @@ export function TimerView({
   busyAction,
   focusModeEnabled = false,
   keepScreenOn = false,
+  isDesktop = false,
   immersiveActive = false,
   dndActive = false,
+  trayFinishSignal = 0,
   onChangeDuration,
   onChangeTimerMode,
   onStart,
@@ -147,6 +151,16 @@ export function TimerView({
 
   const hasOpenModal = tagPickerOpen || confirmFinishOpen;
   const showControls = !immersiveActive || isPaused || hasOpenModal || controlsVisible;
+  const lastTraySignalRef = useRef(trayFinishSignal);
+
+  useEffect(() => {
+    if (trayFinishSignal > lastTraySignalRef.current) {
+      lastTraySignalRef.current = trayFinishSignal;
+      if (!isIdle) {
+        setConfirmFinishOpen(true);
+      }
+    }
+  }, [trayFinishSignal, isIdle]);
 
   // Auto-hide immersive controls after 3s of inactivity while running; keep visible while
   // paused or displaying a modal so Finish/Resume and dialogs never shift unexpectedly.
@@ -246,7 +260,9 @@ export function TimerView({
 
   return (
     <div
-      className="relative flex flex-1 flex-col justify-between pt-2 pb-3"
+      className={`relative mx-auto flex w-full flex-1 flex-col justify-between pt-2 pb-3 ${
+        immersiveActive ? "max-w-none" : "max-w-[560px]"
+      }`}
       data-testid="timer-stage"
       data-immersive-controls={
         immersiveActive ? (showControls ? "visible" : "hidden") : undefined
@@ -291,7 +307,7 @@ export function TimerView({
               </span>
             )}
 
-            {onToggleKeepScreenOn && (
+            {!isDesktop && onToggleKeepScreenOn && (
               <motion.button
                 type="button"
                 tabIndex={showControls ? 0 : -1}
@@ -331,7 +347,7 @@ export function TimerView({
             <div
               role="group"
               aria-label="计时模式"
-              className="inline-grid grid-cols-2 gap-1 rounded-full border border-border bg-surface-sunken p-1"
+              className="inline-grid grid-cols-2 gap-1 rounded-full border border-border bg-surface-sunken p-1 md:rounded-[8px] md:p-0.5"
             >
               {TIMER_MODE_OPTIONS.map((opt) => {
                 const active = selectedTimerMode === opt.value;
@@ -347,7 +363,7 @@ export function TimerView({
                       hapticTap();
                       void onChangeTimerMode(opt.value);
                     }}
-                    className={`relative min-h-[36px] rounded-full px-4 text-xs transition-colors duration-150 disabled:opacity-50 ${
+                    className={`relative min-h-[36px] rounded-full px-4 text-xs transition-colors duration-150 disabled:opacity-50 md:min-h-[30px] md:rounded-[6px] md:px-3.5 ${
                       active
                         ? "font-semibold text-text"
                         : "font-medium text-text-secondary hover:text-text"
@@ -359,7 +375,7 @@ export function TimerView({
                         layoutId="timer-mode-thumb"
                         transition={INDICATOR_SPRING}
                         aria-hidden="true"
-                        className="absolute inset-0 rounded-full bg-surface-raised"
+                        className="absolute inset-0 rounded-full bg-surface-raised md:rounded-[6px]"
                         style={{ boxShadow: "var(--shadow-sm)" }}
                       />
                     )}
@@ -411,6 +427,10 @@ export function TimerView({
           editPreviewMin={editPreview?.minutes ?? null}
           editOutOfRange={editPreview?.outOfRange ?? false}
           onStartEdit={handleStartDurationEdit}
+          onWheelAdjust={(deltaMin) => {
+            if (!canEditDuration || showDurationEditor) return;
+            onChangeDuration(selectedDurationMin + deltaMin);
+          }}
         />
 
         {/* Horizontal Precision Dial (glides out cleanly once focus starts or in count-up mode) */}
@@ -489,7 +509,7 @@ export function TimerView({
               hapticTap();
               void onToggleFocusMode();
             }}
-            className={`inline-flex min-h-[40px] items-center gap-2 rounded-full border px-4 text-xs transition-colors duration-150 disabled:opacity-50 ${
+            className={`inline-flex min-h-[40px] items-center gap-2 rounded-full border px-4 text-xs transition-colors duration-150 disabled:opacity-50 md:min-h-[32px] md:rounded-[8px] md:px-3 ${
               focusModeEnabled
                 ? "border-border-strong bg-accent-subtle font-semibold text-text"
                 : "border-border bg-surface-raised font-medium text-text-secondary hover:text-text"
@@ -516,7 +536,7 @@ export function TimerView({
             className="flex w-full items-center justify-center gap-3"
           >
             {loading ? (
-              <div className="h-[52px] w-full max-w-[260px] animate-pulse rounded-full bg-accent-subtle" />
+              <div className="h-[52px] w-full max-w-[260px] animate-pulse rounded-full bg-accent-subtle md:h-[42px] md:max-w-[200px] md:rounded-[8px]" />
             ) : isIdle ? (
               <motion.button
                 type="button"
@@ -527,11 +547,11 @@ export function TimerView({
                   hapticConfirm();
                   void onStart();
                 }}
-                className="inline-flex h-[52px] w-full max-w-[260px] items-center justify-center gap-2 rounded-full bg-accent px-8 text-base font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover disabled:opacity-50"
+                className="inline-flex h-[52px] w-full max-w-[260px] items-center justify-center gap-2 rounded-full bg-accent px-8 text-base font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover disabled:opacity-50 md:h-[42px] md:max-w-[200px] md:rounded-[8px] md:px-6 md:text-sm"
                 style={{ boxShadow: "var(--shadow-sm)" }}
               >
                 <Play
-                  className="h-[18px] w-[18px] fill-current"
+                  className="h-[18px] w-[18px] fill-current md:h-4 md:w-4"
                   strokeWidth={1.75}
                 />
                 <span>开始专注</span>
@@ -543,7 +563,7 @@ export function TimerView({
                   disabled={busyAction}
                   whileTap={SNAPPY_TAP}
                   onClick={handleRequestFinish}
-                  className="inline-flex h-[50px] items-center justify-center gap-1.5 rounded-full border border-border-strong bg-surface-raised px-6 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-50"
+                  className="inline-flex h-[50px] items-center justify-center gap-1.5 rounded-full border border-border-strong bg-surface-raised px-6 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-50 md:h-[42px] md:rounded-[8px] md:px-5"
                 >
                   <Flag className="h-4 w-4" strokeWidth={1.75} />
                   <span>结束</span>
@@ -556,7 +576,7 @@ export function TimerView({
                     hapticConfirm();
                     void onResume();
                   }}
-                  className={`inline-flex h-[50px] min-w-[164px] items-center justify-center gap-2 rounded-full px-7 text-base font-semibold transition-colors duration-150 disabled:opacity-50 ${
+                  className={`inline-flex h-[50px] min-w-[164px] items-center justify-center gap-2 rounded-full px-7 text-base font-semibold transition-colors duration-150 disabled:opacity-50 md:h-[42px] md:min-w-[144px] md:rounded-[8px] md:px-5 md:text-sm ${
                     isOvertime
                       ? "bg-flow-cta text-flow-cta-fg hover:bg-flow-cta-hover"
                       : "bg-accent text-accent-fg hover:bg-accent-hover"
@@ -574,7 +594,7 @@ export function TimerView({
                 disabled={busyAction}
                 whileTap={SNAPPY_TAP}
                 onClick={handleRequestFinish}
-                className="inline-flex h-[50px] min-w-[164px] items-center justify-center gap-2 rounded-full border border-flow-border bg-surface-raised px-7 text-sm font-semibold text-flow-fg transition-colors duration-150 hover:bg-flow-subtle disabled:opacity-50"
+                className="inline-flex h-[50px] min-w-[164px] items-center justify-center gap-2 rounded-full border border-flow-border bg-surface-raised px-7 text-sm font-semibold text-flow-fg transition-colors duration-150 hover:bg-flow-subtle disabled:opacity-50 md:h-[42px] md:min-w-[144px] md:rounded-[8px] md:px-5"
                 style={{ boxShadow: "var(--shadow-sm)" }}
               >
                 <Flag className="h-4 w-4" strokeWidth={1.75} />
@@ -590,7 +610,7 @@ export function TimerView({
                   hapticTap();
                   void onPause();
                 }}
-                className={`inline-flex h-[50px] min-w-[164px] items-center justify-center gap-2 rounded-full border bg-surface-raised px-7 text-sm font-semibold transition-colors duration-150 disabled:opacity-50 ${
+                className={`inline-flex h-[50px] min-w-[164px] items-center justify-center gap-2 rounded-full border bg-surface-raised px-7 text-sm font-semibold transition-colors duration-150 disabled:opacity-50 md:h-[42px] md:min-w-[144px] md:rounded-[8px] md:px-5 ${
                   isOvertime
                     ? "border-flow-border text-flow-fg hover:bg-flow-subtle"
                     : "border-border-strong text-text hover:bg-accent-subtle"
@@ -603,6 +623,14 @@ export function TimerView({
             )}
           </motion.div>
         </AnimatePresence>
+
+        {!loading && isIdle && !immersiveActive && (
+          <p className="hidden text-[11px] font-medium text-text-muted md:block">
+            {isCountUp
+              ? "按 Space 开始专注"
+              : "按 Space 开始专注 · 滚轮微调时长"}
+          </p>
+        )}
       </div>
 
       {/* Pure Matter Selection Dialog (no drawer, no inline creation) */}

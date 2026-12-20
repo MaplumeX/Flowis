@@ -112,7 +112,7 @@ export function FinishConfirmSheet({
           hapticTap();
           onCancel();
         }}
-        className="inline-flex min-h-[48px] items-center justify-center rounded-full border border-border-strong bg-surface-raised px-5 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-50"
+        className="inline-flex min-h-[48px] items-center justify-center rounded-full border border-border-strong bg-surface-raised px-5 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-50 md:min-h-[38px] md:rounded-[8px]"
       >
         继续专注
       </motion.button>
@@ -195,7 +195,7 @@ export function FinishConfirmSheet({
                           prev === reason.id ? null : reason.id
                         );
                       }}
-                      className={`inline-flex min-h-[36px] max-w-full items-center rounded-full px-3 text-xs transition-colors duration-150 disabled:opacity-50 ${
+                      className={`inline-flex min-h-[36px] max-w-full items-center rounded-full px-3 text-xs transition-colors duration-150 disabled:opacity-50 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                         selected
                           ? "bg-accent font-semibold text-accent-fg"
                           : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
@@ -216,7 +216,7 @@ export function FinishConfirmSheet({
                       setInlineError(null);
                       setInlineAddOpen(true);
                     }}
-                    className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-dashed border-border-strong bg-surface-raised px-3 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-50"
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-dashed border-border-strong bg-surface-raised px-3 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-50 md:min-h-[30px] md:rounded-[6px] md:px-2.5"
                   >
                     <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
                     <span>新增原因</span>
@@ -255,7 +255,7 @@ export function FinishConfirmSheet({
                       placeholder={`输入原因（最多 ${MAX_INTERRUPT_REASON_LEN} 字）`}
                       aria-invalid={inlineError ? "true" : "false"}
                       aria-describedby={inlineError ? inlineErrorId : undefined}
-                      className={`h-11 min-w-0 flex-1 rounded-md border bg-surface px-3 text-sm text-text transition-colors duration-150 placeholder:text-text-muted ${
+                      className={`h-11 min-w-0 flex-1 rounded-md border bg-surface px-3 text-sm text-text transition-colors duration-150 placeholder:text-text-muted md:h-9 md:rounded-[8px] ${
                         inlineError
                           ? "border-danger-border"
                           : "border-border-strong focus:border-text"
@@ -267,7 +267,7 @@ export function FinishConfirmSheet({
                       disabled={creatingReason || !newReasonName.trim()}
                       whileTap={SNAPPY_TAP}
                       onClick={() => void handleInlineCreate()}
-                      className="inline-flex h-11 shrink-0 items-center justify-center rounded-full bg-accent px-4 text-xs font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover disabled:opacity-50"
+                      className="inline-flex h-11 shrink-0 items-center justify-center rounded-full bg-accent px-4 text-xs font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover disabled:opacity-50 md:h-9 md:rounded-[8px] md:px-3.5"
                     >
                       {creatingReason ? "添加中…" : "添加"}
                     </motion.button>
@@ -281,7 +281,7 @@ export function FinishConfirmSheet({
                         setNewReasonName("");
                         setInlineError(null);
                       }}
-                      className="inline-flex h-11 shrink-0 items-center justify-center rounded-full px-2.5 text-xs font-medium text-text-secondary transition-colors duration-150 hover:text-text"
+                      className="inline-flex h-11 shrink-0 items-center justify-center rounded-full px-2.5 text-xs font-medium text-text-secondary transition-colors duration-150 hover:text-text md:h-9 md:rounded-[8px]"
                     >
                       取消
                     </motion.button>
@@ -326,7 +326,7 @@ export function FinishConfirmSheet({
                 placeholder="补充说明（选填）"
                 aria-invalid={noteOverLimit ? "true" : "false"}
                 aria-describedby={noteOverLimit ? noteErrorId : undefined}
-                className={`mt-2 h-11 w-full rounded-md border bg-surface px-3.5 text-sm text-text transition-colors duration-150 placeholder:text-text-muted ${
+                className={`mt-2 h-11 w-full rounded-md border bg-surface px-3.5 text-sm text-text transition-colors duration-150 placeholder:text-text-muted md:h-9 md:rounded-[8px] ${
                   noteOverLimit
                     ? "border-danger-border"
                     : "border-border-strong focus:border-text"

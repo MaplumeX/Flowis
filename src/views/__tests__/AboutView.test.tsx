@@ -116,4 +116,21 @@ describe("AboutView", () => {
     fireEvent.click(screen.getByRole("button", { name: "前往 GitHub Releases" }));
     expect(props.onOpenExternalUrl).toHaveBeenCalledWith(RELEASES_URL);
   });
+
+  it("adapts ready restart CTA and unsigned dev unsupported copy on desktop", () => {
+    const readyProps = renderAbout({
+      isDesktop: true,
+      status: "ready",
+      availableUpdate: SAMPLE_UPDATE,
+    });
+    expect(screen.getByText("更新已安装，重启后生效")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "重启并完成更新" }));
+    expect(readyProps.onReopenInstaller).toHaveBeenCalledTimes(1);
+
+    renderAbout({
+      isDesktop: true,
+      status: "unsupported",
+    });
+    expect(screen.getByText(/本地未签名开发构建/)).toBeInTheDocument();
+  });
 });

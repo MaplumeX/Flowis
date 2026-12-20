@@ -1,6 +1,9 @@
-# Flowis 发版与测试手册（Android）
+# Flowis 发版与测试手册（Android & 桌面端）
 
-Flowis 通过 GitHub Actions 自动构建并分发单架构（`arm64-v8a`）正式签名 Android APK（`Flowis-vX.Y.Z-arm64-v8a.apk`）及 `SHA256SUMS.txt` 至 GitHub Releases。
+Flowis 通过 GitHub Actions 原子构建并分发：
+- **Android**：单架构（`arm64-v8a`）正式签名 APK（`Flowis-vX.Y.Z-arm64-v8a.apk`）及 `latest.json`
+- **桌面端**：Windows（`x86_64` NSIS `.exe`）、macOS（`aarch64` / `x86_64` `.dmg` 与 `.app.tar.gz`）、Linux（`x86_64` `.AppImage` 与 `.deb`）及 `desktop-latest.json`（minisign 签名）
+- **汇总校验**：统一 `SHA256SUMS.txt` 至同一 GitHub Release。
 
 ---
 
@@ -23,15 +26,30 @@ keytool -genkeypair -v \
 
 生成后请立即完成**离线多重备份**（如密码管理器附件 + 加密云盘/离线存储），记录好密钥文件、密码与 alias。
 
-### 1.2 配置 GitHub Actions Secrets
+### 1.2 配置 GitHub Actions Secrets（Android + 桌面端 minisign）
 
-使用 `gh` CLI 将密钥写入仓库 Secrets（或前往 GitHub 仓库 `Settings -> Secrets and variables -> Actions` 手动添加）：
+使用 `gh` CLI 将 Android 签名密钥写入仓库 Secrets（或前往 GitHub 仓库 `Settings -> Secrets and variables -> Actions` 手动添加）：
 
 ```bash
 base64 -w 0 "$HOME/.secrets/flowis/flowis-release.keystore" | gh secret set ANDROID_KEYSTORE_BASE64
 gh secret set ANDROID_KEYSTORE_PASSWORD
 gh secret set ANDROID_KEY_ALIAS           # 例如 flowis
 gh secret set ANDROID_KEY_PASSWORD        # PKCS12 密钥库请与 STORE_PASSWORD 保持一致
+```
+
+为桌面端签名热更新（`tauri-plugin-updater`）生成免费 **minisign** 密钥对（切勿提交私钥至仓库，请离线备份）：
+
+```bash
+mkdir -p "$HOME/.secrets/flowis"
+pnpm tauri signer generate -w "$HOME/.secrets/flowis/flowis-updater.key"
+```
+
+将公钥与私钥配置到 GitHub Secrets（正式推送 `vX.Y.Z` tag 时必须齐全；本地 `pnpm desktop:build` 不强依赖）：
+
+```bash
+gh secret set TAURI_SIGNING_PRIVATE_KEY < "$HOME/.secrets/flowis/flowis-updater.key"
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD   # 生成时未设密码可为空字符串
+gh secret set TAURI_UPDATER_PUBKEY                 # 填入生成的 .pub 单行公钥内容
 ```
 
 ### 1.3 可选：配置本机正式签名构建
@@ -67,6 +85,7 @@ pnpm android:build:release
 - **云端 PR / 主干 CI**（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）：
   - 每次 PR / push 至 `main` 必跑 `quality`（`pnpm check`）。
   - 改动触及 `src-tauri/**`、`package.json`、`pnpm-lock.yaml` 或 `.github/workflows/ci.yml` 时，自动额外运行 `android-build-check`，在云端验证 `aarch64` Android Debug APK 编译。
+  - 改动触及 `src-tauri/**`、`src/**`、`index.html`、`vite.config.ts`、`tsconfig.json`、`package.json`、`pnpm-lock.yaml` 或 `.github/workflows/ci.yml` 时，自动额外运行 `desktop-build-check` 矩阵（`windows-latest`、`macos-latest`、`ubuntu-22.04`）验证三端桌面编译。
 
 ---
 
@@ -96,15 +115,15 @@ git commit -m "chore(release): vX.Y.Z"
 git push origin main
 ```
 
-### 3.3 发版前演练与真机验收（推荐）
+### 3.3 发版前演练与多端验收（推荐）
 
-在正式打 tag 前，可在 GitHub Actions 页面手动触发 **Release Android APK**（[.github/workflows/release.yml](../.github/workflows/release.yml)），保持默认 `dry_run = true`：
-1. 云端会完整跑通质量门禁、正式 keystore 签名、`apksigner` 反 debug 证书校验及 `aapt2` 版本号校验。
-2. 从该次运行的 Actions Artifacts 下载 `Flowis-vX.Y.Z-arm64-v8a-dry-run`，传输到 Android 真机跑完下方 **第 4 节验收清单**。
+在正式打 tag 前，可在 GitHub Actions 页面手动触发 **Release (Android, Desktop & Sync Server)**（[.github/workflows/release.yml](../.github/workflows/release.yml)），保持默认 `dry_run = true`：
+1. 云端会并行跑通质量门禁、Android 正式签名 APK（含 `apksigner` 反 debug 校验与 `latest.json`）及 4 个桌面目标（`windows-x86_64`、`darwin-aarch64`、`darwin-x86_64`、`linux-x86_64`，基于 Ubuntu 22.04）。若尚未配置 minisign Secrets，`dry_run` 会以无签名模式打包并打印警告，不会阻塞编译演练。
+2. 从该次运行的 Actions Artifacts 下载 `Flowis-vX.Y.Z-all-dry-run`，分别在 Android 与桌面真机跑完下方 **第 4 节验收清单**。
 
 ### 3.4 推送正式 Tag 自动发布
 
-确认真机验收无误后推送正式版本 tag：
+确认验收无误后推送正式版本 tag：
 
 ```bash
 git tag -a vX.Y.Z -m "vX.Y.Z"
@@ -113,13 +132,14 @@ git push origin vX.Y.Z
 
 GitHub Actions 将自动：
 1. 校验 tag 与 4 处版本号一致并复跑 `pnpm check`。
-2. 以 `REQUIRE_RELEASE_SIGNING=true` 构建正式签名 `arm64-v8a` APK。
-3. 验证签名非 debug 证书且 `versionName` 与 tag 匹配。
-4. 创建正式 GitHub Release，上传 `Flowis-vX.Y.Z-arm64-v8a.apk`、`SHA256SUMS.txt`、`latest.json`（供 Android 客户端检查更新与校验哈希）并生成 Release Notes。
+2. 并行构建 Android 签名 APK（生成 `latest.json`）与 4 个签名桌面端安装包/更新包（注入 `plugins.updater.pubkey` 与 `createUpdaterArtifacts: true`）。
+3. 由 `publish-release` 统一汇总 `desktop-latest.json`、保留 Android `latest.json`、合并 `SHA256SUMS.txt`，并原子创建单一 GitHub Release（含未付费公证 macOS 首次打开的 Gatekeeper 指引）。
 
 ---
 
-## 4. Android 真机发版验收清单
+## 4. 真机发版验收清单
+
+### 4.1 Android 真机验收
 
 每次发版前在 Android 真机按以下清单逐项确认：
 
@@ -138,6 +158,15 @@ GitHub Actions 将自动：
   - 自动检查在专注/缓冲/心流超时态零打扰，仅在空闲态显示设置圆点与可关闭轻提示；
   - 首次更新引导授予「允许安装未知应用」；下载进度实时更新、可取消；覆盖安装后本地 SQLite 记录完整保留；
   - 断网或校验不匹配时给出错误提示、自动清理损坏包，并可通过浏览器下载兜底。
+
+### 4.2 桌面端（Windows / macOS / Linux）验收
+
+- [ ] **单实例与窗口行为**：双击二次启动聚焦已有主窗口；默认 `960×680` 居中原生标题栏，浅/深主题同步标题栏外观；窗口置顶按钮与设置开关同步生效。
+- [ ] **系统托盘与关闭保护**：托盘 tooltip（及 macOS 菜单栏）实时显示倒计时/`+MM:SS`/暂停状态；托盘「开始/暂停/继续/结束」正确联动主界面（提前结束/`< 60s` 拉起窗口弹确认）；Windows/Linux 默认点 `×` 隐藏到托盘，关闭该开关后进行中点 `×` 弹确认框；macOS 点红叉隐藏、`Cmd+Q` 退出。
+- [ ] **到点提醒与沉浸全屏**：最小化到托盘后倒计时归零，准时收到原生系统通知 + 轻音（`仅通知` 无声、`静音` 静默，无重复响铃）；进入沉浸全屏隐藏 Rail 与系统栏，按 `Esc` 退出。
+- [ ] **键盘可达性与快捷键**：鼠标点击无焦点外框，键盘 `Tab` 显示清晰 `2px` 焦点环；`Space` 在空闲/专注/暂停/超时生效（缓冲期与输入框/弹窗内不误触）；`Ctrl/Cmd+1–4` 切换 4 个根标签。
+- [ ] **响应式布局**：`>= 960px` 统计页下半双列；`768–959px` 保留左 Rail 单列；拉窄 `< 768px` 无缝切回底部导航栏。
+- [ ] **桌面签名自动更新与跨端同步**：核查 `desktop-latest.json` 含 4 个平台签名条目，旧版升级提示与重启应用流程正常；连接自建 `flowis-server` 后确认 `cue_mode` 映射及 `close_to_tray`/`always_on_top` 本机隔离不污染 Android。
 
 ---
 

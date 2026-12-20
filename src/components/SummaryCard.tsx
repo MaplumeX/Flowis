@@ -33,7 +33,7 @@ export function SummaryCard({ summary, loading }: SummaryCardProps) {
 
   return (
     <section aria-label="今日与本周专注统计" className="surface-card overflow-hidden">
-      <div className="grid grid-cols-2 divide-x divide-border p-5">
+      <div className="grid grid-cols-2 divide-x divide-border p-5 md:px-5 md:py-3.5">
         {/* Today */}
         <div className="pr-4">
           <p className="text-xs font-medium text-text-muted">今日专注</p>

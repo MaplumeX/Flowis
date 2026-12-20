@@ -78,7 +78,7 @@ function SortableReasonRow({
           dragControls.start(e);
         }}
         aria-label={`拖动排序 ${reason.name}`}
-        className="inline-flex h-10 w-10 shrink-0 cursor-grab touch-none items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text active:cursor-grabbing"
+        className="inline-flex h-10 w-10 shrink-0 cursor-grab touch-none items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text active:cursor-grabbing md:h-8 md:w-8 md:rounded-[6px]"
       >
         <GripVertical className="h-4 w-4" strokeWidth={1.75} />
       </button>
@@ -334,7 +334,7 @@ export function InterruptReasonsView({
               hapticTap(bridge);
               setFormState({ mode: "create" });
             }}
-            className="mt-6 inline-flex h-[48px] items-center justify-center gap-1.5 rounded-full bg-accent px-6 text-sm font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover"
+            className="mt-6 inline-flex h-[48px] items-center justify-center gap-1.5 rounded-full bg-accent px-6 text-sm font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover md:h-[40px] md:rounded-[8px] md:px-5"
             style={{ boxShadow: "var(--shadow-sm)" }}
           >
             <Plus className="h-4 w-4" strokeWidth={2} />
@@ -358,7 +358,7 @@ export function InterruptReasonsView({
                     type="button"
                     whileTap={SNAPPY_TAP}
                     onClick={toggleSortMode}
-                    className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors duration-150 ${
+                    className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors duration-150 md:min-h-[32px] md:rounded-[8px] md:px-3 ${
                       isSorting
                         ? "bg-accent text-accent-fg hover:bg-accent-hover"
                         : "border border-border-strong bg-surface-raised text-text-secondary hover:bg-accent-subtle hover:text-text"
@@ -387,7 +387,7 @@ export function InterruptReasonsView({
                       hapticTap(bridge);
                       setFormState({ mode: "create" });
                     }}
-                    className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors duration-150 ${
+                    className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors duration-150 md:min-h-[32px] md:rounded-[8px] md:px-3 ${
                       isAtCap
                         ? "cursor-not-allowed bg-disabled-bg text-disabled-fg"
                         : "bg-accent text-accent-fg hover:bg-accent-hover"
@@ -465,7 +465,7 @@ export function InterruptReasonsView({
                           setFormState({ mode: "edit", reason });
                         }}
                         aria-label={`编辑早退原因 ${reason.name}`}
-                        className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-40"
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-40 md:h-8 md:w-8 md:rounded-[6px]"
                       >
                         <Pencil className="h-4 w-4" strokeWidth={1.75} />
                       </motion.button>
@@ -476,7 +476,7 @@ export function InterruptReasonsView({
                         whileTap={SNAPPY_TAP}
                         onClick={() => void handleArchiveToggle(reason, true)}
                         aria-label={`归档早退原因 ${reason.name}`}
-                        className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-40"
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-40 md:h-8 md:w-8 md:rounded-[6px]"
                       >
                         <Archive className="h-4 w-4" strokeWidth={1.75} />
                       </motion.button>
@@ -490,7 +490,7 @@ export function InterruptReasonsView({
                           setPendingDelete(reason);
                         }}
                         aria-label={`删除早退原因 ${reason.name}`}
-                        className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-danger-subtle hover:text-danger-fg disabled:opacity-40"
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-danger-subtle hover:text-danger-fg disabled:opacity-40 md:h-8 md:w-8 md:rounded-[6px]"
                       >
                         <Trash2 className="h-4 w-4" strokeWidth={1.75} />
                       </motion.button>
@@ -547,7 +547,7 @@ export function InterruptReasonsView({
                               void handleArchiveToggle(reason, false)
                             }
                             aria-label={`恢复早退原因 ${reason.name}`}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full px-3 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-40"
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full px-3 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-40 md:min-h-[30px] md:rounded-[6px] md:px-2.5"
                           >
                             <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
                             <span>恢复</span>
@@ -562,7 +562,7 @@ export function InterruptReasonsView({
                               setPendingDelete(reason);
                             }}
                             aria-label={`删除早退原因 ${reason.name}`}
-                            className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-danger-subtle hover:text-danger-fg disabled:opacity-40"
+                            className="inline-flex h-10 w-10 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-danger-subtle hover:text-danger-fg disabled:opacity-40 md:h-8 md:w-8 md:rounded-[6px]"
                           >
                             <Trash2 className="h-4 w-4" strokeWidth={1.75} />
                           </motion.button>
