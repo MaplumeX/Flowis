@@ -1,1 +1,0 @@
-{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":["argon2","base64","jsonwebtoken","rand","rusqlite","serde","serde_json","sha2","subtle","thiserror","tower_http","uuid"]}
