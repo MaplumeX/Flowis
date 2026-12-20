@@ -457,4 +457,36 @@ describe("createMockBridge state machine parity", () => {
     expect(confirmed.status).toBe("ok");
     expect(confirmed.accountState?.username).toBe("bob");
   });
+
+  it("persists device-local desktop settings and exposes platformInfo", async () => {
+    const bridge = createMockBridge({
+      platformInfo: {
+        platform: "linux",
+        isDesktop: true,
+        supportsTray: true,
+        supportsAlwaysOnTop: true,
+        supportsNativeNotification: true,
+        supportsAndroidPermissions: false,
+        supportsUpdater: false,
+      },
+    });
+
+    expect((await bridge.getPlatformInfo()).isDesktop).toBe(true);
+    const initial = await bridge.getSettings();
+    expect(initial.closeToTray).toBe(true);
+    expect(initial.alwaysOnTop).toBe(false);
+
+    await bridge.setAlwaysOnTop(true);
+    expect((await bridge.getSettings()).alwaysOnTop).toBe(true);
+
+    const saved = await bridge.updateSettings({
+      ...initial,
+      closeToTray: false,
+      alwaysOnTop: true,
+    });
+    expect(saved.closeToTray).toBe(false);
+    expect(saved.alwaysOnTop).toBe(true);
+    await expect(bridge.hideToTray()).resolves.toBeUndefined();
+    await expect(bridge.exitApp()).resolves.toBeUndefined();
+  });
 });

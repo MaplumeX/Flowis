@@ -158,6 +158,12 @@ pub struct AppSettings {
     pub focus_mode_dnd: bool,
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
+    // Device-local desktop preferences; excluded from SYNCED_SETTING_KEYS so they never
+    // sync to Android clients. See ADR 2026-12-20-desktop-client-runtime-and-release-pipeline.
+    #[serde(default = "default_true")]
+    pub close_to_tray: bool,
+    #[serde(default)]
+    pub always_on_top: bool,
 }
 
 impl Default for AppSettings {
@@ -173,8 +179,22 @@ impl Default for AppSettings {
             focus_mode_enabled: false,
             focus_mode_dnd: false,
             auto_check_updates: true,
+            close_to_tray: true,
+            always_on_top: false,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformInfo {
+    pub platform: String,
+    pub is_desktop: bool,
+    pub supports_tray: bool,
+    pub supports_always_on_top: bool,
+    pub supports_native_notification: bool,
+    pub supports_android_permissions: bool,
+    pub supports_updater: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

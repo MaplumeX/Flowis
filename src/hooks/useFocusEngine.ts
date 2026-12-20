@@ -14,12 +14,23 @@ import {
   type AppSettings,
   type FinishResult,
   type FocusSession,
+  type PlatformInfo,
   type Tag,
   type TagColorKey,
   type ThemeMode,
   type TimerMode,
   type TimerSnapshot,
 } from "../types/focus";
+
+const DEFAULT_PLATFORM_INFO: PlatformInfo = {
+  platform: "web",
+  isDesktop: false,
+  supportsTray: false,
+  supportsAlwaysOnTop: false,
+  supportsNativeNotification: false,
+  supportsAndroidPermissions: false,
+  supportsUpdater: false,
+};
 
 const DEFAULT_SETTINGS: AppSettings = {
   themeMode: "system",
@@ -32,7 +43,14 @@ const DEFAULT_SETTINGS: AppSettings = {
   focusModeEnabled: false,
   focusModeDnd: false,
   autoCheckUpdates: true,
+  closeToTray: true,
+  alwaysOnTop: false,
 };
+
+export interface UseFocusEngineOptions {
+  onTrayRequestFinish?: () => void;
+  onCloseWhileFocusing?: () => void;
+}
 
 const THEME_COLORS: Record<"light" | "dark", string> = {
   light: "#f4f5f6",
@@ -82,12 +100,23 @@ function applyThemeToDocument(mode: ThemeMode): "light" | "dark" {
   return resolved;
 }
 
-export function useFocusEngine(customBridge?: FocusBridge) {
+export function useFocusEngine(
+  customBridge?: FocusBridge,
+  options?: UseFocusEngineOptions
+) {
   const bridgeRef = useRef<FocusBridge>(customBridge ?? getFocusBridge());
   const previewState = customBridge ? null : getPreviewStateOverride();
+  const onTrayRequestFinishRef = useRef(options?.onTrayRequestFinish);
+  onTrayRequestFinishRef.current = options?.onTrayRequestFinish;
+  const onCloseWhileFocusingRef = useRef(options?.onCloseWhileFocusing);
+  onCloseWhileFocusingRef.current = options?.onCloseWhileFocusing;
+  const lastCuePlayedAtRef = useRef(0);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [platformInfo, setPlatformInfo] = useState<PlatformInfo>(
+    DEFAULT_PLATFORM_INFO
+  );
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
   const [dndGranted, setDndGranted] = useState<boolean>(false);
@@ -142,13 +171,20 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     setLoading(true);
     setError(null);
     try {
-      const [loadedSettings, loadedTags, loadedSnap, reminderStatus] =
-        await Promise.all([
-          bridgeRef.current.getSettings(),
-          bridgeRef.current.listTags(),
-          bridgeRef.current.getTimerSnapshot(),
-          bridgeRef.current.getBackgroundReminderStatus().catch(() => null),
-        ]);
+      const [
+        loadedSettings,
+        loadedTags,
+        loadedSnap,
+        reminderStatus,
+        loadedPlatform,
+      ] = await Promise.all([
+        bridgeRef.current.getSettings(),
+        bridgeRef.current.listTags(),
+        bridgeRef.current.getTimerSnapshot(),
+        bridgeRef.current.getBackgroundReminderStatus().catch(() => null),
+        bridgeRef.current.getPlatformInfo().catch(() => DEFAULT_PLATFORM_INFO),
+      ]);
+      setPlatformInfo(loadedPlatform);
       setSettings(loadedSettings);
       settingsRef.current = loadedSettings;
       setDndGranted(Boolean(reminderStatus?.supported && reminderStatus?.dndGranted));
@@ -226,6 +262,51 @@ export function useFocusEngine(customBridge?: FocusBridge) {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [previewState]);
+
+  // Listen to Rust desktop runtime events (audio chime, tray updates, close guard).
+  // See ADR 2026-12-20-desktop-client-runtime-and-release-pipeline.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    const unlisteners: Array<() => void> = [];
+
+    void import("@tauri-apps/api/event")
+      .then(async ({ listen }) => {
+        const list = await Promise.all([
+          listen("flowis:cue-triggered", () => {
+            const now = Date.now();
+            if (now - lastCuePlayedAtRef.current < 1500) return;
+            lastCuePlayedAtRef.current = now;
+            playGentleCue("sound_vibrate");
+          }),
+          listen("flowis:timer-updated", () => {
+            void refreshLocalData();
+          }),
+          listen("flowis:settings-updated", () => {
+            void refreshLocalData();
+          }),
+          listen("flowis:tray-request-finish", () => {
+            onTrayRequestFinishRef.current?.();
+          }),
+          listen("flowis:close-while-focusing", () => {
+            onCloseWhileFocusingRef.current?.();
+          }),
+        ]);
+        if (!active) {
+          list.forEach((fn) => fn());
+        } else {
+          unlisteners.push(...list);
+        }
+      })
+      .catch(() => {
+        // Ignore outside full Tauri event runtime.
+      });
+
+    return () => {
+      active = false;
+      unlisteners.forEach((fn) => fn());
+    };
+  }, [refreshLocalData]);
 
   useEffect(() => {
     const syncTheme = (mode: ThemeMode) => {
@@ -470,6 +551,24 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     await saveSettings(next);
   }, [saveSettings]);
 
+  const toggleAlwaysOnTop = useCallback(async () => {
+    const nextVal = !settingsRef.current.alwaysOnTop;
+    const next: AppSettings = {
+      ...settingsRef.current,
+      alwaysOnTop: nextVal,
+    };
+    await saveSettings(next);
+    await bridgeRef.current.setAlwaysOnTop(nextVal).catch(() => {});
+  }, [saveSettings]);
+
+  const hideToTray = useCallback(async () => {
+    await bridgeRef.current.hideToTray().catch(() => {});
+  }, []);
+
+  const exitApp = useCallback(async () => {
+    await bridgeRef.current.exitApp().catch(() => {});
+  }, []);
+
   const enterImmersive = useCallback(() => {
     setImmersiveActive(true);
   }, []);
@@ -490,6 +589,7 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     bridge: bridgeRef.current,
     loading,
     error,
+    platformInfo,
     settings,
     dndGranted,
     dndActive,
@@ -519,6 +619,9 @@ export function useFocusEngine(customBridge?: FocusBridge) {
     saveSettings,
     toggleFocusMode,
     toggleKeepScreenOn,
+    toggleAlwaysOnTop,
+    hideToTray,
+    exitApp,
     enterImmersive,
     exitImmersive,
     dismissPostFinish,

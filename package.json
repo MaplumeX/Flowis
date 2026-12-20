@@ -16,6 +16,8 @@
     "check": "pnpm version:check && pnpm typecheck && pnpm test && pnpm build && pnpm check:rust",
     "android:build:debug": "tauri android build --debug --apk --target aarch64",
     "android:build:release": "tauri android build --apk --target aarch64",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build",
     "tauri": "tauri"
   },
   "dependencies": {

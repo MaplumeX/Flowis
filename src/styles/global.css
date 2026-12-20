@@ -96,15 +96,27 @@ input {
 }
 
 /*
- * Suppressing browser focus outlines globally prevents Android WebView and desktop
- * pointer/touch interactions from displaying extraneous focus boxes; form inputs use
- * border emphasis instead. Re-enabling desktop Tab rings requires a superseding ADR.
- * See ADR 2026-12-19-suppress-focus-outlines.
+ * Suppress pointer/touch focus boxes while restoring pure keyboard :focus-visible rings
+ * for desktop navigation. Form inputs keep border-only focus emphasis and Recharts stays
+ * non-tabbable.
+ * See ADR 2026-12-20-responsive-desktop-shell-and-keyboard-focus.
  */
-*:focus,
-*:focus-visible,
+*:focus:not(:focus-visible) {
+  outline: none;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
 .recharts-wrapper:focus,
-.recharts-wrapper *:focus {
+.recharts-wrapper *:focus,
+.recharts-wrapper:focus-visible,
+.recharts-wrapper *:focus-visible {
   outline: none;
 }
 
@@ -121,6 +133,40 @@ input {
   margin-inline: auto;
   overflow: hidden;
   background-color: var(--surface);
+}
+
+.app-stage-shell {
+  position: relative;
+  flex: 1 1 0%;
+  min-width: 0;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/*
+ * Responsive desktop shell (>= 768px) pairs the fixed 212px recessed DesktopSidebar with a
+ * fluid right stage shell while preserving the 480px mobile column below 768px.
+ * See ADR 2026-12-20-responsive-desktop-shell-and-keyboard-focus.
+ */
+@media (min-width: 768px) {
+  .app-viewport {
+    max-width: 100%;
+    display: flex;
+    flex-direction: row;
+  }
+
+  .app-viewport[data-immersive="true"] {
+    max-width: 100%;
+  }
+
+  .app-viewport .app-screen-body {
+    padding-inline: 32px;
+  }
+
+  .app-viewport .app-screen-body-tab {
+    padding-bottom: 24px;
+  }
 }
 
 /*
@@ -146,6 +192,17 @@ input {
 
 .immersive-digits-wide {
   font-size: clamp(50px, 14vw, 76px);
+}
+
+.timer-digits-main {
+  font-size: clamp(56px, 16vw, 72px);
+}
+
+@media (min-width: 768px) {
+  .timer-digits-main {
+    font-size: clamp(76px, 9.5vw, 108px);
+    letter-spacing: -0.03em;
+  }
 }
 
 @media (orientation: landscape) {

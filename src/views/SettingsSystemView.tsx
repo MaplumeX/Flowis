@@ -20,7 +20,7 @@ export function SettingsSystemView({ bridge }: SettingsSystemViewProps) {
 
   if (!reminderStatus.supported) {
     return (
-      <div className="flex flex-1 flex-col gap-6 pt-4 pb-8">
+      <div className="mx-auto flex w-full max-w-[640px] flex-1 flex-col gap-6 pt-4 pb-8">
         <div className="surface-card flex items-start gap-3 p-4">
           <span
             aria-hidden="true"
@@ -42,7 +42,7 @@ export function SettingsSystemView({ bridge }: SettingsSystemViewProps) {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-6 pt-4 pb-8">
+    <div className="mx-auto flex w-full max-w-[640px] flex-1 flex-col gap-6 pt-4 pb-8">
       <section aria-label="熄屏与后台提醒保障">
         <h2 className="mb-2 px-1 text-xs font-semibold tracking-wide text-text-muted">
           熄屏与后台提醒保障

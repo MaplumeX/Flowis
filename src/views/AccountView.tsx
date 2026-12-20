@@ -293,7 +293,7 @@ export function AccountView({
           : "已同步";
 
     return (
-      <div className="flex flex-1 flex-col gap-6 pt-4 pb-8">
+      <div className="mx-auto flex w-full max-w-[640px] flex-1 flex-col gap-6 pt-4 pb-8">
         {noticeMessage && (
           <div
             role="status"
@@ -397,7 +397,7 @@ export function AccountView({
                     hapticTap(bridge);
                     void onSyncNow();
                   }}
-                  className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 text-xs font-semibold text-accent-fg transition-opacity duration-150 hover:opacity-90 disabled:opacity-50"
+                  className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 text-xs font-semibold text-accent-fg transition-opacity duration-150 hover:opacity-90 disabled:opacity-50 md:min-h-[34px] md:rounded-[8px] md:px-3.5"
                 >
                   <RefreshCw
                     className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
@@ -421,7 +421,7 @@ export function AccountView({
                     hapticTap(bridge);
                     void onSyncNow();
                   }}
-                  className="shrink-0 rounded-full bg-surface-raised px-3.5 py-1.5 text-xs font-semibold text-danger-fg transition-opacity duration-150 hover:opacity-90"
+                  className="shrink-0 rounded-full bg-surface-raised px-3.5 py-1.5 text-xs font-semibold text-danger-fg transition-opacity duration-150 hover:opacity-90 md:rounded-[8px]"
                 >
                   重试
                 </button>
@@ -575,7 +575,7 @@ export function AccountView({
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-6 pt-4 pb-8">
+    <div className="mx-auto flex w-full max-w-[640px] flex-1 flex-col gap-6 pt-4 pb-8">
       {accountState.sessionExpired && (
         <div
           role="alert"
@@ -633,7 +633,7 @@ export function AccountView({
                   setProbeError(null);
                   setFormError(null);
                 }}
-                className="h-11 min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-3 text-sm text-text placeholder:text-text-muted transition-colors duration-150 focus:border-text"
+                className="h-11 min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-3 text-sm text-text placeholder:text-text-muted transition-colors duration-150 focus:border-text md:h-9 md:rounded-[8px]"
                 style={{ boxShadow: "var(--shadow-inset)" }}
               />
               <motion.button
@@ -641,7 +641,7 @@ export function AccountView({
                 disabled={probing || !serverUrl.trim()}
                 whileTap={SNAPPY_TAP}
                 onClick={() => void handleProbe()}
-                className="inline-flex h-11 shrink-0 items-center justify-center rounded-full bg-surface-sunken px-4 text-xs font-semibold text-text transition-colors duration-150 hover:bg-border disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-11 shrink-0 items-center justify-center rounded-full bg-surface-sunken px-4 text-xs font-semibold text-text transition-colors duration-150 hover:bg-border disabled:cursor-not-allowed disabled:opacity-50 md:h-9 md:rounded-[8px] md:px-3.5"
               >
                 {probing ? "检测中…" : "检测"}
               </motion.button>
@@ -714,7 +714,7 @@ export function AccountView({
       <section aria-label="登录或注册">
         <div className="surface-card p-4">
           <LayoutGroup id={`account-mode-${modeGroupId}`}>
-            <div className="grid grid-cols-2 gap-1 rounded-md bg-surface-sunken p-1">
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-surface-sunken p-1 md:rounded-[8px] md:p-0.5">
               {(
                 [
                   { value: "login", label: "登录" },
@@ -735,7 +735,7 @@ export function AccountView({
                       setAuthMode(opt.value);
                       setFormError(null);
                     }}
-                    className={`relative min-h-[42px] rounded-md px-2 text-xs transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${
+                    className={`relative min-h-[42px] rounded-md px-2 text-xs transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 md:min-h-[34px] md:rounded-[6px] ${
                       active
                         ? "font-semibold text-text"
                         : "font-medium text-text-secondary hover:text-text"
@@ -748,7 +748,7 @@ export function AccountView({
                         layoutDependency={authMode}
                         transition={INDICATOR_SPRING}
                         aria-hidden="true"
-                        className="absolute inset-0 rounded-md bg-surface-raised"
+                        className="absolute inset-0 rounded-md bg-surface-raised md:rounded-[6px]"
                         style={{ boxShadow: "var(--shadow-sm)" }}
                       />
                     )}
@@ -895,7 +895,7 @@ export function AccountView({
               type="submit"
               disabled={submitting}
               whileTap={SNAPPY_TAP}
-              className="mt-1 inline-flex min-h-[46px] w-full items-center justify-center rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg transition-opacity duration-150 hover:opacity-90 disabled:opacity-50"
+              className="mt-1 inline-flex min-h-[46px] w-full items-center justify-center rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg transition-opacity duration-150 hover:opacity-90 disabled:opacity-50 md:min-h-[38px] md:rounded-[8px]"
             >
               {submitting
                 ? authMode === "register"

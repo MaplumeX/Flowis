@@ -27,6 +27,7 @@ import {
 interface SettingsFocusViewProps {
   bridge: FocusBridge;
   settings: AppSettings;
+  isDesktop?: boolean;
   loading?: boolean;
   error?: string | null;
   onSave: (next: AppSettings) => Promise<void>;
@@ -39,9 +40,18 @@ const CUE_OPTIONS: { value: CueMode; label: string }[] = [
   { value: "silent", label: "静音" },
 ];
 
+// Keep synced cue_mode wire values identical across Android, desktop, and sync server.
+// See ADR 2026-12-20-desktop-client-runtime-and-release-pipeline.
+const DESKTOP_CUE_OPTIONS: { value: CueMode; label: string }[] = [
+  { value: "sound_vibrate", label: "声音 + 通知" },
+  { value: "vibrate", label: "仅通知" },
+  { value: "silent", label: "静音" },
+];
+
 export function SettingsFocusView({
   bridge,
   settings,
+  isDesktop = false,
   loading = false,
   error = null,
   onSave,
@@ -217,7 +227,7 @@ export function SettingsFocusView({
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-6 pt-4 pb-8">
+    <div className="mx-auto flex w-full max-w-[640px] flex-1 flex-col gap-6 pt-4 pb-8">
       {error && <SettingsErrorBanner error={error} onReload={onReload} />}
 
       {/* Card 1: Timer Rules */}
@@ -240,7 +250,7 @@ export function SettingsFocusView({
                 </p>
               </div>
               <div
-                className={`flex h-11 w-[104px] shrink-0 items-center rounded-md border bg-surface px-3 transition-colors duration-150 ${
+                className={`flex h-11 w-[104px] shrink-0 items-center rounded-md border bg-surface px-3 transition-colors duration-150 md:h-9 md:rounded-[8px] ${
                   graceError
                     ? "border-danger-border"
                     : "border-border-strong focus-within:border-text"
@@ -309,7 +319,7 @@ export function SettingsFocusView({
                   whileTap={SNAPPY_TAP}
                   disabled={saving}
                   onClick={handleResetQuickDurations}
-                  className="inline-flex min-h-[36px] shrink-0 items-center rounded-full px-3 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-sunken hover:text-text disabled:opacity-50"
+                  className="inline-flex min-h-[36px] shrink-0 items-center rounded-full px-3 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-sunken hover:text-text disabled:opacity-50 md:min-h-[30px] md:rounded-[6px]"
                 >
                   恢复默认
                 </motion.button>
@@ -325,8 +335,8 @@ export function SettingsFocusView({
                 <span
                   key={minutes}
                   role="listitem"
-                  className={`inline-flex min-h-[36px] items-center gap-1 rounded-full bg-surface-sunken pl-3.5 text-xs font-semibold text-text ${
-                    isQuickAtMin ? "pr-3.5" : "pr-1"
+                  className={`inline-flex min-h-[36px] items-center gap-1 rounded-full bg-surface-sunken pl-3.5 text-xs font-semibold text-text md:min-h-[30px] md:rounded-[6px] md:pl-2.5 ${
+                    isQuickAtMin ? "pr-3.5 md:pr-2.5" : "pr-1"
                   }`}
                 >
                   <span className="tabular-digits">{minutes}m</span>
@@ -336,7 +346,7 @@ export function SettingsFocusView({
                       disabled={saving}
                       aria-label={`移除 ${minutes} 分钟`}
                       onClick={() => handleRemoveQuickDuration(minutes)}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-border hover:text-text disabled:opacity-50"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-border hover:text-text disabled:opacity-50 md:h-5 md:w-5 md:rounded-[4px]"
                     >
                       <X className="h-3.5 w-3.5" strokeWidth={2} />
                     </button>
@@ -347,7 +357,7 @@ export function SettingsFocusView({
 
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <div
-                className={`flex h-11 w-[124px] shrink-0 items-center rounded-md border bg-surface px-3 transition-colors duration-150 ${
+                className={`flex h-11 w-[124px] shrink-0 items-center rounded-md border bg-surface px-3 transition-colors duration-150 md:h-9 md:rounded-[8px] ${
                   quickError
                     ? "border-danger-border"
                     : "border-border-strong focus-within:border-text"
@@ -391,8 +401,8 @@ export function SettingsFocusView({
                 onClick={handleAddQuickDuration}
                 className={
                   saving || isQuickFull || !quickDraft.trim()
-                    ? "inline-flex h-11 shrink-0 cursor-not-allowed items-center gap-1 rounded-full bg-surface-sunken px-4 text-xs font-semibold text-text-muted"
-                    : "inline-flex h-11 shrink-0 items-center gap-1 rounded-full bg-accent px-4 text-xs font-semibold text-accent-fg transition-opacity duration-150 hover:opacity-90"
+                    ? "inline-flex h-11 shrink-0 cursor-not-allowed items-center gap-1 rounded-full bg-surface-sunken px-4 text-xs font-semibold text-text-muted md:h-9 md:rounded-[8px] md:px-3.5"
+                    : "inline-flex h-11 shrink-0 items-center gap-1 rounded-full bg-accent px-4 text-xs font-semibold text-accent-fg transition-opacity duration-150 hover:opacity-90 md:h-9 md:rounded-[8px] md:px-3.5"
                 }
               >
                 <Plus className="h-3.5 w-3.5" strokeWidth={2} />
@@ -434,7 +444,7 @@ export function SettingsFocusView({
               </legend>
               <SegmentedControl
                 groupId="cue"
-                options={CUE_OPTIONS}
+                options={isDesktop ? DESKTOP_CUE_OPTIONS : CUE_OPTIONS}
                 value={settings.cueMode}
                 disabled={saving}
                 columnsClass="grid-cols-3"
@@ -460,51 +470,53 @@ export function SettingsFocusView({
             />
           </div>
 
-          <div className="flex items-center justify-between gap-4 p-4">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-text">联动系统免打扰</p>
-              <p className="mt-0.5 text-xs text-text-muted">
-                {reminderStatus?.supported
-                  ? reminderStatus.dndGranted
-                    ? settings.focusModeEnabled
-                      ? "专注模式期间自动启用系统优先免打扰，结束后精准还原原状态。"
-                      : "开启上方「专注模式」后生效，结束专注时自动还原原免打扰状态。"
-                    : "授予免打扰访问权限后，专注模式可自动屏蔽外界通知横幅并保留闹钟与紧急来电。"
-                  : "系统免打扰仅在 Android 端可用，当前设备将使用纯沉浸全屏。"}
-              </p>
-            </div>
-            {reminderStatus?.supported ? (
-              reminderStatus.dndGranted ? (
-                <SettingSwitch
-                  checked={settings.focusModeDnd}
-                  label="联动系统免打扰"
-                  disabled={saving}
-                  onToggle={() =>
-                    void updateField("focusModeDnd", !settings.focusModeDnd)
-                  }
-                />
+          {!isDesktop && (
+            <div className="flex items-center justify-between gap-4 p-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-text">联动系统免打扰</p>
+                <p className="mt-0.5 text-xs text-text-muted">
+                  {reminderStatus?.supported
+                    ? reminderStatus.dndGranted
+                      ? settings.focusModeEnabled
+                        ? "专注模式期间自动启用系统优先免打扰，结束后精准还原原状态。"
+                        : "开启上方「专注模式」后生效，结束专注时自动还原原免打扰状态。"
+                      : "授予免打扰访问权限后，专注模式可自动屏蔽外界通知横幅并保留闹钟与紧急来电。"
+                    : "系统免打扰仅在 Android 端可用，当前设备将使用纯沉浸全屏。"}
+                </p>
+              </div>
+              {reminderStatus?.supported ? (
+                reminderStatus.dndGranted ? (
+                  <SettingSwitch
+                    checked={settings.focusModeDnd}
+                    label="联动系统免打扰"
+                    disabled={saving}
+                    onToggle={() =>
+                      void updateField("focusModeDnd", !settings.focusModeDnd)
+                    }
+                  />
+                ) : (
+                  <motion.button
+                    type="button"
+                    whileTap={SNAPPY_TAP}
+                    onClick={() => {
+                      hapticTap(bridge);
+                      void bridge
+                        .openDndSettings()
+                        .then(() => refreshReminderStatus());
+                    }}
+                    className="inline-flex min-h-[36px] shrink-0 items-center gap-0.5 rounded-full bg-accent px-3.5 text-xs font-medium text-accent-fg transition-opacity duration-150 hover:opacity-90"
+                  >
+                    去授权
+                    <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </motion.button>
+                )
               ) : (
-                <motion.button
-                  type="button"
-                  whileTap={SNAPPY_TAP}
-                  onClick={() => {
-                    hapticTap(bridge);
-                    void bridge
-                      .openDndSettings()
-                      .then(() => refreshReminderStatus());
-                  }}
-                  className="inline-flex min-h-[36px] shrink-0 items-center gap-0.5 rounded-full bg-accent px-3.5 text-xs font-medium text-accent-fg transition-opacity duration-150 hover:opacity-90"
-                >
-                  去授权
-                  <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </motion.button>
-              )
-            ) : (
-              <span className="shrink-0 text-xs font-medium text-text-muted">
-                仅 Android
-              </span>
-            )}
-          </div>
+                <span className="shrink-0 text-xs font-medium text-text-muted">
+                  仅 Android
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </section>
     </div>

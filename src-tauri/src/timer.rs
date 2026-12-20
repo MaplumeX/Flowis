@@ -449,6 +449,8 @@ mod tests {
                 focus_mode_enabled: true,
                 focus_mode_dnd: true,
                 auto_check_updates: false,
+                close_to_tray: false,
+                always_on_top: true,
             })
             .unwrap();
         assert_eq!(db.get_settings().unwrap(), saved);

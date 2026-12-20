@@ -29,6 +29,7 @@ interface AboutViewProps {
   bridge: FocusBridge;
   appVersion: string;
   autoCheckUpdates: boolean;
+  isDesktop?: boolean;
   status: UpdaterStatus;
   availableUpdate: AvailableUpdateInfo | null;
   progress: UpdateProgressPayload | null;
@@ -52,6 +53,7 @@ export function AboutView({
   bridge,
   appVersion,
   autoCheckUpdates,
+  isDesktop = false,
   status,
   availableUpdate,
   progress,
@@ -92,7 +94,7 @@ export function AboutView({
       case "verifying":
         return "正在校验安装包完整性…";
       case "ready":
-        return "安装包已就绪";
+        return isDesktop ? "更新已安装，重启后生效" : "安装包已就绪";
       case "error":
         return "更新暂不可用";
       case "unsupported":
@@ -103,22 +105,29 @@ export function AboutView({
   })();
 
   return (
-    <div className="flex flex-1 flex-col gap-6 pt-4 pb-8">
-      {/* Brand summary card */}
-      <section aria-label="应用信息" className="surface-card flex flex-col items-center px-5 py-7 text-center">
-        <img
-          src="/favicon.svg"
-          alt="Flowis 图标"
-          className="h-16 w-16 rounded-2xl border border-border"
-          style={{ boxShadow: "var(--shadow-sm)" }}
-        />
-        <h2 className="mt-4 text-xl font-semibold tracking-tight text-text">
-          Flowis
-        </h2>
-        <p className="mt-1 text-sm text-text-secondary">
-          极简专注计时与心流延续工具
-        </p>
-        <span className="tabular-digits mt-3 inline-flex items-center rounded-full bg-surface-sunken px-3 py-1 text-xs font-medium text-text-secondary">
+    <div className="mx-auto flex w-full max-w-[640px] flex-1 flex-col gap-6 pt-4 pb-8">
+      {/* Brand summary card (compact horizontal header on desktop) */}
+      <section
+        aria-label="应用信息"
+        className="surface-card flex flex-col items-center px-5 py-7 text-center md:flex-row md:justify-between md:py-4 md:text-left"
+      >
+        <div className="flex flex-col items-center md:flex-row md:gap-3.5">
+          <img
+            src="/favicon.svg"
+            alt="Flowis 图标"
+            className="h-16 w-16 rounded-2xl border border-border md:h-11 md:w-11 md:rounded-[8px]"
+            style={{ boxShadow: "var(--shadow-sm)" }}
+          />
+          <div>
+            <h2 className="mt-4 text-xl font-semibold tracking-tight text-text md:mt-0 md:text-base">
+              Flowis
+            </h2>
+            <p className="mt-1 text-sm text-text-secondary md:mt-0.5 md:text-xs">
+              极简专注计时与心流延续工具
+            </p>
+          </div>
+        </div>
+        <span className="tabular-digits mt-3 inline-flex items-center rounded-full bg-surface-sunken px-3 py-1 text-xs font-medium text-text-secondary md:mt-0 md:rounded-[6px] md:px-2.5">
           版本 v{appVersion}
         </span>
       </section>
@@ -187,7 +196,7 @@ export function AboutView({
                       hapticTap(bridge);
                       void onCheckUpdates();
                     }}
-                    className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 text-xs font-semibold text-accent-fg transition-opacity duration-150 hover:opacity-90 disabled:opacity-50"
+                    className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 text-xs font-semibold text-accent-fg transition-opacity duration-150 hover:opacity-90 disabled:opacity-50 md:min-h-[34px] md:rounded-[8px] md:px-3.5"
                   >
                     <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
                     <span>{status === "checking" ? "检查中" : "检查更新"}</span>
@@ -225,7 +234,7 @@ export function AboutView({
                       hapticTap(bridge);
                       void onDownloadAndInstall();
                     }}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg transition-opacity duration-150 hover:opacity-90"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg transition-opacity duration-150 hover:opacity-90 md:min-h-[38px] md:rounded-[8px]"
                   >
                     <Download className="h-4 w-4" strokeWidth={2} />
                     <span>下载并安装</span>
@@ -236,7 +245,7 @@ export function AboutView({
                       hapticTap(bridge);
                       void onOpenExternalUrl(releaseUrl);
                     }}
-                    className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-full text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-sunken hover:text-text"
+                    className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-full text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-sunken hover:text-text md:min-h-[32px] md:rounded-[8px]"
                   >
                     <span>在浏览器打开下载页</span>
                     <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -259,7 +268,7 @@ export function AboutView({
                       hapticTap(bridge);
                       void onOpenPermissionSettings();
                     }}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg transition-opacity duration-150 hover:opacity-90"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg transition-opacity duration-150 hover:opacity-90 md:min-h-[38px] md:rounded-[8px]"
                   >
                     <span>去授权安装权限</span>
                     <ChevronRight className="h-4 w-4" strokeWidth={2} />
@@ -270,7 +279,7 @@ export function AboutView({
                       hapticTap(bridge);
                       void onOpenExternalUrl(releaseUrl);
                     }}
-                    className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-full text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-sunken hover:text-text"
+                    className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-full text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-sunken hover:text-text md:min-h-[32px] md:rounded-[8px]"
                   >
                     <span>在浏览器打开下载页</span>
                     <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -306,7 +315,9 @@ export function AboutView({
                 <div className="flex items-center justify-between gap-2 text-xs text-text-secondary">
                   <span className="tabular-digits">
                     {status === "verifying"
-                      ? "SHA-256 校验中…"
+                      ? isDesktop
+                        ? "更新包签名校验中…"
+                        : "SHA-256 校验中…"
                       : progress && progress.totalBytes > 0
                         ? `${formatByteSize(progress.downloadedBytes)} / ${formatByteSize(progress.totalBytes)} · ${progressPercent}%`
                         : `${formatByteSize(progress?.downloadedBytes ?? 0)}`}
@@ -318,7 +329,7 @@ export function AboutView({
                         hapticTap(bridge);
                         void onCancelDownload();
                       }}
-                      className="rounded-full px-2.5 py-1 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-sunken hover:text-text"
+                      className="rounded-full px-2.5 py-1 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-sunken hover:text-text md:rounded-[6px]"
                     >
                       取消下载
                     </button>
@@ -327,7 +338,7 @@ export function AboutView({
               </div>
             )}
 
-            {/* Ready to install / reopen installer */}
+            {/* Ready to install / reopen installer or restart */}
             {status === "ready" && (
               <div className="mt-4 flex flex-col gap-2">
                 <motion.button
@@ -339,8 +350,12 @@ export function AboutView({
                   }}
                   className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg transition-opacity duration-150 hover:opacity-90"
                 >
-                  <Download className="h-4 w-4" strokeWidth={2} />
-                  <span>重新打开安装器</span>
+                  {isDesktop ? (
+                    <RefreshCw className="h-4 w-4" strokeWidth={2} />
+                  ) : (
+                    <Download className="h-4 w-4" strokeWidth={2} />
+                  )}
+                  <span>{isDesktop ? "重启并完成更新" : "重新打开安装器"}</span>
                 </motion.button>
               </div>
             )}
@@ -366,7 +381,7 @@ export function AboutView({
                         void onCheckUpdates();
                       }
                     }}
-                    className="inline-flex min-h-[34px] items-center rounded-full bg-surface-raised px-3.5 text-xs font-semibold text-danger-fg transition-opacity duration-150 hover:opacity-90"
+                    className="inline-flex min-h-[34px] items-center rounded-full bg-surface-raised px-3.5 text-xs font-semibold text-danger-fg transition-opacity duration-150 hover:opacity-90 md:min-h-[32px] md:rounded-[8px]"
                   >
                     重试
                   </motion.button>
@@ -376,7 +391,7 @@ export function AboutView({
                       hapticTap(bridge);
                       void onOpenExternalUrl(releaseUrl);
                     }}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-full px-3 text-xs font-medium text-danger-fg transition-colors duration-150 hover:bg-surface-raised/60"
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-full px-3 text-xs font-medium text-danger-fg transition-colors duration-150 hover:bg-surface-raised/60 md:min-h-[32px] md:rounded-[8px]"
                   >
                     <span>浏览器打开 Releases</span>
                     <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -389,7 +404,9 @@ export function AboutView({
             {status === "unsupported" && (
               <div className="mt-3 flex flex-col gap-2">
                 <p className="text-xs leading-relaxed text-text-muted">
-                  应用内下载覆盖安装目前仅支持 Android 客户端，当前环境可前往 GitHub Releases 查看最新发布。
+                  {isDesktop
+                    ? "当前为本地未签名开发构建，暂不支持应用内热更新；正式发布版本支持签名自动更新，或可前往 GitHub Releases 手动下载。"
+                    : "应用内下载覆盖安装目前仅支持 Android 客户端，当前环境可前往 GitHub Releases 查看最新发布。"}
                 </p>
                 <button
                   type="button"
@@ -397,7 +414,7 @@ export function AboutView({
                     hapticTap(bridge);
                     void onOpenExternalUrl(RELEASES_URL);
                   }}
-                  className="inline-flex min-h-[36px] w-fit items-center gap-1 rounded-full bg-surface-sunken px-3.5 text-xs font-medium text-text-secondary transition-colors duration-150 hover:text-text"
+                  className="inline-flex min-h-[36px] w-fit items-center gap-1 rounded-full bg-surface-sunken px-3.5 text-xs font-medium text-text-secondary transition-colors duration-150 hover:text-text md:min-h-[32px] md:rounded-[8px]"
                 >
                   <span>前往 GitHub Releases</span>
                   <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />

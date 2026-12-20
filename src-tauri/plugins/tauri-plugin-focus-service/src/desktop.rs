@@ -1,5 +1,5 @@
 use serde::de::DeserializeOwned;
-use tauri::{plugin::PluginApi, AppHandle, Runtime};
+use tauri::{plugin::PluginApi, AppHandle, Manager, Runtime, Theme};
 
 use crate::{
     BackInterceptPayload, BackgroundReminderStatus, CheckUpdatePayload, CuePayload,
@@ -64,7 +64,15 @@ impl<R: Runtime> FocusService<R> {
         Ok(())
     }
 
-    pub fn set_system_bars_theme(&self, _payload: SystemBarsPayload) -> Result<()> {
+    pub fn set_system_bars_theme(&self, payload: SystemBarsPayload) -> Result<()> {
+        if let Some(window) = self.0.get_webview_window("main") {
+            let theme = if payload.is_dark {
+                Theme::Dark
+            } else {
+                Theme::Light
+            };
+            let _ = window.set_theme(Some(theme));
+        }
         Ok(())
     }
 
@@ -72,7 +80,10 @@ impl<R: Runtime> FocusService<R> {
         Ok(())
     }
 
-    pub fn set_immersive_mode(&self, _payload: ImmersiveModePayload) -> Result<()> {
+    pub fn set_immersive_mode(&self, payload: ImmersiveModePayload) -> Result<()> {
+        if let Some(window) = self.0.get_webview_window("main") {
+            let _ = window.set_fullscreen(payload.enabled);
+        }
         Ok(())
     }
 

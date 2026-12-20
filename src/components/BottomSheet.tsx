@@ -10,6 +10,8 @@ import {
   type PanInfo,
 } from "motion/react";
 import { useAndroidBack } from "../hooks/useAndroidBack";
+import { useIsWideViewport } from "../hooks/useIsWideViewport";
+import { CenterDialog } from "./CenterDialog";
 import { hapticTap } from "../lib/haptics";
 import {
   SHEET_EXIT_TRANSITION,
@@ -254,16 +256,35 @@ export function BottomSheet({
   children,
   footer,
 }: BottomSheetProps) {
-  useAndroidBack(open && !dismissDisabled, onClose);
+  const isWide = useIsWideViewport();
+  // On desktop (>= 768px), delegate to CenterDialog so confirmations never slide up like
+  // mobile drawers; keep back-stack and scroll locking owned solely by the active branch.
+  useAndroidBack(!isWide && open && !dismissDisabled, onClose);
 
   useEffect(() => {
-    if (!open || typeof document === "undefined") return;
+    if (isWide || !open || typeof document === "undefined") return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [open]);
+  }, [isWide, open]);
+
+  if (isWide) {
+    return (
+      <CenterDialog
+        open={open}
+        onClose={onClose}
+        title={title}
+        subtitle={subtitle}
+        ariaLabel={ariaLabel}
+        dismissDisabled={dismissDisabled}
+        footer={footer}
+      >
+        {children}
+      </CenterDialog>
+    );
+  }
 
   const content = (
     <AnimatePresence>

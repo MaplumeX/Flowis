@@ -188,4 +188,60 @@ describe("App navigation shell", () => {
       );
     });
   });
+
+  it("mounts DesktopSidebar with direct workspaces and split DesktopSettingsView on wide viewports", async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = (query: string) =>
+      ({
+        matches: query.includes("min-width: 768px"),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList;
+
+    try {
+      window.location.hash = "#settings/display";
+      render(<App />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId("desktop-sidebar")).toBeInTheDocument();
+      });
+
+      expect(screen.getAllByRole("navigation", { name: "主导航" })).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "我的" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "返回" })).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("tablist", { name: "设置分类" })
+      ).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "外观与窗口" })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      );
+
+      // Direct Matters workspace without pushed back arrow
+      fireEvent.click(screen.getByRole("button", { name: /事项/ }));
+      await waitFor(() => {
+        expect(
+          screen.getByRole("heading", { name: "事项管理" })
+        ).toBeInTheDocument();
+      });
+      expect(screen.queryByRole("button", { name: "返回" })).not.toBeInTheDocument();
+      expect(window.location.hash).toBe("#matters");
+
+      // Ctrl+, opens split settings directly
+      fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+      await waitFor(() => {
+        expect(
+          screen.getByRole("tablist", { name: "设置分类" })
+        ).toBeInTheDocument();
+      });
+      expect(window.location.hash).toBe("#settings/focus");
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
 });

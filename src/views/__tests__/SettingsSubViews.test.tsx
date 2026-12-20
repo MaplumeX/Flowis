@@ -17,6 +17,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   focusModeEnabled: false,
   focusModeDnd: false,
   autoCheckUpdates: true,
+  closeToTray: true,
+  alwaysOnTop: false,
 };
 
 describe("SettingsDisplayView", () => {
@@ -348,5 +350,93 @@ describe("SettingsSystemView", () => {
         screen.getByText("当前设备无需额外配置 Android 后台权限")
       ).toBeInTheDocument();
     });
+  });
+});
+
+describe("Desktop platform adaptations", () => {
+  it("maps cue labels to notification copy and hides Android DND on desktop", async () => {
+    const bridge = createMockBridge();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <SettingsFocusView
+        bridge={bridge}
+        settings={DEFAULT_SETTINGS}
+        isDesktop
+        onSave={onSave}
+      />
+    );
+
+    expect(screen.getByRole("button", { name: "声音 + 通知" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "仅通知" })).toBeInTheDocument();
+    expect(screen.queryByText("联动系统免打扰")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "仅通知" }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ cueMode: "vibrate" })
+      );
+    });
+  });
+
+  it("replaces keepScreenOn with alwaysOnTop and closeToTray toggles on Windows/Linux and shows macOS note", async () => {
+    const bridge = createMockBridge();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+
+    const { rerender } = render(
+      <SettingsDisplayView
+        bridge={bridge}
+        settings={DEFAULT_SETTINGS}
+        platformInfo={{
+          platform: "linux",
+          isDesktop: true,
+          supportsTray: true,
+          supportsAlwaysOnTop: true,
+          supportsNativeNotification: true,
+          supportsAndroidPermissions: false,
+          supportsUpdater: false,
+        }}
+        onSave={onSave}
+      />
+    );
+
+    expect(screen.queryByText("专注时保持屏幕常亮")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("switch", { name: "窗口置顶" }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ alwaysOnTop: true })
+      );
+    });
+    const traySwitch = screen.getByRole("switch", { name: "关闭窗口时最小化到托盘" });
+    await waitFor(() => {
+      expect(traySwitch).not.toBeDisabled();
+    });
+    fireEvent.click(traySwitch);
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ closeToTray: false })
+      );
+    });
+
+    rerender(
+      <SettingsDisplayView
+        bridge={bridge}
+        settings={DEFAULT_SETTINGS}
+        platformInfo={{
+          platform: "macos",
+          isDesktop: true,
+          supportsTray: true,
+          supportsAlwaysOnTop: true,
+          supportsNativeNotification: true,
+          supportsAndroidPermissions: false,
+          supportsUpdater: false,
+        }}
+        onSave={onSave}
+      />
+    );
+    expect(
+      screen.queryByRole("switch", { name: "关闭窗口时最小化到托盘" })
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(/Cmd\+Q/)).toBeInTheDocument();
   });
 });

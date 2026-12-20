@@ -16,6 +16,7 @@ import {
   type HistoryPayload,
   type HistoryQuery,
   type HourlyBucket,
+  type PlatformInfo,
   type SessionStatus,
   type StatsPayload,
   type StatsQuery,
@@ -67,6 +68,10 @@ export interface FocusBridge {
   deleteSession(sessionId: string): Promise<void>;
   getSettings(): Promise<AppSettings>;
   updateSettings(settings: AppSettings): Promise<AppSettings>;
+  getPlatformInfo(): Promise<PlatformInfo>;
+  setAlwaysOnTop(enabled: boolean): Promise<void>;
+  hideToTray(): Promise<void>;
+  exitApp(): Promise<void>;
   getBackgroundReminderStatus(): Promise<BackgroundReminderStatus>;
   requestIgnoreBatteryOptimization(): Promise<void>;
   openNotificationSettings(): Promise<void>;
@@ -157,6 +162,10 @@ function createTauriBridge(): FocusBridge {
     deleteSession: (sessionId) => invoke("delete_session", { sessionId }),
     getSettings: () => invoke("get_settings"),
     updateSettings: (settings) => invoke("update_settings", { settings }),
+    getPlatformInfo: () => invoke("get_platform_info"),
+    setAlwaysOnTop: (enabled) => invoke("set_always_on_top", { enabled }),
+    hideToTray: () => invoke("hide_to_tray"),
+    exitApp: () => invoke("exit_app"),
     getBackgroundReminderStatus: () => invoke("get_background_reminder_status"),
     requestIgnoreBatteryOptimization: () =>
       invoke("request_ignore_battery_optimization"),
@@ -253,6 +262,7 @@ export function createMockBridge(options?: {
   immersive?: boolean;
   richHistory?: boolean;
   now?: () => number;
+  platformInfo?: PlatformInfo;
   backgroundReminderStatus?: BackgroundReminderStatus;
   updateCheckResult?: UpdateCheckResult;
   installPermissionGranted?: boolean;
@@ -260,6 +270,15 @@ export function createMockBridge(options?: {
 }): FocusBridge {
   const nowFn = options?.now ?? (() => Date.now());
   const baseNow = nowFn();
+  const mockPlatformInfo: PlatformInfo = options?.platformInfo ?? {
+    platform: "web",
+    isDesktop: false,
+    supportsTray: false,
+    supportsAlwaysOnTop: false,
+    supportsNativeNotification: false,
+    supportsAndroidPermissions: false,
+    supportsUpdater: false,
+  };
   const reminderStatus: BackgroundReminderStatus =
     options?.backgroundReminderStatus ?? {
       supported: false,
@@ -331,6 +350,8 @@ export function createMockBridge(options?: {
     focusModeEnabled: Boolean(options?.immersive),
     focusModeDnd: false,
     autoCheckUpdates: true,
+    closeToTray: true,
+    alwaysOnTop: false,
   };
 
   let tags: Tag[] = options?.empty
@@ -1248,12 +1269,22 @@ export function createMockBridge(options?: {
         lastTimerMode: next.lastTimerMode === "count_up" ? "count_up" : "countdown",
         graceSec: normalizedGrace,
         quickDurationsMin: normalizedQuickDurations,
+        closeToTray: next.closeToTray !== false,
+        alwaysOnTop: Boolean(next.alwaysOnTop),
       };
       return {
         ...settings,
         quickDurationsMin: [...settings.quickDurationsMin],
       };
     },
+    async getPlatformInfo() {
+      return { ...mockPlatformInfo };
+    },
+    async setAlwaysOnTop(enabled) {
+      settings = { ...settings, alwaysOnTop: Boolean(enabled) };
+    },
+    async hideToTray() {},
+    async exitApp() {},
     async getBackgroundReminderStatus() {
       return { ...reminderStatus };
     },
@@ -1556,6 +1587,18 @@ export function getFocusBridge(): FocusBridge {
         empty: override === "empty",
         immersive: override === "immersive",
         richHistory: override !== "empty",
+        platformInfo:
+          override === "desktop" || override === "desktop-macos"
+            ? {
+                platform: override === "desktop-macos" ? "macos" : "linux",
+                isDesktop: true,
+                supportsTray: true,
+                supportsAlwaysOnTop: true,
+                supportsNativeNotification: true,
+                supportsAndroidPermissions: false,
+                supportsUpdater: false,
+              }
+            : undefined,
         backgroundReminderStatus:
           override === "android"
             ? {

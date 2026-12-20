@@ -1,9 +1,13 @@
 pub mod commands;
 pub mod credentials;
 pub mod db;
+#[cfg(desktop)]
+pub mod desktop_runtime;
 pub mod models;
 pub mod sync;
 pub mod timer;
+#[cfg(desktop)]
+pub mod updater_desktop;
 
 use tauri::Manager;
 
@@ -12,7 +16,20 @@ use crate::sync::SyncManager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Register single-instance first on desktop so secondary launches focus the running window
+    // rather than opening a competing handle against flowis.db.
+    // See ADR 2026-12-20-desktop-client-runtime-and-release-pipeline.
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            desktop_runtime::show_and_focus_main(app);
+        }))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init());
+
+    builder
         .plugin(tauri_plugin_focus_service::init())
         .setup(|app| {
             let data_dir = app
@@ -24,6 +41,11 @@ pub fn run() {
             let sync_manager = SyncManager::from_data_dir(&data_dir);
             app.manage(database);
             app.manage(sync_manager);
+            #[cfg(desktop)]
+            {
+                updater_desktop::setup_desktop_updater(app.handle());
+                desktop_runtime::setup_desktop_runtime(app)?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -49,6 +71,10 @@ pub fn run() {
             commands::delete_session,
             commands::get_settings,
             commands::update_settings,
+            commands::get_platform_info,
+            commands::set_always_on_top,
+            commands::hide_to_tray,
+            commands::exit_app,
             commands::get_background_reminder_status,
             commands::request_ignore_battery_optimization,
             commands::open_notification_settings,

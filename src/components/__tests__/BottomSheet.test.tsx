@@ -54,4 +54,33 @@ describe("BottomSheet", () => {
     fireEvent.click(scrim);
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it("delegates to CenterDialog on wide desktop viewports (>= 768px)", () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = (query: string) =>
+      ({
+        matches: query.includes("min-width: 768px"),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList;
+
+    try {
+      render(
+        <BottomSheet open onClose={vi.fn()} title="桌面居中确认">
+          <p>确认内容</p>
+        </BottomSheet>
+      );
+
+      expect(screen.getByRole("dialog", { name: "桌面居中确认" })).toBeInTheDocument();
+      expect(document.querySelector(".dialog-panel")).toBeInTheDocument();
+      expect(document.querySelector(".sheet-panel")).not.toBeInTheDocument();
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
 });

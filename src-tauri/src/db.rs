@@ -418,6 +418,10 @@ impl Database {
                 "focus_mode_enabled" => settings.focus_mode_enabled = v == "true",
                 "focus_mode_dnd" => settings.focus_mode_dnd = v == "true",
                 "auto_check_updates" => settings.auto_check_updates = v != "false",
+                // Device-local desktop preferences remain outside SYNCED_SETTING_KEYS.
+                // See ADR 2026-12-20-desktop-client-runtime-and-release-pipeline.
+                "close_to_tray" => settings.close_to_tray = v != "false",
+                "always_on_top" => settings.always_on_top = v == "true",
                 _ => {}
             }
         }
@@ -438,6 +442,8 @@ impl Database {
             focus_mode_enabled: settings.focus_mode_enabled,
             focus_mode_dnd: settings.focus_mode_dnd,
             auto_check_updates: settings.auto_check_updates,
+            close_to_tray: settings.close_to_tray,
+            always_on_top: settings.always_on_top,
         };
         let quick_durations_json = serde_json::to_string(&normalized.quick_durations_min)
             .map_err(|e| DbError::Invalid(format!("failed to serialize quick durations: {e}")))?;
@@ -485,6 +491,24 @@ impl Database {
             (
                 "auto_check_updates",
                 if normalized.auto_check_updates {
+                    "true"
+                } else {
+                    "false"
+                }
+                .to_string(),
+            ),
+            (
+                "close_to_tray",
+                if normalized.close_to_tray {
+                    "true"
+                } else {
+                    "false"
+                }
+                .to_string(),
+            ),
+            (
+                "always_on_top",
+                if normalized.always_on_top {
                     "true"
                 } else {
                     "false"
@@ -3093,11 +3117,16 @@ mod tests {
             focus_mode_enabled: true,
             focus_mode_dnd: true,
             auto_check_updates: false,
+            close_to_tray: false,
+            always_on_top: true,
             ..Default::default()
         })
         .unwrap();
         // Device-local settings must NOT mark setting_sync_meta dirty.
         assert_eq!(db.count_pending_changes().unwrap(), 0);
+        let local_reloaded = db.get_settings().unwrap();
+        assert!(!local_reloaded.close_to_tray);
+        assert!(local_reloaded.always_on_top);
 
         db.save_settings(&AppSettings {
             theme_mode: ThemeMode::Dark,
@@ -3105,6 +3134,8 @@ mod tests {
             focus_mode_enabled: true,
             focus_mode_dnd: true,
             auto_check_updates: false,
+            close_to_tray: false,
+            always_on_top: true,
             grace_sec: 90,
             ..Default::default()
         })

@@ -50,7 +50,7 @@ export function FinishConfirmSheet({
               hapticTap();
               onCancel();
             }}
-            className="inline-flex min-h-[48px] items-center justify-center rounded-full border border-border-strong bg-surface-raised px-5 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+            className="inline-flex min-h-[48px] items-center justify-center rounded-full border border-border-strong bg-surface-raised px-5 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text md:min-h-[38px] md:rounded-[8px]"
           >
             继续专注
           </motion.button>
@@ -66,7 +66,7 @@ export function FinishConfirmSheet({
               }
               onConfirm();
             }}
-            className={`inline-flex min-h-[48px] items-center justify-center rounded-full px-5 text-sm font-semibold transition-colors duration-150 disabled:opacity-50 ${
+            className={`inline-flex min-h-[48px] items-center justify-center rounded-full px-5 text-sm font-semibold transition-colors duration-150 disabled:opacity-50 md:min-h-[38px] md:rounded-[8px] ${
               isShortDiscard
                 ? "bg-danger-cta text-danger-cta-fg"
                 : "bg-accent text-accent-fg hover:bg-accent-hover"
