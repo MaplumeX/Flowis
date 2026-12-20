@@ -9,11 +9,12 @@ import {
   Play,
   Sun,
 } from "lucide-react";
+import { DurationEditor, type DurationEditorHandle, type DurationPreview } from "../components/DurationEditor";
 import { DurationRuler } from "../components/DurationRuler";
 import { FinishConfirmSheet } from "../components/FinishConfirmSheet";
 import { MatterPickerDialog } from "../components/MatterPickerDialog";
 import { TagPill } from "../components/TagPill";
-import { TimerDisplay, type TimerDisplayHandle } from "../components/TimerDisplay";
+import { TimerDisplay } from "../components/TimerDisplay";
 import { hapticConfirm, hapticTap } from "../lib/haptics";
 import { INDICATOR_SPRING, SNAPPY_TAP, STAGE_SWAP_VARIANTS } from "../lib/motion";
 import {
@@ -84,13 +85,45 @@ export function TimerView({
   const [confirmFinishOpen, setConfirmFinishOpen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [revealTick, setRevealTick] = useState(0);
-  const timerDisplayRef = useRef<TimerDisplayHandle>(null);
+  const [editingDuration, setEditingDuration] = useState(false);
+  const [editPreview, setEditPreview] = useState<DurationPreview | null>(null);
+  const durationEditorRef = useRef<DurationEditorHandle>(null);
 
   const isIdle = snapshot.phase === "idle";
   const isPaused = snapshot.phase === "paused";
   const isCountUp = isIdle
     ? selectedTimerMode === "count_up"
     : snapshot.timerMode === "count_up";
+  const canEditDuration =
+    !loading && isIdle && !isCountUp && !immersiveActive && !busyAction;
+  const showDurationEditor = canEditDuration && editingDuration;
+
+  useEffect(() => {
+    if (!canEditDuration && editingDuration) {
+      setEditingDuration(false);
+      setEditPreview(null);
+    }
+  }, [canEditDuration, editingDuration]);
+
+  const handleStartDurationEdit = () => {
+    if (!canEditDuration || editingDuration) return;
+    hapticTap();
+    setEditPreview({ minutes: selectedDurationMin, outOfRange: false });
+    setEditingDuration(true);
+  };
+
+  const handleDurationCommit = (minutes: number) => {
+    if (minutes !== selectedDurationMin) {
+      onChangeDuration(minutes);
+    }
+    setEditingDuration(false);
+    setEditPreview(null);
+  };
+
+  const handleDurationCancel = () => {
+    setEditingDuration(false);
+    setEditPreview(null);
+  };
   const effectivePhase =
     isPaused && snapshot.pausedFromPhase
       ? snapshot.pausedFromPhase
@@ -356,7 +389,6 @@ export function TimerView({
 
         {/* Large Tabular Digits & Phase Badge */}
         <TimerDisplay
-          ref={timerDisplayRef}
           snapshot={snapshot}
           selectedDurationMin={selectedDurationMin}
           selectedTimerMode={selectedTimerMode}
@@ -364,7 +396,10 @@ export function TimerView({
           immersive={immersiveActive}
           controlsVisible={showControls}
           disabled={busyAction}
-          onChangeDuration={onChangeDuration}
+          editing={showDurationEditor}
+          editPreviewMin={editPreview?.minutes ?? null}
+          editOutOfRange={editPreview?.outOfRange ?? false}
+          onStartEdit={handleStartDurationEdit}
         />
 
         {/* Horizontal Precision Dial (glides out cleanly once focus starts or in count-up mode) */}
@@ -401,12 +436,22 @@ export function TimerView({
                 exit="exit"
                 className="w-full"
               >
-                <DurationRuler
-                  value={selectedDurationMin}
-                  quickAnchors={quickDurationsMin}
-                  onChange={onChangeDuration}
-                  disabled={busyAction}
-                />
+                {showDurationEditor ? (
+                  <DurationEditor
+                    ref={durationEditorRef}
+                    initialMinutes={selectedDurationMin}
+                    onPreviewChange={setEditPreview}
+                    onCommit={handleDurationCommit}
+                    onCancel={handleDurationCancel}
+                  />
+                ) : (
+                  <DurationRuler
+                    value={selectedDurationMin}
+                    quickAnchors={quickDurationsMin}
+                    onChange={onChangeDuration}
+                    disabled={busyAction}
+                  />
+                )}
               </motion.div>
             ) : null}
           </AnimatePresence>
@@ -467,7 +512,7 @@ export function TimerView({
                 disabled={busyAction}
                 whileTap={SNAPPY_TAP}
                 onClick={() => {
-                  timerDisplayRef.current?.commitPendingEdit();
+                  durationEditorRef.current?.commitPendingEdit();
                   hapticConfirm();
                   void onStart();
                 }}
