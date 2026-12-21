@@ -19,7 +19,7 @@ Defined in `src/styles/tokens.css` (generated via `generate_ramp.py`, calibrated
 - **Flow Lime**: `100 #f4fce0`, `200 #e6f7b5`, `300 #d9f57f`, `400 #c9f155`, `500 #b6e135`, `600 #8eba0c`, `700 #618007`, `800 #4c7b08`, `900 #243f04`.
 - **Success (cool teal-emerald, shifted away from lime)**: `100 #e9fbf8`, `200 #a9eee1`, `300 #69e1ca`, `400 #2cd0b1`, `700 #156657`, `900 #0b3c33`.
 - **Danger (cool red)**: `100 #fceeee`, `200 #f2c3c3`, `400 #dc7171`, `600 #b62f2f`, `700 #8d2323`, `900 #3b0d0d`.
-- **Tag Dots (retaining the 6 existing `TagColorKey` enum keys)**: `stone #717882`, `amber #c48234`, `sage #3d8a78`, `slate #557899`, `clay #bf675e`, `plum #7d6a94`.
+- **Tag Dots (retaining the 6 existing `TagColorKey` enum keys)**: `stone #717882`, `amber #c48234`, `sage #3d8a78`, `slate #557899`, `clay #bf675e`, `plum #7d6a94`. *(A restrained warm-amber `--early-*` semantic ramp derived from `#c48234` extends this palette for early-ended countdown status in [the early-ended visual semantics decision](2026-12-21-early-ended-visual-semantics.md).)*
 
 ### Semantic mapping & contrast
 | Role | Light (`:root`) | Dark (`[data-theme="dark"]`) | Measured Contrast |

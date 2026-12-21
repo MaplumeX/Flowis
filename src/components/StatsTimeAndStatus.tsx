@@ -122,7 +122,9 @@ export function StatsTimeAndStatus({
       label: "提前结束",
       count: statusBreakdown.earlyEndedCount,
       focusSec: statusBreakdown.earlyEndedFocusSec,
-      color: "var(--text-muted)",
+      // Uses warm amber --early-mark to stay visually distinct from neutral notes and lime flow.
+      // See ADR 2026-12-21-early-ended-visual-semantics.
+      color: "var(--early-mark)",
     },
   ];
 

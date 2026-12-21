@@ -31,7 +31,7 @@ Flowis provides an opt-in, user-defined **interruption reasons** entity spanning
 
 ### 3. Management route under `计时与心流`
 - `SettingsFocusView` adds an `提前结束原因` entry inside its `计时规则` card, pushing `#settings/interrupt-reasons` (`InterruptReasonsView`) onto the existing deck navigation stack and reusing `useAndroidBack` LIFO unwinding.
-- All UI strictly reuses existing Graphite & Electric-Lime semantic tokens (zero new tokens; no `--flow-*` accents and no color-dot palette on reasons).
+- All UI strictly reuses existing Graphite & Electric-Lime semantic tokens (zero new tokens; no `--flow-*` accents and no color-dot palette on reasons). *(The "zero new tokens" UI clause and plain-text `提前结束 · <原因>` timeline rendering below are partially superseded by [the early-ended visual semantics decision](../design/2026-12-21-early-ended-visual-semantics.md), which introduces restrained warm-amber `--early-*` tokens, the `TimerOff` badge, and right-aligned `actual / planned` duration ratios while preserving the no-color-dot rule on individual reasons.)*
 
 ### 4. History, editing, filtering, and `#stats` review
 - `SessionTimeline` displays `提前结束 · <原因>` (truncated with `title`) when present.

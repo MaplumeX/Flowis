@@ -1,4 +1,4 @@
-import { Cloud, Flag, Info, Palette, SlidersHorizontal } from "lucide-react";
+import { Cloud, Info, Palette, SlidersHorizontal, TimerOff } from "lucide-react";
 import type { FocusBridge } from "../lib/tauriBridge";
 import type {
   AccountState,
@@ -91,7 +91,7 @@ const SECTIONS: ReadonlyArray<{
   Icon: typeof SlidersHorizontal;
 }> = [
   { id: "focus", label: "计时与心流", Icon: SlidersHorizontal },
-  { id: "interrupt-reasons", label: "提前结束原因", Icon: Flag },
+  { id: "interrupt-reasons", label: "提前结束原因", Icon: TimerOff },
   { id: "display", label: "外观与窗口", Icon: Palette },
   { id: "account", label: "账号与同步", Icon: Cloud },
   { id: "about", label: "关于 Flowis", Icon: Info },

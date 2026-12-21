@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SessionTimeline } from "../../components/SessionTimeline";
 import { createMockBridge } from "../../lib/tauriBridge";
 import { HistoryView } from "../HistoryView";
 
@@ -200,10 +201,14 @@ describe("HistoryView", () => {
     fireEvent.click(screen.getByRole("option", { name: "临时会议" }));
 
     await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(1);
+      const rows = screen.getAllByRole("button", { name: /^编辑专注记录/ });
+      expect(rows).toHaveLength(1);
       expect(screen.getByText("当前筛选")).toBeInTheDocument();
       expect(screen.getByText("共 1 条")).toBeInTheDocument();
-      expect(screen.getByText("提前结束 · 临时会议")).toBeInTheDocument();
+      expect(rows[0]).toHaveAccessibleName(/19m \/ 25m.*提前结束 · 临时会议/);
+      const badge = within(rows[0]).getByTitle("提前结束 · 临时会议");
+      expect(badge).toHaveTextContent("临时会议");
+      expect(within(rows[0]).getByText("/ 25m")).toBeInTheDocument();
     });
     expect(
       screen.queryByLabelText("当前已启用的筛选条件")
@@ -443,9 +448,49 @@ describe("HistoryView", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("提前结束 · 临时会议")).toBeInTheDocument();
+      const rows = screen.getAllByRole("button", { name: /^编辑专注记录/ });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toHaveAccessibleName(/19m \/ 25m.*提前结束 · 临时会议/);
+      const badge = within(rows[0]).getByTitle("提前结束 · 临时会议");
+      expect(badge).toHaveTextContent("临时会议");
+      expect(within(rows[0]).getByText("/ 25m")).toBeInTheDocument();
       expect(screen.getByText("早退原因：临时会议")).toBeInTheDocument();
-      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(1);
     });
+  });
+
+  it("renders fallback 提前结束 badge and planned duration ratio when an early-ended session has no reason", () => {
+    const startMs = new Date(2026, 11, 21, 14, 0, 0).getTime();
+    render(
+      <SessionTimeline
+        loading={false}
+        onSelectSession={vi.fn()}
+        sessions={[
+          {
+            id: "sess-early-no-reason",
+            tagId: "t1",
+            tagName: "深度写作",
+            tagColorKey: "amber",
+            startedAtMs: startMs,
+            endedAtMs: startMs + 12 * 60_000,
+            plannedSec: 25 * 60,
+            actualFocusSec: 12 * 60,
+            overtimeSec: 0,
+            pausedSec: 0,
+            status: "early_ended",
+            note: "刚写到一半需要处理急事",
+            interruptReasonId: null,
+            interruptReasonName: null,
+          },
+        ]}
+      />
+    );
+
+    const row = screen.getByRole("button", { name: /^编辑专注记录/ });
+    expect(row).toHaveAccessibleName(/12m \/ 25m.*提前结束/);
+    const badge = within(row).getByTitle("提前结束");
+    expect(badge).toHaveTextContent("提前结束");
+    expect(badge.className).toContain("bg-early-subtle");
+    expect(badge.className).toContain("text-early-fg");
+    expect(within(row).getByText("/ 25m")).toBeInTheDocument();
   });
 });
