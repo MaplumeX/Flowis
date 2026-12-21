@@ -5,6 +5,7 @@ import { hapticTap } from "../lib/haptics";
 import { SNAPPY_TAP } from "../lib/motion";
 import type { FocusBridge } from "../lib/tauriBridge";
 import { CenterDialog } from "./CenterDialog";
+import { Checkbox } from "./Checkbox";
 
 interface DeleteAccountDialogProps {
   open: boolean;
@@ -122,13 +123,13 @@ export function DeleteAccountDialog({
             isActiveFocus ? "cursor-not-allowed opacity-60" : "cursor-pointer"
           }`}
         >
-          <input
+          <Checkbox
             id={checkId}
-            type="checkbox"
             checked={isActiveFocus ? false : clearLocal}
             disabled={isActiveFocus || submitting}
-            onChange={(e) => setClearLocal(e.target.checked)}
-            className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--danger-cta)]"
+            variant="danger"
+            onChange={(checked) => setClearLocal(checked)}
+            className="mt-0.5"
           />
           <span className="leading-relaxed text-text-secondary">
             {isActiveFocus

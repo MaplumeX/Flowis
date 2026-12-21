@@ -2,6 +2,8 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { motion } from "motion/react";
 import { AlertCircle, Archive, Sparkles, Trash2 } from "lucide-react";
 import { CenterDialog } from "./CenterDialog";
+import { DatePicker } from "./DatePicker";
+import { TimePicker } from "./TimePicker";
 import {
   formatClockTime,
   formatCompactDuration,
@@ -439,20 +441,17 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
             >
               日期
             </label>
-            <input
+            <DatePicker
               id={dateId}
-              type="date"
               max={todayDateStr || undefined}
               value={dateValue}
-              onChange={(e) => {
-                setDateValue(e.target.value);
+              ariaInvalid={Boolean(formError)}
+              ariaDescribedBy={formError ? errorId : undefined}
+              onChange={(nextDate) => {
+                setDateValue(nextDate);
                 setStartTouched(true);
                 if (formError) setFormError(null);
               }}
-              aria-invalid={formError ? "true" : "false"}
-              aria-describedby={formError ? errorId : undefined}
-              className="tabular-digits mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text md:h-10 md:rounded-[8px]"
-              style={{ boxShadow: "var(--shadow-inset)" }}
             />
           </div>
 
@@ -463,19 +462,16 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
             >
               开始时间
             </label>
-            <input
+            <TimePicker
               id={timeId}
-              type="time"
               value={timeValue}
-              onChange={(e) => {
-                setTimeValue(e.target.value);
+              ariaInvalid={Boolean(formError)}
+              ariaDescribedBy={formError ? errorId : undefined}
+              onChange={(nextTime) => {
+                setTimeValue(nextTime);
                 setStartTouched(true);
                 if (formError) setFormError(null);
               }}
-              aria-invalid={formError ? "true" : "false"}
-              aria-describedby={formError ? errorId : undefined}
-              className="tabular-digits mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text md:h-10 md:rounded-[8px]"
-              style={{ boxShadow: "var(--shadow-inset)" }}
             />
           </div>
         </div>
@@ -490,16 +486,31 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
           </label>
           <input
             id={durationId}
-            type="number"
+            type="text"
             inputMode="numeric"
-            min={MIN_DURATION_MIN}
-            max={MAX_DURATION_MIN}
-            step={1}
+            pattern="[0-9]*"
+            maxLength={3}
             value={durationInput}
             onChange={(e) => {
-              setDurationInput(e.target.value);
+              const digits = e.target.value.replace(/\D/g, "").slice(0, 3);
+              setDurationInput(digits);
               setDurationTouched(true);
               if (formError) setFormError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                e.preventDefault();
+                const step = e.shiftKey ? 5 : 1;
+                const current = Number.parseInt(durationInput.trim(), 10);
+                const base = Number.isNaN(current) ? MIN_DURATION_MIN : current;
+                const next = Math.max(
+                  MIN_DURATION_MIN,
+                  Math.min(MAX_DURATION_MIN, base + (e.key === "ArrowUp" ? step : -step))
+                );
+                setDurationInput(String(next));
+                setDurationTouched(true);
+                if (formError) setFormError(null);
+              }
             }}
             placeholder="1–120"
             aria-invalid={formError ? "true" : "false"}

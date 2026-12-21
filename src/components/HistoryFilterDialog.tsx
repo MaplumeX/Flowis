@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { motion } from "motion/react";
 import { Archive, Search } from "lucide-react";
 import { CenterDialog } from "./CenterDialog";
+import { MonthPicker } from "./MonthPicker";
 import { toLocalMonthInputValue } from "../lib/format";
 import { hapticConfirm, hapticTap } from "../lib/haptics";
 import { SNAPPY_TAP } from "../lib/motion";
@@ -202,16 +203,15 @@ export function HistoryFilterDialog({
               >
                 选择月份
               </label>
-              <input
+              <MonthPicker
                 id={monthId}
-                type="month"
+                variant="field"
+                ariaLabel="选择月份"
                 max={maxMonth || undefined}
                 value={draft.monthValue}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, monthValue: e.target.value }))
+                onChange={(nextMonth) =>
+                  setDraft((prev) => ({ ...prev, monthValue: nextMonth }))
                 }
-                className="tabular-digits mt-1.5 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text md:h-10 md:rounded-[8px]"
-                style={{ boxShadow: "var(--shadow-inset)" }}
               />
             </div>
           )}
@@ -382,7 +382,8 @@ export function HistoryFilterDialog({
             />
             <input
               id={searchId}
-              type="search"
+              type="text"
+              inputMode="search"
               value={draft.search}
               onChange={(e) =>
                 setDraft((prev) => ({ ...prev, search: e.target.value }))

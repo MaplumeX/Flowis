@@ -4,13 +4,17 @@ import {
   AlertCircle,
   Archive,
   ArrowLeft,
-  ChevronDown,
   Clock,
   Search,
   SlidersHorizontal,
   X,
 } from "lucide-react";
 import { DeleteSessionConfirmSheet } from "../components/DeleteSessionConfirmSheet";
+import {
+  DropdownSelect,
+  type DropdownOption,
+} from "../components/DropdownSelect";
+import { MonthPicker } from "../components/MonthPicker";
 import {
   HistoryFilterDialog,
   createDefaultHistoryFilters,
@@ -518,6 +522,52 @@ export function HistoryView({
   const showMobileInlineSearch =
     !isWide && (mobileSearchOpen || extraFilters.search.trim().length > 0);
 
+  const matterDropdownOptions = useMemo<DropdownOption[]>(() => {
+    const opts: DropdownOption[] = [
+      { value: "", label: "全部事项" },
+      { value: "__untagged__", label: "无事项" },
+      ...activeFilterTags.map((tag) => ({
+        value: tag.id,
+        label: tag.name,
+        colorVar: TAG_COLOR_VAR[tag.colorKey],
+      })),
+      ...archivedFilterTags.map((tag) => ({
+        value: tag.id,
+        label: `${tag.name}（已归档）`,
+        archived: true,
+        group: "已归档",
+      })),
+    ];
+    return opts;
+  }, [activeFilterTags, archivedFilterTags]);
+
+  const dateDropdownOptions = useMemo<DropdownOption[]>(
+    () => DATE_PRESET_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
+    []
+  );
+
+  const statusDropdownOptions = useMemo<DropdownOption[]>(
+    () => STATUS_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
+    []
+  );
+
+  const reasonDropdownOptions = useMemo<DropdownOption[]>(() => {
+    return [
+      { value: "", label: "全部早退原因" },
+      { value: UNSPECIFIED_INTERRUPT_REASON_ID, label: "未记录原因" },
+      ...activeInterruptReasons.map((reason) => ({
+        value: reason.id,
+        label: reason.name,
+      })),
+      ...archivedFilterReasons.map((reason) => ({
+        value: reason.id,
+        label: `${reason.name}（已归档）`,
+        archived: true,
+        group: "已归档",
+      })),
+    ];
+  }, [activeInterruptReasons, archivedFilterReasons]);
+
   const mobileSecondaryChips = useMemo(() => {
     const chips: string[] = [];
     if (extraFilters.statusFilter !== "all") {
@@ -650,261 +700,129 @@ export function HistoryView({
                     </button>
                   )}
 
-                  {/* Matter transparent native select */}
-                  <div
-                    className={`relative inline-flex min-h-[38px] max-w-[152px] items-center rounded-[6px] transition-colors duration-150 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-text md:min-h-[32px] ${
-                      selectedFilter !== null
-                        ? "font-semibold text-text"
-                        : "font-medium text-text-secondary hover:text-text"
-                    }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none inline-flex min-w-0 items-center gap-1.5 text-xs"
-                    >
-                      {selectedTag &&
-                        (selectedTag.archivedAtMs !== null ? (
+                  {/* Matter custom dropdown */}
+                  <DropdownSelect
+                    ariaLabel="按事项筛选专注记录"
+                    value={selectedFilter ?? ""}
+                    options={matterDropdownOptions}
+                    triggerLabel={matterTriggerLabel}
+                    active={selectedFilter !== null}
+                    maxTriggerWidthClass="max-w-[152px]"
+                    minMenuWidth={196}
+                    triggerLeading={
+                      selectedTag ? (
+                        selectedTag.archivedAtMs !== null ? (
                           <Archive
                             className="h-3 w-3 shrink-0 text-text-muted"
                             strokeWidth={1.8}
+                            aria-hidden="true"
                           />
                         ) : (
                           <span
+                            aria-hidden="true"
                             className="h-1.5 w-1.5 shrink-0 rounded-full"
                             style={{
                               backgroundColor:
                                 TAG_COLOR_VAR[selectedTag.colorKey],
                             }}
                           />
-                        ))}
-                      <span className="truncate">{matterTriggerLabel}</span>
-                      <ChevronDown
-                        className="h-3.5 w-3.5 shrink-0 text-text-muted"
-                        strokeWidth={1.85}
-                      />
-                    </span>
-                    <select
-                      aria-label="按事项筛选专注记录"
-                      value={selectedFilter ?? ""}
-                      onChange={(e) => {
-                        hapticTap(bridge);
-                        const val = e.target.value;
-                        setSelectedFilter(val === "" ? null : val);
-                      }}
-                      className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0"
-                    >
-                      <option
-                        value=""
-                        className="bg-surface-raised text-text"
-                      >
-                        全部事项
-                      </option>
-                      <option
-                        value="__untagged__"
-                        className="bg-surface-raised text-text"
-                      >
-                        无事项
-                      </option>
-                      {activeFilterTags.map((tag) => (
-                        <option
-                          key={tag.id}
-                          value={tag.id}
-                          className="bg-surface-raised text-text"
-                        >
-                          {tag.name}
-                        </option>
-                      ))}
-                      {archivedFilterTags.map((tag) => (
-                        <option
-                          key={tag.id}
-                          value={tag.id}
-                          className="bg-surface-raised text-text"
-                        >
-                          {tag.name}（已归档）
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                        )
+                      ) : undefined
+                    }
+                    onChange={(val) => {
+                      hapticTap(bridge);
+                      setSelectedFilter(val === "" ? null : val);
+                    }}
+                  />
 
-                  {/* Time range transparent native select */}
-                  <div
-                    className={`relative inline-flex min-h-[38px] shrink-0 items-center rounded-[6px] transition-colors duration-150 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-text md:min-h-[32px] ${
-                      extraFilters.datePreset !== "all"
-                        ? "font-semibold text-text"
-                        : "font-medium text-text-secondary hover:text-text"
-                    }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none inline-flex items-center gap-1 text-xs"
-                    >
-                      <span>{dateTriggerLabel}</span>
-                      <ChevronDown
-                        className="h-3.5 w-3.5 shrink-0 text-text-muted"
-                        strokeWidth={1.85}
-                      />
-                    </span>
-                    <select
-                      aria-label="按时间范围筛选"
-                      value={extraFilters.datePreset}
-                      onChange={(e) => {
-                        hapticTap(bridge);
-                        const nextPreset = e.target.value as HistoryDatePreset;
-                        setExtraFilters((prev) => ({
-                          ...prev,
-                          datePreset: nextPreset,
-                          monthValue:
-                            nextPreset === "month" && !prev.monthValue
-                              ? toLocalMonthInputValue(Date.now())
-                              : prev.monthValue,
-                        }));
-                      }}
-                      className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0"
-                    >
-                      {DATE_PRESET_OPTIONS.map((opt) => (
-                        <option
-                          key={opt.value}
-                          value={opt.value}
-                          className="bg-surface-raised text-text"
-                        >
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {/* Time range custom dropdown */}
+                  <DropdownSelect
+                    ariaLabel="按时间范围筛选"
+                    value={extraFilters.datePreset}
+                    options={dateDropdownOptions}
+                    triggerLabel={
+                      isWide && extraFilters.datePreset === "month"
+                        ? "指定月份"
+                        : dateTriggerLabel
+                    }
+                    active={extraFilters.datePreset !== "all"}
+                    minMenuWidth={148}
+                    onChange={(val) => {
+                      hapticTap(bridge);
+                      const nextPreset = val as HistoryDatePreset;
+                      setExtraFilters((prev) => ({
+                        ...prev,
+                        datePreset: nextPreset,
+                        monthValue:
+                          nextPreset === "month" && !prev.monthValue
+                            ? toLocalMonthInputValue(Date.now())
+                            : prev.monthValue,
+                      }));
+                    }}
+                  />
 
                   {/* Desktop inline month picker when month preset active */}
                   {isWide && extraFilters.datePreset === "month" && (
-                    <input
-                      type="month"
-                      aria-label="选择筛选月份"
+                    <MonthPicker
+                      variant="inline"
+                      ariaLabel="选择筛选月份"
                       max={maxMonth}
                       value={extraFilters.monthValue}
-                      onChange={(e) =>
+                      onChange={(nextMonth) =>
                         setExtraFilters((prev) => ({
                           ...prev,
-                          monthValue: e.target.value,
+                          monthValue: nextMonth,
                         }))
                       }
-                      className="tabular-digits h-7 shrink-0 border-b border-border-strong bg-transparent px-1 text-xs font-medium text-text transition-colors duration-150 focus:border-text"
                     />
                   )}
 
-                  {/* Desktop inline Status transparent select */}
+                  {/* Desktop inline Status custom dropdown */}
                   {isWide && (
-                    <div
-                      className={`relative inline-flex min-h-[32px] shrink-0 items-center rounded-[6px] transition-colors duration-150 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-text ${
-                        extraFilters.statusFilter !== "all"
-                          ? "font-semibold text-text"
-                          : "font-medium text-text-secondary hover:text-text"
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none inline-flex items-center gap-1 text-xs"
-                      >
-                        <span>{STATUS_LABEL[extraFilters.statusFilter]}</span>
-                        <ChevronDown
-                          className="h-3.5 w-3.5 shrink-0 text-text-muted"
-                          strokeWidth={1.85}
-                        />
-                      </span>
-                      <select
-                        aria-label="按状态筛选"
-                        value={extraFilters.statusFilter}
-                        onChange={(e) => {
-                          const nextStatus = e.target
-                            .value as SessionStatusFilter;
-                          setExtraFilters((prev) => ({
-                            ...prev,
-                            statusFilter: nextStatus,
-                            interruptReasonId:
-                              nextStatus === "completed" ||
-                              nextStatus === "overtime"
-                                ? null
-                                : prev.interruptReasonId,
-                          }));
-                        }}
-                        className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0"
-                      >
-                        {STATUS_OPTIONS.map((opt) => (
-                          <option
-                            key={opt.value}
-                            value={opt.value}
-                            className="bg-surface-raised text-text"
-                          >
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <DropdownSelect
+                      ariaLabel="按状态筛选"
+                      value={extraFilters.statusFilter}
+                      options={statusDropdownOptions}
+                      triggerLabel={STATUS_LABEL[extraFilters.statusFilter]}
+                      active={extraFilters.statusFilter !== "all"}
+                      minMenuWidth={148}
+                      onChange={(val) => {
+                        const nextStatus = val as SessionStatusFilter;
+                        setExtraFilters((prev) => ({
+                          ...prev,
+                          statusFilter: nextStatus,
+                          interruptReasonId:
+                            nextStatus === "completed" ||
+                            nextStatus === "overtime"
+                              ? null
+                              : prev.interruptReasonId,
+                        }));
+                      }}
+                    />
                   )}
 
-                  {/* Desktop inline Interruption Reason transparent select */}
+                  {/* Desktop inline Interruption Reason custom dropdown */}
                   {isWide && showDesktopReasonSelect && (
-                    <div
-                      className={`relative inline-flex min-h-[32px] max-w-[168px] items-center rounded-[6px] transition-colors duration-150 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-text ${
-                        extraFilters.interruptReasonId !== null
-                          ? "font-semibold text-text"
-                          : "font-medium text-text-secondary hover:text-text"
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none inline-flex min-w-0 items-center gap-1 text-xs"
-                      >
-                        <span className="truncate">{reasonTriggerLabel}</span>
-                        <ChevronDown
-                          className="h-3.5 w-3.5 shrink-0 text-text-muted"
-                          strokeWidth={1.85}
-                        />
-                      </span>
-                      <select
-                        aria-label="按早退原因筛选"
-                        value={extraFilters.interruptReasonId ?? ""}
-                        onChange={(e) => {
-                          const val = e.target.value || null;
-                          setExtraFilters((prev) => ({
-                            ...prev,
-                            statusFilter:
-                              val !== null ? "early_ended" : prev.statusFilter,
-                            interruptReasonId: val,
-                          }));
-                        }}
-                        className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0"
-                      >
-                        <option
-                          value=""
-                          className="bg-surface-raised text-text"
-                        >
-                          全部早退原因
-                        </option>
-                        <option
-                          value={UNSPECIFIED_INTERRUPT_REASON_ID}
-                          className="bg-surface-raised text-text"
-                        >
-                          未记录原因
-                        </option>
-                        {activeInterruptReasons.map((reason) => (
-                          <option
-                            key={reason.id}
-                            value={reason.id}
-                            className="bg-surface-raised text-text"
-                          >
-                            {reason.name}
-                          </option>
-                        ))}
-                        {archivedFilterReasons.map((reason) => (
-                          <option
-                            key={reason.id}
-                            value={reason.id}
-                            className="bg-surface-raised text-text"
-                          >
-                            {reason.name}（已归档）
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <DropdownSelect
+                      ariaLabel="按早退原因筛选"
+                      value={extraFilters.interruptReasonId ?? ""}
+                      options={reasonDropdownOptions}
+                      triggerLabel={reasonTriggerLabel}
+                      active={extraFilters.interruptReasonId !== null}
+                      maxTriggerWidthClass="max-w-[168px]"
+                      minMenuWidth={184}
+                      onChange={(val) => {
+                        const nextVal = val || null;
+                        setExtraFilters((prev) => ({
+                          ...prev,
+                          statusFilter:
+                            nextVal !== null
+                              ? "early_ended"
+                              : prev.statusFilter,
+                          interruptReasonId: nextVal,
+                        }));
+                      }}
+                    />
                   )}
                 </div>
 
@@ -1014,7 +932,8 @@ export function HistoryView({
                   />
                   <input
                     ref={mobileSearchInputRef}
-                    type="search"
+                    type="text"
+                    inputMode="search"
                     aria-label="搜索专注备注"
                     value={extraFilters.search}
                     placeholder="搜索备注关键词…"
@@ -1044,18 +963,18 @@ export function HistoryView({
               {!isWide && extraFilters.datePreset === "month" && (
                 <div className="flex items-center justify-between gap-3 border-b border-border py-2 text-xs">
                   <span className="font-medium text-text-muted">指定月份</span>
-                  <input
-                    type="month"
-                    aria-label="选择筛选月份"
+                  <MonthPicker
+                    variant="inline"
+                    align="end"
+                    ariaLabel="选择筛选月份"
                     max={maxMonth}
                     value={extraFilters.monthValue}
-                    onChange={(e) =>
+                    onChange={(nextMonth) =>
                       setExtraFilters((prev) => ({
                         ...prev,
-                        monthValue: e.target.value,
+                        monthValue: nextMonth,
                       }))
                     }
-                    className="tabular-digits h-7 border-b border-border-strong bg-transparent px-1 text-xs font-medium text-text focus:border-text"
                   />
                 </div>
               )}

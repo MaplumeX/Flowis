@@ -22,9 +22,8 @@ describe("HistoryFilterDialog", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "指定月份" }));
-    fireEvent.change(screen.getByLabelText("选择月份"), {
-      target: { value: "2026-11" },
-    });
+    fireEvent.click(screen.getByLabelText("选择月份"));
+    fireEvent.click(screen.getByRole("button", { name: "2026年11月" }));
     fireEvent.click(screen.getByRole("button", { name: "含心流" }));
     fireEvent.change(screen.getByLabelText("备注关键词"), {
       target: { value: "  复盘  " },
