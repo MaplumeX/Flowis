@@ -1,15 +1,35 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMockBridge } from "../../lib/tauriBridge";
 import { HistoryView } from "../HistoryView";
 
+function mockViewportWidth(isWide: boolean) {
+  Object.defineProperty(window, "matchMedia", {
+    writable: true,
+    configurable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes("768px") ? isWide : false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+}
+
+afterEach(() => {
+  mockViewportWidth(false);
+});
+
 describe("HistoryView", () => {
-  it("renders today/week summary, overtime badges, matter filtering, archived filter visibility, and edit->delete flow", async () => {
+  it("renders borderless masthead, vertical timeline, matter dropdown filtering, dynamic filtered summary, and edit->delete flow", async () => {
     const bridge = createMockBridge({ empty: false });
     await bridge.setTagArchived("tag-reading", true);
     await bridge.setTagArchived("tag-code", true);
     const tags = await bridge.listTags();
-    const onOpenMatters = vi.fn();
     const onSessionDeleted = vi.fn();
 
     render(
@@ -18,41 +38,45 @@ describe("HistoryView", () => {
         tags={tags}
         previewStateOverride={null}
         onSessionDeleted={onSessionDeleted}
-        onOpenMatters={onOpenMatters}
         onGoToTimer={vi.fn()}
       />
     );
 
     await waitFor(() => {
       expect(screen.getByText("今日专注")).toBeInTheDocument();
-      expect(screen.getByText("本周累计")).toBeInTheDocument();
+      expect(screen.getByText(/本周累计/)).toBeInTheDocument();
     });
 
-    // Shows seeded sessions, note preview & overtime badge (no permanent inline delete buttons)
-    expect(screen.getByText("+13m")).toBeInTheDocument();
+    // Shows seeded sessions, note preview & overtime flow without redundant 目标 Xm or pill carousel
+    expect(screen.getAllByText(/\+13m/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/完成需求大纲/)).toBeInTheDocument();
+    expect(screen.queryByText(/目标 \d+m/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("删除这条专注记录")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "管理事项" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
 
-    // Archived matter with sessions stays filterable; archived matter without sessions is hidden
-    expect(screen.getByRole("tab", { name: "深度阅读" })).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "代码架构" })).not.toBeInTheDocument();
+    // Matter dropdown keeps archived matters with historical sessions and hides unused archived matters
+    const matterSelect = screen.getByLabelText("按事项筛选专注记录") as HTMLSelectElement;
+    const optionTexts = Array.from(matterSelect.options).map((o) => o.textContent);
+    expect(optionTexts).toContain("深度阅读（已归档）");
+    expect(optionTexts).not.toContain("代码架构（已归档）");
 
-    // Filter to matterless sessions
-    fireEvent.click(screen.getByRole("tab", { name: "无事项" }));
+    // Filter to matterless sessions -> switches masthead to dynamic filtered totals
+    fireEvent.change(matterSelect, { target: { value: "__untagged__" } });
     await waitFor(() => {
-      expect(screen.queryByText("+13m")).not.toBeInTheDocument();
+      expect(screen.getByText("当前筛选")).toBeInTheDocument();
+      expect(screen.getByText("共 1 条")).toBeInTheDocument();
     });
+    expect(screen.queryByText("今日专注")).not.toBeInTheDocument();
 
-    // Clicking manage button navigates to MattersView
-    fireEvent.click(screen.getByRole("button", { name: "管理事项" }));
-    expect(onOpenMatters).toHaveBeenCalledTimes(1);
-
-    // Switch back to all, tap a session card to edit note, then delete via dialog -> confirm sheet
-    fireEvent.click(screen.getByRole("tab", { name: "全部" }));
+    // Reset filter from masthead restores today/week summary
+    fireEvent.click(screen.getByRole("button", { name: "重置筛选" }));
     await waitFor(() => {
+      expect(screen.getByText("今日专注")).toBeInTheDocument();
       expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(3);
     });
 
+    // Tap a session row to edit note, then delete via dialog -> confirm sheet
     fireEvent.click(screen.getAllByRole("button", { name: /^编辑专注记录/ })[0]);
     expect(screen.getByRole("heading", { name: "编辑专注记录" })).toBeInTheDocument();
 
@@ -76,7 +100,7 @@ describe("HistoryView", () => {
     });
   });
 
-  it("supports multi-dimensional filter dialog, active summary strip, and one-tap clear", async () => {
+  it("supports mobile inline search, filter dialog with counted trigger, active summary line, and one-tap clear", async () => {
     const bridge = createMockBridge({ richHistory: true });
     const tags = await bridge.listTags();
 
@@ -85,7 +109,6 @@ describe("HistoryView", () => {
         bridge={bridge}
         tags={tags}
         previewStateOverride={null}
-        onOpenMatters={vi.fn()}
         onGoToTimer={vi.fn()}
       />
     );
@@ -105,11 +128,81 @@ describe("HistoryView", () => {
       expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(1);
       expect(screen.getByText("共 1 条")).toBeInTheDocument();
     });
-    expect(screen.getByText("备注含“需求大纲”")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "筛选记录（已启用 2 项筛选）" })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("搜索专注备注")).toHaveValue("需求大纲");
+    expect(screen.getByLabelText("当前已启用的筛选条件")).toHaveTextContent(
+      "含心流"
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "清除" }));
     await waitFor(() => {
       expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(7);
+    });
+  });
+
+  it("provides full inline borderless filtering on wide desktop viewports without duplicating HistoryFilterDialog", async () => {
+    mockViewportWidth(true);
+    const bridge = createMockBridge({ richHistory: true });
+    const tags = await bridge.listTags();
+    const reasons = await bridge.listInterruptReasons();
+
+    render(
+      <HistoryView
+        bridge={bridge}
+        tags={tags}
+        interruptReasons={reasons}
+        previewStateOverride={null}
+        onGoToTimer={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(7);
+    });
+
+    // No modal filter trigger, pill carousel, or redundant active-chip strip on desktop
+    expect(screen.queryByRole("button", { name: /^筛选记录/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /更多筛选/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+
+    // Inline date preset selector reveals inline month picker when month is selected
+    const dateSelect = screen.getByLabelText("按时间范围筛选");
+    fireEvent.change(dateSelect, { target: { value: "month" } });
+    expect(await screen.findByLabelText("选择筛选月份")).toBeInTheDocument();
+    fireEvent.change(dateSelect, { target: { value: "all" } });
+    await waitFor(() => {
+      expect(screen.queryByLabelText("选择筛选月份")).not.toBeInTheDocument();
+    });
+
+    // Inline status selector works cleanly
+    const statusSelect = screen.getByLabelText("按状态筛选");
+    fireEvent.change(statusSelect, { target: { value: "overtime" } });
+    await waitFor(() => {
+      expect(screen.getByText("当前筛选")).toBeInTheDocument();
+    });
+    fireEvent.change(statusSelect, { target: { value: "all" } });
+
+    // Inline interrupt reason selector filters early-ended sessions directly and updates dynamic summary
+    const reasonSelect = screen.getByLabelText("按早退原因筛选");
+    fireEvent.change(reasonSelect, { target: { value: "reason-meeting" } });
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(1);
+      expect(screen.getByText("当前筛选")).toBeInTheDocument();
+      expect(screen.getByText("共 1 条")).toBeInTheDocument();
+      expect(screen.getByText("提前结束 · 临时会议")).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByLabelText("当前已启用的筛选条件")
+    ).not.toBeInTheDocument();
+
+    // Resetting clears all filters cleanly
+    fireEvent.click(screen.getByRole("button", { name: "重置筛选" }));
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(7);
+      expect(screen.getByText("今日专注")).toBeInTheDocument();
     });
   });
 
@@ -122,7 +215,6 @@ describe("HistoryView", () => {
         bridge={bridge}
         tags={[]}
         previewStateOverride={null}
-        onOpenMatters={vi.fn()}
         onGoToTimer={onGoToTimer}
       />
     );
@@ -132,7 +224,7 @@ describe("HistoryView", () => {
     });
 
     expect(
-      screen.queryByRole("tablist", { name: "按事项筛选专注记录" })
+      screen.queryByLabelText("按事项筛选专注记录")
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "去专注" }));
@@ -146,7 +238,6 @@ describe("HistoryView", () => {
         bridge={bridge}
         tags={[]}
         previewStateOverride="error"
-        onOpenMatters={vi.fn()}
         onGoToTimer={vi.fn()}
       />
     );
@@ -169,18 +260,17 @@ describe("HistoryView", () => {
         tags={tags}
         initialFilter="tag-archive-demo"
         previewStateOverride={null}
-        onOpenMatters={vi.fn()}
         onGoToTimer={vi.fn()}
       />
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("tab", { name: "年度复盘整理" })).toHaveAttribute(
-        "aria-selected",
-        "true"
-      );
+      expect(
+        (screen.getByLabelText("按事项筛选专注记录") as HTMLSelectElement).value
+      ).toBe("tag-archive-demo");
     });
     expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(1);
+    expect(screen.getByText("当前筛选")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /专注统计/ })
     ).not.toBeInTheDocument();
@@ -201,7 +291,6 @@ describe("HistoryView", () => {
           bridge={bridge}
           tags={[tagA, tagB]}
           previewStateOverride={null}
-          onOpenMatters={vi.fn()}
           onGoToTimer={vi.fn()}
         />
       );
@@ -229,10 +318,13 @@ describe("HistoryView", () => {
         expect(screen.getByText("今日专注")).toBeInTheDocument();
         expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(1);
       });
-      expect(screen.getByText("10:00 – 10:30 · 目标 30m")).toBeInTheDocument();
+      expect(screen.getAllByText("10:00 – 10:30").length).toBeGreaterThanOrEqual(1);
+      expect(screen.queryByText(/目标 30m/)).not.toBeInTheDocument();
 
-      // Filter by tagB (empty), open dialog via controlled prop, backfill under tagA -> resets to 全部
-      fireEvent.click(screen.getByRole("tab", { name: "写作" }));
+      // Filter by tagB (empty), open dialog via controlled prop, backfill under tagA -> resets to 全部事项
+      fireEvent.change(screen.getByLabelText("按事项筛选专注记录"), {
+        target: { value: tagB.id },
+      });
       await waitFor(() => {
         expect(screen.getByText("该筛选条件下暂无专注记录")).toBeInTheDocument();
       });
@@ -244,7 +336,6 @@ describe("HistoryView", () => {
           previewStateOverride={null}
           backfillOpen
           onCloseBackfill={vi.fn()}
-          onOpenMatters={vi.fn()}
           onGoToTimer={vi.fn()}
         />
       );
@@ -262,11 +353,10 @@ describe("HistoryView", () => {
       fireEvent.click(screen.getByRole("button", { name: "保存记录" }));
 
       await waitFor(() => {
-        expect(screen.getByRole("tab", { name: "全部" })).toHaveAttribute(
-          "aria-selected",
-          "true"
-        );
-        expect(screen.getByText("11:00 – 11:25 · 目标 25m")).toBeInTheDocument();
+        expect(
+          (screen.getByLabelText("按事项筛选专注记录") as HTMLSelectElement).value
+        ).toBe("");
+        expect(screen.getAllByText("11:00 – 11:25").length).toBeGreaterThanOrEqual(1);
       });
     } finally {
       vi.useRealTimers();
@@ -286,7 +376,6 @@ describe("HistoryView", () => {
         bridge={bridge}
         tags={[]}
         previewStateOverride={null}
-        onOpenMatters={vi.fn()}
         onGoToTimer={vi.fn()}
       />
     );
@@ -315,13 +404,13 @@ describe("HistoryView", () => {
         bridge={bridge}
         tags={[]}
         previewStateOverride={null}
-        onOpenMatters={vi.fn()}
         onGoToTimer={vi.fn()}
       />
     );
 
     await waitFor(() => {
-      expect(screen.getByText("10:00 – 10:32 · 正计时")).toBeInTheDocument();
+      expect(screen.getAllByText("10:00 – 10:32").length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText("正计时")).toBeInTheDocument();
     });
     expect(screen.queryByText(/目标 0m/)).not.toBeInTheDocument();
   });
@@ -339,7 +428,6 @@ describe("HistoryView", () => {
         initialStatusFilter="early_ended"
         initialInterruptReasonId="reason-meeting"
         previewStateOverride={null}
-        onOpenMatters={vi.fn()}
         onGoToTimer={vi.fn()}
       />
     );

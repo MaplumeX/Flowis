@@ -83,6 +83,7 @@ export interface SessionDateGroup {
   dateKey: string;
   label: string;
   totalSec: number;
+  totalOvertimeSec: number;
   sessions: FocusSession[];
 }
 
@@ -110,11 +111,18 @@ export function groupSessionsByDate(
       } else {
         label = `${d.getMonth() + 1}月${d.getDate()}日 ${WEEKDAY_ZH[d.getDay()]}`;
       }
-      group = { dateKey: key, label, totalSec: 0, sessions: [] };
+      group = {
+        dateKey: key,
+        label,
+        totalSec: 0,
+        totalOvertimeSec: 0,
+        sessions: [],
+      };
       map.set(key, group);
     }
     group.sessions.push(s);
     group.totalSec += s.actualFocusSec;
+    group.totalOvertimeSec += s.overtimeSec;
   }
   return Array.from(map.values());
 }

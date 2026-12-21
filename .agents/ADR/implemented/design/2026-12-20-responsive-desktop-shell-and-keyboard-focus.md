@@ -42,6 +42,7 @@ Flowis extends its Cool Graphite & Electric-Lime design system with a responsive
 - Paired with [the desktop client runtime and release pipeline decision](../architecture/2026-12-20-desktop-client-runtime-and-release-pipeline.md).
 - Partially supersedes [the focus outline suppression decision](2026-12-19-suppress-focus-outlines.md) (global `:focus-visible` suppression clause only), [the bottom tab navigation shell and Me hub decision](2026-12-19-bottom-tab-navigation-and-me-hub.md) (wide-screen `>= 768px` shell only), [the Flowis design system](2026-12-18-flowis-design-system.md) (global `480px` cap on wide screens only), and [the floating Snackbar host decision](2026-12-19-floating-snackbar-host.md) (desktop right-pane offset).
 - Respects [the immersive focus mode and DND decision](../feature/2026-12-18-immersive-focus-mode-and-dnd.md).
+- `HistoryView` desktop max-width (`<= 720px`) and inline filter toolbar are partially superseded by [the history daily ledger redesign](2026-12-21-history-daily-ledger-redesign.md).
 
 ## Alternatives considered
 

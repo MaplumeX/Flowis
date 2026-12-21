@@ -364,7 +364,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
                 hapticTap();
                 props.onRequestDelete(editingSession);
               }}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full px-3 text-sm font-medium text-danger-fg transition-colors duration-150 hover:bg-danger-subtle disabled:opacity-50"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full px-3 text-sm font-medium text-danger-fg transition-colors duration-150 hover:bg-danger-subtle disabled:opacity-50 md:h-9 md:rounded-[8px]"
             >
               <Trash2 className="h-4 w-4" strokeWidth={1.85} aria-hidden="true" />
               <span>删除</span>
@@ -380,7 +380,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
                 hapticTap();
                 onClose();
               }}
-              className="inline-flex h-10 items-center justify-center rounded-full px-4 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-50"
+              className="inline-flex h-10 items-center justify-center rounded-full px-4 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-50 md:h-9 md:rounded-[8px]"
             >
               取消
             </motion.button>
@@ -389,7 +389,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
               form={formId}
               disabled={submitting}
               whileTap={SNAPPY_TAP}
-              className="inline-flex h-10 items-center justify-center rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover disabled:opacity-50"
+              className="inline-flex h-10 items-center justify-center rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover disabled:opacity-50 md:h-9 md:rounded-[8px] md:px-4"
             >
               {submitting
                 ? "保存中…"
@@ -409,12 +409,12 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
       >
         {/* Read-only session metrics in edit mode */}
         {mode === "edit" && editingSession && hasSpecialMetrics && (
-          <div className="flex flex-wrap items-center gap-2 rounded-md bg-surface-sunken px-3 py-2 text-xs text-text-secondary">
+          <div className="flex flex-wrap items-center gap-2 rounded-md bg-surface-sunken px-3 py-2 text-xs text-text-secondary md:rounded-[8px]">
             {isCountUpSession && (
               <span className="font-medium text-text-secondary">正计时</span>
             )}
             {editingSession.status === "overtime" && editingSession.overtimeSec > 0 && (
-              <span className="tabular-digits inline-flex items-center gap-1 rounded-full bg-flow-subtle px-2 py-0.5 font-medium text-flow-fg">
+              <span className="tabular-digits inline-flex items-center gap-1 rounded-full bg-flow-subtle px-2 py-0.5 font-medium text-flow-fg md:rounded-[6px]">
                 <Sparkles className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
                 <span>心流 +{formatCompactDuration(editingSession.overtimeSec)}</span>
               </span>
@@ -451,7 +451,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
               }}
               aria-invalid={formError ? "true" : "false"}
               aria-describedby={formError ? errorId : undefined}
-              className="tabular-digits mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text"
+              className="tabular-digits mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text md:h-10 md:rounded-[8px]"
               style={{ boxShadow: "var(--shadow-inset)" }}
             />
           </div>
@@ -474,7 +474,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
               }}
               aria-invalid={formError ? "true" : "false"}
               aria-describedby={formError ? errorId : undefined}
-              className="tabular-digits mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text"
+              className="tabular-digits mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text md:h-10 md:rounded-[8px]"
               style={{ boxShadow: "var(--shadow-inset)" }}
             />
           </div>
@@ -504,7 +504,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
             placeholder="1–120"
             aria-invalid={formError ? "true" : "false"}
             aria-describedby={formError ? errorId : undefined}
-            className="tabular-digits mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3.5 text-sm text-text transition-colors duration-150 focus:border-text placeholder:text-text-muted"
+            className="tabular-digits mt-2 h-11 w-full rounded-md border border-border-strong bg-surface px-3.5 text-sm text-text transition-colors duration-150 focus:border-text placeholder:text-text-muted md:h-10 md:rounded-[8px]"
             style={{ boxShadow: "var(--shadow-inset)" }}
           />
 
@@ -523,7 +523,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
                     if (formError) setFormError(null);
                   }}
                   aria-pressed={active}
-                  className={`tabular-digits inline-flex min-h-[36px] items-center justify-center rounded-full px-3 text-xs transition-colors duration-150 ${
+                  className={`tabular-digits inline-flex min-h-[36px] items-center justify-center rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                     active
                       ? "bg-accent font-semibold text-accent-fg"
                       : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
@@ -572,7 +572,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
                 setSelectedTagId(null);
               }}
               aria-pressed={selectedTagId === null}
-              className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 ${
+              className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                 selectedTagId === null
                   ? "bg-accent font-semibold text-accent-fg"
                   : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
@@ -594,7 +594,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
                     setSelectedTagId(tag.id);
                   }}
                   aria-pressed={active}
-                  className={`inline-flex min-h-[36px] max-w-[148px] items-center gap-1.5 rounded-full px-3 text-xs transition-colors duration-150 ${
+                  className={`inline-flex min-h-[36px] max-w-[148px] items-center gap-1.5 rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                     active
                       ? "bg-accent font-semibold text-accent-fg"
                       : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
@@ -624,7 +624,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
                   setSelectedTagId(archivedCurrentTag.id);
                 }}
                 aria-pressed={selectedTagId === archivedCurrentTag.id}
-                className={`inline-flex min-h-[36px] max-w-[160px] items-center gap-1.5 rounded-full px-3 text-xs transition-colors duration-150 ${
+                className={`inline-flex min-h-[36px] max-w-[160px] items-center gap-1.5 rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                   selectedTagId === archivedCurrentTag.id
                     ? "bg-accent font-semibold text-accent-fg"
                     : "border border-border bg-surface font-medium text-text-muted hover:text-text-secondary"
@@ -655,7 +655,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
                     setSelectedInterruptReasonId(null);
                   }}
                   aria-pressed={selectedInterruptReasonId === null}
-                  className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 ${
+                  className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                     selectedInterruptReasonId === null
                       ? "bg-accent font-semibold text-accent-fg"
                       : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
@@ -677,7 +677,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
                         setSelectedInterruptReasonId(reason.id);
                       }}
                       aria-pressed={active}
-                      className={`inline-flex min-h-[36px] max-w-[160px] items-center rounded-full px-3 text-xs transition-colors duration-150 ${
+                      className={`inline-flex min-h-[36px] max-w-[160px] items-center rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                         active
                           ? "bg-accent font-semibold text-accent-fg"
                           : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
@@ -700,7 +700,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
                     aria-pressed={
                       selectedInterruptReasonId === archivedCurrentReason.id
                     }
-                    className={`inline-flex min-h-[36px] max-w-[168px] items-center gap-1.5 rounded-full px-3 text-xs transition-colors duration-150 ${
+                    className={`inline-flex min-h-[36px] max-w-[168px] items-center gap-1.5 rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                       selectedInterruptReasonId === archivedCurrentReason.id
                         ? "bg-accent font-semibold text-accent-fg"
                         : "border border-border bg-surface font-medium text-text-muted hover:text-text-secondary"
@@ -748,7 +748,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
             placeholder="记下这段专注的产出或想法…"
             aria-invalid={noteOverLimit || formError ? "true" : "false"}
             aria-describedby={formError ? errorId : undefined}
-            className={`mt-2 w-full resize-none rounded-md border bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-text transition-colors duration-150 placeholder:text-text-muted ${
+            className={`mt-2 w-full resize-none rounded-md border bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-text transition-colors duration-150 placeholder:text-text-muted md:rounded-[8px] ${
               noteOverLimit
                 ? "border-danger-border"
                 : "border-border-strong focus:border-text"
@@ -761,7 +761,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
           <div
             id={errorId}
             role="alert"
-            className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-subtle px-3 py-2.5 text-xs font-medium leading-relaxed text-danger-fg"
+            className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-subtle px-3 py-2.5 text-xs font-medium leading-relaxed text-danger-fg md:rounded-[8px]"
           >
             <AlertCircle
               className="mt-0.5 h-3.5 w-3.5 shrink-0"

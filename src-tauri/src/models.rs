@@ -310,6 +310,10 @@ pub struct HistoryPayload {
     pub used_interrupt_reason_ids: Vec<String>,
     pub has_more: bool,
     pub total_count: u64,
+    #[serde(default)]
+    pub filtered_focus_sec: u64,
+    #[serde(default)]
+    pub filtered_overtime_sec: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

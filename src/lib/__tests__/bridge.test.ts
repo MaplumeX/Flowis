@@ -564,6 +564,8 @@ describe("createMockBridge state machine parity", () => {
       weekStartMs: clock - 86_400_000,
     });
     expect(filtered.totalCount).toBe(1);
+    expect(filtered.filteredFocusSec).toBe(120);
+    expect(filtered.filteredOvertimeSec).toBe(0);
     expect(filtered.sessions[0].id).toBe(ee1.id);
     expect(filtered.usedInterruptReasonIds).toEqual([r2.id]);
 
@@ -574,6 +576,8 @@ describe("createMockBridge state machine parity", () => {
       weekStartMs: clock - 86_400_000,
     });
     expect(unspec.totalCount).toBe(1);
+    expect(unspec.filteredFocusSec).toBe(120);
+    expect(unspec.filteredOvertimeSec).toBe(0);
     expect(unspec.sessions[0].id).toBe(ee2.id);
 
     // Stats reconcile counts and place __none__ last

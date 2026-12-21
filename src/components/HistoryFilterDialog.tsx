@@ -124,7 +124,7 @@ export function HistoryFilterDialog({
               hapticTap();
               setDraft(createDefaultHistoryFilters(now()));
             }}
-            className="inline-flex h-10 items-center justify-center rounded-full px-3 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+            className="inline-flex h-10 items-center justify-center rounded-full px-3 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text md:h-9 md:rounded-[8px]"
           >
             重置
           </motion.button>
@@ -136,7 +136,7 @@ export function HistoryFilterDialog({
                 hapticTap();
                 onClose();
               }}
-              className="inline-flex h-10 items-center justify-center rounded-full px-4 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
+              className="inline-flex h-10 items-center justify-center rounded-full px-4 text-sm font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text md:h-9 md:rounded-[8px]"
             >
               取消
             </motion.button>
@@ -144,7 +144,7 @@ export function HistoryFilterDialog({
               type="submit"
               form={formId}
               whileTap={SNAPPY_TAP}
-              className="inline-flex h-10 items-center justify-center rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover"
+              className="inline-flex h-10 items-center justify-center rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover md:h-9 md:rounded-[8px] md:px-4"
             >
               应用筛选
             </motion.button>
@@ -182,7 +182,7 @@ export function HistoryFilterDialog({
                           : prev.monthValue,
                     }));
                   }}
-                  className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 ${
+                  className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                     active
                       ? "bg-accent font-semibold text-accent-fg"
                       : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
@@ -210,7 +210,7 @@ export function HistoryFilterDialog({
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, monthValue: e.target.value }))
                 }
-                className="tabular-digits mt-1.5 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text"
+                className="tabular-digits mt-1.5 h-11 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-text transition-colors duration-150 focus:border-text md:h-10 md:rounded-[8px]"
                 style={{ boxShadow: "var(--shadow-inset)" }}
               />
             </div>
@@ -242,7 +242,7 @@ export function HistoryFilterDialog({
                           : prev.interruptReasonId,
                     }));
                   }}
-                  className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 ${
+                  className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                     active
                       ? "bg-accent font-semibold text-accent-fg"
                       : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
@@ -270,7 +270,7 @@ export function HistoryFilterDialog({
                   hapticTap();
                   setDraft((prev) => ({ ...prev, interruptReasonId: null }));
                 }}
-                className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 ${
+                className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                   draft.interruptReasonId === null
                     ? "bg-accent font-semibold text-accent-fg"
                     : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
@@ -293,7 +293,7 @@ export function HistoryFilterDialog({
                     interruptReasonId: UNSPECIFIED_INTERRUPT_REASON_ID,
                   }));
                 }}
-                className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 ${
+                className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                   draft.interruptReasonId === UNSPECIFIED_INTERRUPT_REASON_ID
                     ? "bg-accent font-semibold text-accent-fg"
                     : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
@@ -319,7 +319,7 @@ export function HistoryFilterDialog({
                         interruptReasonId: reason.id,
                       }));
                     }}
-                    className={`inline-flex min-h-[36px] max-w-[160px] items-center rounded-full px-3 text-xs transition-colors duration-150 ${
+                    className={`inline-flex min-h-[36px] max-w-[160px] items-center rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                       active
                         ? "bg-accent font-semibold text-accent-fg"
                         : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
@@ -347,7 +347,7 @@ export function HistoryFilterDialog({
                         interruptReasonId: reason.id,
                       }));
                     }}
-                    className={`inline-flex min-h-[36px] max-w-[168px] items-center gap-1.5 rounded-full px-3 text-xs transition-colors duration-150 ${
+                    className={`inline-flex min-h-[36px] max-w-[168px] items-center gap-1.5 rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                       active
                         ? "bg-accent font-semibold text-accent-fg"
                         : "border border-border bg-surface font-medium text-text-muted hover:text-text-secondary"
@@ -388,7 +388,7 @@ export function HistoryFilterDialog({
                 setDraft((prev) => ({ ...prev, search: e.target.value }))
               }
               placeholder="输入关键词搜索备注…"
-              className="h-11 w-full rounded-md border border-border-strong bg-surface pl-9 pr-3.5 text-sm text-text transition-colors duration-150 focus:border-text placeholder:text-text-muted"
+              className="h-11 w-full rounded-md border border-border-strong bg-surface pl-9 pr-3.5 text-sm text-text transition-colors duration-150 focus:border-text placeholder:text-text-muted md:h-10 md:rounded-[8px]"
               style={{ boxShadow: "var(--shadow-inset)" }}
             />
           </div>

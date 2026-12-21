@@ -181,6 +181,8 @@ export interface HistoryPayload {
   usedInterruptReasonIds: string[];
   hasMore: boolean;
   totalCount: number;
+  filteredFocusSec: number;
+  filteredOvertimeSec: number;
 }
 
 export type StatsPeriod = "week" | "month" | "year";
