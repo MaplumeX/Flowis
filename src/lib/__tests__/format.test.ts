@@ -54,18 +54,23 @@ describe("format utilities", () => {
     expect(new Date(weekStartMs).getDay()).toBe(1); // Monday
     expect(new Date(weekStartMs).getDate()).toBe(14);
 
-    const makeSession = (id: string, startedAtMs: number, sec: number): FocusSession => ({
+    const makeSession = (
+      id: string,
+      startedAtMs: number,
+      sec: number,
+      overtimeSec = 0
+    ): FocusSession => ({
       id,
       tagId: null,
       tagName: null,
       tagColorKey: null,
       startedAtMs,
       endedAtMs: startedAtMs + sec * 1000,
-      plannedSec: sec,
+      plannedSec: sec - overtimeSec,
       actualFocusSec: sec,
-      overtimeSec: 0,
+      overtimeSec,
       pausedSec: 0,
-      status: "completed",
+      status: overtimeSec > 0 ? "overtime" : "completed",
       note: null,
       interruptReasonId: null,
       interruptReasonName: null,
@@ -73,7 +78,7 @@ describe("format utilities", () => {
 
     const groups = groupSessionsByDate(
       [
-        makeSession("a", new Date(2026, 11, 16, 10, 0).getTime(), 1500),
+        makeSession("a", new Date(2026, 11, 16, 10, 0).getTime(), 1500, 300),
         makeSession("b", new Date(2026, 11, 15, 20, 0).getTime(), 1800),
         makeSession("c", new Date(2026, 11, 10, 9, 0).getTime(), 1200),
       ],
@@ -82,7 +87,10 @@ describe("format utilities", () => {
 
     expect(groups).toHaveLength(3);
     expect(groups[0].label).toBe("今天");
+    expect(groups[0].totalSec).toBe(1500);
+    expect(groups[0].totalOvertimeSec).toBe(300);
     expect(groups[1].label).toBe("昨天");
+    expect(groups[1].totalOvertimeSec).toBe(0);
     expect(groups[2].label).toContain("12月10日");
   });
 

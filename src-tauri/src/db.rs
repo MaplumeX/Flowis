@@ -1794,12 +1794,19 @@ impl Database {
             format!("WHERE {}", base_clauses.join(" AND "))
         };
 
-        let count_sql = format!("SELECT COUNT(*) FROM focus_sessions s {base_where}");
-        let total_count_i64: i64 =
-            conn.query_row(&count_sql, params_from_iter(base_params.iter()), |row| {
-                row.get(0)
+        let agg_sql = format!(
+            "SELECT COUNT(*),
+                    COALESCE(SUM(s.actual_focus_sec), 0),
+                    COALESCE(SUM(s.overtime_sec), 0)
+             FROM focus_sessions s {base_where}"
+        );
+        let (total_count_i64, filtered_focus_i64, filtered_overtime_i64): (i64, i64, i64) = conn
+            .query_row(&agg_sql, params_from_iter(base_params.iter()), |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?;
         let total_count = total_count_i64.max(0) as u64;
+        let filtered_focus_sec = filtered_focus_i64.max(0) as u64;
+        let filtered_overtime_sec = filtered_overtime_i64.max(0) as u64;
 
         let mut list_clauses = base_clauses;
         let mut list_params = base_params;
@@ -1881,6 +1888,8 @@ impl Database {
             used_interrupt_reason_ids,
             has_more,
             total_count,
+            filtered_focus_sec,
+            filtered_overtime_sec,
         })
     }
 
@@ -3547,6 +3556,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(p1.total_count, 4);
+        assert_eq!(p1.filtered_focus_sec, 6600);
+        assert_eq!(p1.filtered_overtime_sec, 600);
         assert!(p1.has_more);
         assert_eq!(p1.sessions.len(), 2);
         assert_eq!(p1.sessions[0].id, "s-ot");
@@ -3565,6 +3576,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(p2.total_count, 4);
+        assert_eq!(p2.filtered_focus_sec, 6600);
+        assert_eq!(p2.filtered_overtime_sec, 600);
         assert!(!p2.has_more);
         assert_eq!(p2.sessions[0].id, "s-b");
         assert_eq!(p2.sessions[1].id, "s-a");
@@ -3579,6 +3592,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(search_res.total_count, 1);
+        assert_eq!(search_res.filtered_focus_sec, 1500);
+        assert_eq!(search_res.filtered_overtime_sec, 0);
         assert_eq!(search_res.sessions[0].id, "s-b");
 
         // Status + date range filters keep used_tag_ids global.
@@ -3593,6 +3608,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(status_res.total_count, 1);
+        assert_eq!(status_res.filtered_focus_sec, 2100);
+        assert_eq!(status_res.filtered_overtime_sec, 600);
         assert_eq!(status_res.sessions[0].id, "s-ot");
         assert_eq!(status_res.used_tag_ids, vec![t1.id]);
     }

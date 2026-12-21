@@ -1115,6 +1115,14 @@ export function createMockBridge(options?: {
       });
 
       const totalCount = filtered.length;
+      const filteredFocusSec = filtered.reduce(
+        (acc, s) => acc + s.actualFocusSec,
+        0
+      );
+      const filteredOvertimeSec = filtered.reduce(
+        (acc, s) => acc + s.overtimeSec,
+        0
+      );
       const afterCursor =
         query.cursorStartedAtMs !== undefined &&
         query.cursorStartedAtMs !== null &&
@@ -1159,6 +1167,8 @@ export function createMockBridge(options?: {
         usedInterruptReasonIds,
         hasMore,
         totalCount,
+        filteredFocusSec,
+        filteredOvertimeSec,
       };
     },
     async getStats(query) {

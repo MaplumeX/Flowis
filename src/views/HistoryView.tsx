@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LayoutGroup, motion } from "motion/react";
+import { motion } from "motion/react";
 import {
   AlertCircle,
   Archive,
   ArrowLeft,
+  ChevronDown,
   Clock,
-  ListFilter,
   Search,
   SlidersHorizontal,
   X,
@@ -24,10 +24,11 @@ import {
   getHistoryDatePresetLabel,
   getHistoryDateRangeBounds,
   getLocalDayAndWeekBounds,
+  toLocalMonthInputValue,
 } from "../lib/format";
 import { useIsWideViewport } from "../hooks/useIsWideViewport";
 import { hapticTap } from "../lib/haptics";
-import { INDICATOR_SPRING, SNAPPY_TAP } from "../lib/motion";
+import { SNAPPY_TAP } from "../lib/motion";
 import {
   getPreviewStateOverride,
   type FocusBridge,
@@ -38,6 +39,7 @@ import {
   TAG_COLOR_VAR,
   UNSPECIFIED_INTERRUPT_REASON_ID,
   type FocusSession,
+  type HistoryDatePreset,
   type HistoryPayload,
   type InterruptReason,
   type SessionStatusFilter,
@@ -61,7 +63,6 @@ interface HistoryViewProps {
   onCloseBackfill?: () => void;
   onSessionDeleted?: (session: FocusSession) => void;
   onDataMutated?: () => void;
-  onOpenMatters: () => void;
   onGoToTimer: () => void;
   onReturnToStats?: () => void;
 }
@@ -80,6 +81,8 @@ const EMPTY_HISTORY: HistoryPayload = {
   usedInterruptReasonIds: [],
   hasMore: false,
   totalCount: 0,
+  filteredFocusSec: 0,
+  filteredOvertimeSec: 0,
 };
 
 const STATUS_LABEL: Record<SessionStatusFilter, string> = {
@@ -89,6 +92,31 @@ const STATUS_LABEL: Record<SessionStatusFilter, string> = {
   early_ended: "提前结束",
 };
 
+const DATE_PRESET_OPTIONS: readonly {
+  value: HistoryDatePreset;
+  label: string;
+}[] = [
+  { value: "all", label: "全部时间" },
+  { value: "today", label: "今天" },
+  { value: "last_7d", label: "近 7 天" },
+  { value: "last_30d", label: "近 30 天" },
+  { value: "month", label: "指定月份" },
+];
+
+const STATUS_OPTIONS: readonly {
+  value: SessionStatusFilter;
+  label: string;
+}[] = [
+  { value: "all", label: "全部状态" },
+  { value: "completed", label: "已完成" },
+  { value: "overtime", label: "含心流" },
+  { value: "early_ended", label: "提前结束" },
+];
+
+// Borderless editorial timeline view with a single hairline filter bar: replaces the
+// horizontal pill carousel and boxed cards with compact inline dropdown triggers across
+// mobile and desktop inside a bounded 720px reading column.
+// See ADR 2026-12-21-history-daily-ledger-redesign.
 export function HistoryView({
   bridge,
   tags,
@@ -105,7 +133,6 @@ export function HistoryView({
   onCloseBackfill,
   onSessionDeleted,
   onDataMutated,
-  onOpenMatters,
   onGoToTimer,
   onReturnToStats,
 }: HistoryViewProps) {
@@ -135,6 +162,8 @@ export function HistoryView({
     interruptReasonId: initialInterruptReasonId ?? null,
   }));
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (initialFilter !== undefined) {
@@ -156,13 +185,22 @@ export function HistoryView({
     });
   }, [initialStatusFilter, initialInterruptReasonId]);
 
+  useEffect(() => {
+    if (isWide && filterDialogOpen) {
+      setFilterDialogOpen(false);
+    }
+  }, [isWide, filterDialogOpen]);
+
   const [data, setData] = useState<HistoryPayload>(EMPTY_HISTORY);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [editingSession, setEditingSession] = useState<FocusSession | null>(null);
+  const [editingSession, setEditingSession] = useState<FocusSession | null>(
+    null
+  );
   const [pendingDeleteSession, setPendingDeleteSession] =
     useState<FocusSession | null>(null);
   const [deletingSession, setDeletingSession] = useState(false);
@@ -220,6 +258,7 @@ export function HistoryView({
     const seq = ++requestSeqRef.current;
     setLoadMoreError(null);
     if (previewState === "loading") {
+      setHasLoadedOnce(false);
       setLoading(true);
       setError(null);
       return;
@@ -231,6 +270,7 @@ export function HistoryView({
     }
     if (previewState === "empty") {
       setLoading(false);
+      setHasLoadedOnce(true);
       setError(null);
       setData(EMPTY_HISTORY);
       return;
@@ -241,6 +281,7 @@ export function HistoryView({
       const payload = await bridge.getHistory(buildQuery());
       if (seq !== requestSeqRef.current) return;
       setData(payload);
+      setHasLoadedOnce(true);
     } catch (e) {
       if (seq !== requestSeqRef.current) return;
       setError(e instanceof Error ? e.message : "暂时无法读取本地数据");
@@ -252,7 +293,12 @@ export function HistoryView({
   }, [bridge, buildQuery, previewState]);
 
   const handleLoadMore = useCallback(async () => {
-    if (loading || loadingMore || !data.hasMore || data.sessions.length === 0) {
+    if (
+      loading ||
+      loadingMore ||
+      !data.hasMore ||
+      data.sessions.length === 0
+    ) {
       return;
     }
     const seq = requestSeqRef.current;
@@ -304,13 +350,62 @@ export function HistoryView({
     [tags]
   );
 
-  // Archived matters with historical sessions remain filterable at the tail of the rail
-  // while staying hidden from daily timer selection.
+  // Archived matters with historical sessions remain filterable while staying hidden from timer selection.
   // See ADR 2026-12-18-matter-management-and-dialog-redesign.
   const archivedFilterTags = useMemo(() => {
     const usedSet = new Set(data.usedTagIds);
     return tags.filter((t) => t.archivedAtMs !== null && usedSet.has(t.id));
   }, [tags, data.usedTagIds]);
+
+  const selectedTag = useMemo(() => {
+    if (!selectedFilter || selectedFilter === "__untagged__") return null;
+    return tags.find((t) => t.id === selectedFilter) ?? null;
+  }, [selectedFilter, tags]);
+
+  const matterTriggerLabel = useMemo(() => {
+    if (selectedFilter === null) return "全部事项";
+    if (selectedFilter === "__untagged__") return "无事项";
+    return selectedTag?.name ?? "全部事项";
+  }, [selectedFilter, selectedTag]);
+
+  const activeInterruptReasons = useMemo(
+    () => interruptReasons.filter((r) => r.archivedAtMs === null),
+    [interruptReasons]
+  );
+
+  const archivedFilterReasons = useMemo(() => {
+    const usedSet = new Set(data.usedInterruptReasonIds);
+    return interruptReasons.filter(
+      (r) => r.archivedAtMs !== null && usedSet.has(r.id)
+    );
+  }, [interruptReasons, data.usedInterruptReasonIds]);
+
+  const showDesktopReasonSelect =
+    (extraFilters.statusFilter === "all" ||
+      extraFilters.statusFilter === "early_ended") &&
+    (activeInterruptReasons.length > 0 ||
+      archivedFilterReasons.length > 0 ||
+      extraFilters.statusFilter === "early_ended");
+
+  const reasonTriggerLabel = useMemo(() => {
+    if (extraFilters.interruptReasonId === null) return "全部早退原因";
+    if (extraFilters.interruptReasonId === UNSPECIFIED_INTERRUPT_REASON_ID) {
+      return "未记录原因";
+    }
+    return (
+      interruptReasons.find((r) => r.id === extraFilters.interruptReasonId)
+        ?.name ?? "全部早退原因"
+    );
+  }, [extraFilters.interruptReasonId, interruptReasons]);
+
+  const dateTriggerLabel = useMemo(
+    () =>
+      getHistoryDatePresetLabel(
+        extraFilters.datePreset,
+        extraFilters.monthValue
+      ),
+    [extraFilters.datePreset, extraFilters.monthValue]
+  );
 
   const hasExtraFilters = hasActiveHistoryFilters(extraFilters);
   const hasAnyFilter = selectedFilter !== null || hasExtraFilters;
@@ -347,9 +442,13 @@ export function HistoryView({
     return chips;
   }, [extraFilters, interruptReasons]);
 
+  const activeExtraFilterCount = activeFilterChips.length;
+  const maxMonth = toLocalMonthInputValue(Date.now());
+
   const clearAllFilters = () => {
     setSelectedFilter(null);
     setExtraFilters(createDefaultHistoryFilters());
+    setMobileSearchOpen(false);
   };
 
   const handleConfirmDeleteSession = async () => {
@@ -408,19 +507,48 @@ export function HistoryView({
     return null;
   }, [selectedFilter, activeFilterTags]);
 
+  const showInitialSkeleton = loading && !hasLoadedOnce;
+
   const isGlobalEmpty =
     !loading && !error && !hasAnyFilter && data.sessions.length === 0;
 
   const isFilteredEmpty =
     !loading && !error && hasAnyFilter && data.sessions.length === 0;
 
+  const showMobileInlineSearch =
+    !isWide && (mobileSearchOpen || extraFilters.search.trim().length > 0);
+
+  const mobileSecondaryChips = useMemo(() => {
+    const chips: string[] = [];
+    if (extraFilters.statusFilter !== "all") {
+      chips.push(STATUS_LABEL[extraFilters.statusFilter]);
+    }
+    if (extraFilters.interruptReasonId !== null) {
+      if (extraFilters.interruptReasonId === UNSPECIFIED_INTERRUPT_REASON_ID) {
+        chips.push("早退原因：未记录原因");
+      } else {
+        const reasonName = interruptReasons.find(
+          (r) => r.id === extraFilters.interruptReasonId
+        )?.name;
+        if (reasonName) {
+          chips.push(`早退原因：${reasonName}`);
+        }
+      }
+    }
+    const trimmed = extraFilters.search.trim();
+    if (trimmed && !showMobileInlineSearch) {
+      chips.push(`备注含“${trimmed}”`);
+    }
+    return chips;
+  }, [extraFilters, interruptReasons, showMobileInlineSearch]);
+
   return (
-    <div className="mx-auto flex w-full max-w-[820px] flex-1 flex-col gap-6 pt-4 pb-8">
+    <div className="mx-auto flex w-full max-w-[720px] flex-1 flex-col gap-4 pt-3 pb-8">
       {/* Error banner */}
       {error && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 rounded-md border border-danger-border bg-danger-subtle px-4 py-3.5 text-sm text-danger-fg"
+          className="flex items-center justify-between gap-3 rounded-md border border-danger-border bg-danger-subtle px-4 py-3.5 text-sm text-danger-fg md:rounded-[8px]"
         >
           <div className="flex min-w-0 items-center gap-2.5">
             <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={2} />
@@ -433,14 +561,14 @@ export function HistoryView({
               hapticTap(bridge);
               void loadHistory();
             }}
-            className="inline-flex min-h-[36px] shrink-0 items-center rounded-full px-3 text-xs font-semibold text-danger-fg transition-colors duration-150 hover:bg-surface-raised/60"
+            className="inline-flex min-h-[36px] shrink-0 items-center rounded-full px-3 text-xs font-semibold text-danger-fg transition-colors duration-150 hover:bg-surface-raised/60 md:min-h-[32px] md:rounded-[6px]"
           >
             重新加载
           </motion.button>
         </div>
       )}
 
-      {/* Global Empty State (hides filters & redundant summary per design system) */}
+      {/* Global Empty State (hides filters & masthead per design system) */}
       {isGlobalEmpty ? (
         <section
           aria-label="空记录状态"
@@ -483,271 +611,365 @@ export function HistoryView({
         </section>
       ) : !error ? (
         <>
-          {/* Today & Week Unified Summary Card */}
-          <SummaryCard summary={data.summary} loading={loading} />
+          {/* Borderless Editorial Masthead */}
+          <SummaryCard
+            summary={data.summary}
+            loading={showInitialSkeleton}
+            filtered={hasAnyFilter}
+            filteredCount={data.totalCount}
+            filteredFocusSec={data.filteredFocusSec}
+            filteredOvertimeSec={data.filteredOvertimeSec}
+            onClearFilters={clearAllFilters}
+          />
 
-          {/* Matter Filter Bar + Desktop Inline Search/Status Toolbar */}
-          {!loading && (
-            <div className="flex flex-col gap-2.5">
-              {/* Inline desktop search + status filter row (mutually exclusive with mobile icon controls) */}
-              {isWide && (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    {onReturnToStats && (
-                      <button
-                        type="button"
-                        onClick={onReturnToStats}
-                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[8px] border border-border bg-surface-raised px-2.5 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
-                      >
-                        <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.85} />
-                        <span>返回统计</span>
-                      </button>
-                    )}
-
-                    <div className="relative flex h-8 w-56 items-center rounded-[8px] border border-border-strong bg-surface-raised transition-colors duration-150 focus-within:border-text">
-                      <Search
-                        className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-text-muted"
-                        strokeWidth={1.85}
-                        aria-hidden="true"
-                      />
-                      <input
-                        type="text"
-                        aria-label="搜索专注备注"
-                        value={extraFilters.search}
-                        placeholder="搜索备注关键词…"
-                        onChange={(e) =>
-                          setExtraFilters((prev) => ({
-                            ...prev,
-                            search: e.target.value,
-                          }))
-                        }
-                        className="h-full w-full bg-transparent pl-8 pr-7 text-xs text-text placeholder:text-text-muted"
-                      />
-                      {extraFilters.search && (
-                        <button
-                          type="button"
-                          aria-label="清除搜索"
-                          onClick={() =>
-                            setExtraFilters((prev) => ({ ...prev, search: "" }))
-                          }
-                          className="absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-[6px] text-text-muted hover:bg-surface-sunken hover:text-text"
-                        >
-                          <X className="h-3 w-3" strokeWidth={2} />
-                        </button>
-                      )}
-                    </div>
-
-                    <div
-                      role="group"
-                      aria-label="按状态筛选"
-                      className="inline-flex items-center gap-0.5 rounded-[8px] border border-border bg-surface-sunken p-0.5"
+          {/* Single Hairline Filter Toolbar (zero pill carousel, zero boxed cards) */}
+          {showInitialSkeleton ? (
+            <div
+              className="flex items-center justify-between border-y border-border py-2.5"
+              aria-hidden="true"
+            >
+              <div className="flex items-center gap-4">
+                <div className="h-4 w-16 animate-pulse rounded-md bg-accent-subtle" />
+                <div className="h-4 w-16 animate-pulse rounded-md bg-accent-subtle" />
+              </div>
+              <div className="h-4 w-12 animate-pulse rounded-md bg-accent-subtle" />
+            </div>
+          ) : (
+            <div className="flex flex-col">
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-y border-border py-1 md:py-1.5">
+                {/* Left filter dropdown triggers */}
+                <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+                  {isWide && onReturnToStats && (
+                    <button
+                      type="button"
+                      onClick={onReturnToStats}
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[6px] pr-2 text-xs font-medium text-text-secondary transition-colors duration-150 hover:text-text"
                     >
-                      {(
-                        [
-                          { value: "all", label: "全部" },
-                          { value: "completed", label: "已完成" },
-                          { value: "overtime", label: "含心流" },
-                          { value: "early_ended", label: "提前结束" },
-                        ] as const
-                      ).map((opt) => {
-                        const active = extraFilters.statusFilter === opt.value;
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() =>
-                              setExtraFilters((prev) => ({
-                                ...prev,
-                                statusFilter: opt.value,
-                              }))
-                            }
-                            className={`inline-flex h-7 items-center rounded-[6px] px-2.5 text-xs transition-colors duration-150 ${
-                              active
-                                ? "bg-surface-raised font-semibold text-text"
-                                : "font-medium text-text-muted hover:text-text-secondary"
-                            }`}
-                            style={
-                              active ? { boxShadow: "var(--shadow-sm)" } : undefined
-                            }
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                      <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.85} />
+                      <span>返回统计</span>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => setFilterDialogOpen(true)}
-                    className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border px-2.5 text-xs font-medium transition-colors duration-150 ${
-                      extraFilters.datePreset !== "all" ||
-                      extraFilters.interruptReasonId !== null
-                        ? "border-border-strong bg-accent-subtle text-text"
-                        : "border-border bg-surface-raised text-text-secondary hover:bg-accent-subtle hover:text-text"
+                  {/* Matter transparent native select */}
+                  <div
+                    className={`relative inline-flex min-h-[38px] max-w-[152px] items-center rounded-[6px] transition-colors duration-150 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-text md:min-h-[32px] ${
+                      selectedFilter !== null
+                        ? "font-semibold text-text"
+                        : "font-medium text-text-secondary hover:text-text"
                     }`}
                   >
-                    <ListFilter className="h-3.5 w-3.5" strokeWidth={1.85} />
-                    <span>
-                      {extraFilters.datePreset !== "all"
-                        ? getHistoryDatePresetLabel(
-                            extraFilters.datePreset,
-                            extraFilters.monthValue
-                          )
-                        : "更多筛选"}
-                    </span>
-                  </button>
-                </div>
-              )}
-
-              <div className="flex items-center gap-1.5">
-                <LayoutGroup id="history-tag-filters">
-                  <div
-                    className="no-scrollbar flex flex-1 items-center gap-2 overflow-x-auto py-0.5 md:gap-1.5"
-                    role="tablist"
-                    aria-label="按事项筛选专注记录"
-                  >
-                    <motion.button
-                      type="button"
-                      role="tab"
-                      aria-selected={selectedFilter === null}
-                      whileTap={SNAPPY_TAP}
-                      onClick={() => {
-                        hapticTap(bridge);
-                        setSelectedFilter(null);
-                      }}
-                      className={`relative inline-flex min-h-[40px] shrink-0 items-center rounded-full px-3.5 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
-                        selectedFilter === null
-                          ? "font-semibold text-accent-fg"
-                          : "bg-accent-subtle font-medium text-text-secondary hover:text-text"
-                      }`}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none inline-flex min-w-0 items-center gap-1.5 text-xs"
                     >
-                      {selectedFilter === null && (
-                        <motion.span
-                          layout="position"
-                          layoutId="history-filter-active"
-                          transition={INDICATOR_SPRING}
-                          aria-hidden="true"
-                          className="absolute inset-0 rounded-full bg-accent md:rounded-[6px]"
-                        />
-                      )}
-                      <span className="relative z-10">全部</span>
-                    </motion.button>
-
-                    <motion.button
-                      type="button"
-                      role="tab"
-                      aria-selected={selectedFilter === "__untagged__"}
-                      whileTap={SNAPPY_TAP}
-                      onClick={() => {
-                        hapticTap(bridge);
-                        setSelectedFilter("__untagged__");
-                      }}
-                      className={`relative inline-flex min-h-[40px] shrink-0 items-center rounded-full px-3.5 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
-                        selectedFilter === "__untagged__"
-                          ? "font-semibold text-accent-fg"
-                          : "bg-accent-subtle font-medium text-text-secondary hover:text-text"
-                      }`}
-                    >
-                      {selectedFilter === "__untagged__" && (
-                        <motion.span
-                          layout="position"
-                          layoutId="history-filter-active"
-                          transition={INDICATOR_SPRING}
-                          aria-hidden="true"
-                          className="absolute inset-0 rounded-full bg-accent md:rounded-[6px]"
-                        />
-                      )}
-                      <span className="relative z-10">无事项</span>
-                    </motion.button>
-
-                    {activeFilterTags.map((tag) => {
-                      const active = selectedFilter === tag.id;
-                      return (
-                        <motion.button
-                          key={tag.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          title={tag.name}
-                          whileTap={SNAPPY_TAP}
-                          onClick={() => {
-                            hapticTap(bridge);
-                            setSelectedFilter(tag.id);
-                          }}
-                          className={`relative inline-flex min-h-[40px] max-w-[140px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
-                            active
-                              ? "font-semibold text-accent-fg"
-                              : "bg-accent-subtle font-medium text-text-secondary hover:text-text"
-                          }`}
-                        >
-                          {active && (
-                            <motion.span
-                              layout="position"
-                              layoutId="history-filter-active"
-                              transition={INDICATOR_SPRING}
-                              aria-hidden="true"
-                              className="absolute inset-0 rounded-full bg-accent md:rounded-[6px]"
-                            />
-                          )}
-                          <span
-                            className="relative z-10 h-2 w-2 shrink-0 rounded-full"
-                            style={{
-                              backgroundColor: active
-                                ? "currentColor"
-                                : TAG_COLOR_VAR[tag.colorKey],
-                            }}
-                            aria-hidden="true"
-                          />
-                          <span className="relative z-10 truncate">{tag.name}</span>
-                        </motion.button>
-                      );
-                    })}
-
-                    {archivedFilterTags.map((tag) => {
-                      const active = selectedFilter === tag.id;
-                      return (
-                        <motion.button
-                          key={tag.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          title={`${tag.name}（已归档）`}
-                          whileTap={SNAPPY_TAP}
-                          onClick={() => {
-                            hapticTap(bridge);
-                            setSelectedFilter(tag.id);
-                          }}
-                          className={`relative inline-flex min-h-[40px] max-w-[152px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
-                            active
-                              ? "font-semibold text-accent-fg"
-                              : "border border-border bg-surface font-medium text-text-muted hover:text-text-secondary"
-                          }`}
-                        >
-                          {active && (
-                            <motion.span
-                              layout="position"
-                              layoutId="history-filter-active"
-                              transition={INDICATOR_SPRING}
-                              aria-hidden="true"
-                              className="absolute inset-0 rounded-full bg-accent md:rounded-[6px]"
-                            />
-                          )}
+                      {selectedTag &&
+                        (selectedTag.archivedAtMs !== null ? (
                           <Archive
-                            className="relative z-10 h-3 w-3 shrink-0"
-                            strokeWidth={1.75}
-                            aria-hidden="true"
+                            className="h-3 w-3 shrink-0 text-text-muted"
+                            strokeWidth={1.8}
                           />
-                          <span className="relative z-10 truncate">{tag.name}</span>
-                        </motion.button>
-                      );
-                    })}
+                        ) : (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor:
+                                TAG_COLOR_VAR[selectedTag.colorKey],
+                            }}
+                          />
+                        ))}
+                      <span className="truncate">{matterTriggerLabel}</span>
+                      <ChevronDown
+                        className="h-3.5 w-3.5 shrink-0 text-text-muted"
+                        strokeWidth={1.85}
+                      />
+                    </span>
+                    <select
+                      aria-label="按事项筛选专注记录"
+                      value={selectedFilter ?? ""}
+                      onChange={(e) => {
+                        hapticTap(bridge);
+                        const val = e.target.value;
+                        setSelectedFilter(val === "" ? null : val);
+                      }}
+                      className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0"
+                    >
+                      <option
+                        value=""
+                        className="bg-surface-raised text-text"
+                      >
+                        全部事项
+                      </option>
+                      <option
+                        value="__untagged__"
+                        className="bg-surface-raised text-text"
+                      >
+                        无事项
+                      </option>
+                      {activeFilterTags.map((tag) => (
+                        <option
+                          key={tag.id}
+                          value={tag.id}
+                          className="bg-surface-raised text-text"
+                        >
+                          {tag.name}
+                        </option>
+                      ))}
+                      {archivedFilterTags.map((tag) => (
+                        <option
+                          key={tag.id}
+                          value={tag.id}
+                          className="bg-surface-raised text-text"
+                        >
+                          {tag.name}（已归档）
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                </LayoutGroup>
 
-                {!isWide && (
-                  <div className="flex shrink-0 items-center gap-0.5">
+                  {/* Time range transparent native select */}
+                  <div
+                    className={`relative inline-flex min-h-[38px] shrink-0 items-center rounded-[6px] transition-colors duration-150 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-text md:min-h-[32px] ${
+                      extraFilters.datePreset !== "all"
+                        ? "font-semibold text-text"
+                        : "font-medium text-text-secondary hover:text-text"
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none inline-flex items-center gap-1 text-xs"
+                    >
+                      <span>{dateTriggerLabel}</span>
+                      <ChevronDown
+                        className="h-3.5 w-3.5 shrink-0 text-text-muted"
+                        strokeWidth={1.85}
+                      />
+                    </span>
+                    <select
+                      aria-label="按时间范围筛选"
+                      value={extraFilters.datePreset}
+                      onChange={(e) => {
+                        hapticTap(bridge);
+                        const nextPreset = e.target.value as HistoryDatePreset;
+                        setExtraFilters((prev) => ({
+                          ...prev,
+                          datePreset: nextPreset,
+                          monthValue:
+                            nextPreset === "month" && !prev.monthValue
+                              ? toLocalMonthInputValue(Date.now())
+                              : prev.monthValue,
+                        }));
+                      }}
+                      className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0"
+                    >
+                      {DATE_PRESET_OPTIONS.map((opt) => (
+                        <option
+                          key={opt.value}
+                          value={opt.value}
+                          className="bg-surface-raised text-text"
+                        >
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Desktop inline month picker when month preset active */}
+                  {isWide && extraFilters.datePreset === "month" && (
+                    <input
+                      type="month"
+                      aria-label="选择筛选月份"
+                      max={maxMonth}
+                      value={extraFilters.monthValue}
+                      onChange={(e) =>
+                        setExtraFilters((prev) => ({
+                          ...prev,
+                          monthValue: e.target.value,
+                        }))
+                      }
+                      className="tabular-digits h-7 shrink-0 border-b border-border-strong bg-transparent px-1 text-xs font-medium text-text transition-colors duration-150 focus:border-text"
+                    />
+                  )}
+
+                  {/* Desktop inline Status transparent select */}
+                  {isWide && (
+                    <div
+                      className={`relative inline-flex min-h-[32px] shrink-0 items-center rounded-[6px] transition-colors duration-150 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-text ${
+                        extraFilters.statusFilter !== "all"
+                          ? "font-semibold text-text"
+                          : "font-medium text-text-secondary hover:text-text"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none inline-flex items-center gap-1 text-xs"
+                      >
+                        <span>{STATUS_LABEL[extraFilters.statusFilter]}</span>
+                        <ChevronDown
+                          className="h-3.5 w-3.5 shrink-0 text-text-muted"
+                          strokeWidth={1.85}
+                        />
+                      </span>
+                      <select
+                        aria-label="按状态筛选"
+                        value={extraFilters.statusFilter}
+                        onChange={(e) => {
+                          const nextStatus = e.target
+                            .value as SessionStatusFilter;
+                          setExtraFilters((prev) => ({
+                            ...prev,
+                            statusFilter: nextStatus,
+                            interruptReasonId:
+                              nextStatus === "completed" ||
+                              nextStatus === "overtime"
+                                ? null
+                                : prev.interruptReasonId,
+                          }));
+                        }}
+                        className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0"
+                      >
+                        {STATUS_OPTIONS.map((opt) => (
+                          <option
+                            key={opt.value}
+                            value={opt.value}
+                            className="bg-surface-raised text-text"
+                          >
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {/* Desktop inline Interruption Reason transparent select */}
+                  {isWide && showDesktopReasonSelect && (
+                    <div
+                      className={`relative inline-flex min-h-[32px] max-w-[168px] items-center rounded-[6px] transition-colors duration-150 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-text ${
+                        extraFilters.interruptReasonId !== null
+                          ? "font-semibold text-text"
+                          : "font-medium text-text-secondary hover:text-text"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none inline-flex min-w-0 items-center gap-1 text-xs"
+                      >
+                        <span className="truncate">{reasonTriggerLabel}</span>
+                        <ChevronDown
+                          className="h-3.5 w-3.5 shrink-0 text-text-muted"
+                          strokeWidth={1.85}
+                        />
+                      </span>
+                      <select
+                        aria-label="按早退原因筛选"
+                        value={extraFilters.interruptReasonId ?? ""}
+                        onChange={(e) => {
+                          const val = e.target.value || null;
+                          setExtraFilters((prev) => ({
+                            ...prev,
+                            statusFilter:
+                              val !== null ? "early_ended" : prev.statusFilter,
+                            interruptReasonId: val,
+                          }));
+                        }}
+                        className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0"
+                      >
+                        <option
+                          value=""
+                          className="bg-surface-raised text-text"
+                        >
+                          全部早退原因
+                        </option>
+                        <option
+                          value={UNSPECIFIED_INTERRUPT_REASON_ID}
+                          className="bg-surface-raised text-text"
+                        >
+                          未记录原因
+                        </option>
+                        {activeInterruptReasons.map((reason) => (
+                          <option
+                            key={reason.id}
+                            value={reason.id}
+                            className="bg-surface-raised text-text"
+                          >
+                            {reason.name}
+                          </option>
+                        ))}
+                        {archivedFilterReasons.map((reason) => (
+                          <option
+                            key={reason.id}
+                            value={reason.id}
+                            className="bg-surface-raised text-text"
+                          >
+                            {reason.name}（已归档）
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                {/* Right controls: borderless search on desktop, compact search + filter on mobile */}
+                {isWide ? (
+                  <div className="relative flex h-8 w-[184px] shrink-0 items-center border-b border-transparent transition-colors duration-150 focus-within:border-text">
+                    <Search
+                      className="pointer-events-none absolute left-0.5 h-3.5 w-3.5 text-text-muted"
+                      strokeWidth={1.85}
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="text"
+                      aria-label="搜索专注备注"
+                      value={extraFilters.search}
+                      placeholder="搜索备注…"
+                      onChange={(e) =>
+                        setExtraFilters((prev) => ({
+                          ...prev,
+                          search: e.target.value,
+                        }))
+                      }
+                      className="h-full w-full bg-transparent pl-6 pr-6 text-xs text-text placeholder:text-text-muted"
+                    />
+                    {extraFilters.search && (
+                      <button
+                        type="button"
+                        aria-label="清除搜索"
+                        onClick={() =>
+                          setExtraFilters((prev) => ({ ...prev, search: "" }))
+                        }
+                        className="absolute right-0 inline-flex h-5 w-5 items-center justify-center rounded-[6px] text-text-muted hover:bg-accent-subtle hover:text-text"
+                      >
+                        <X className="h-3 w-3" strokeWidth={2} />
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex shrink-0 items-center gap-1">
+                    <motion.button
+                      type="button"
+                      whileTap={SNAPPY_TAP}
+                      aria-label="展开备注搜索"
+                      aria-expanded={showMobileInlineSearch}
+                      onClick={() => {
+                        hapticTap(bridge);
+                        setMobileSearchOpen((prev) => {
+                          const next = !prev;
+                          if (next) {
+                            requestAnimationFrame(() =>
+                              mobileSearchInputRef.current?.focus()
+                            );
+                          }
+                          return next;
+                        });
+                      }}
+                      className={`inline-flex h-9 w-9 items-center justify-center rounded-[8px] transition-colors duration-150 ${
+                        showMobileInlineSearch
+                          ? "text-text"
+                          : "text-text-muted hover:bg-accent-subtle hover:text-text"
+                      }`}
+                    >
+                      <Search className="h-4 w-4" strokeWidth={1.85} />
+                    </motion.button>
+
                     <motion.button
                       type="button"
                       whileTap={SNAPPY_TAP}
@@ -756,56 +978,103 @@ export function HistoryView({
                         setFilterDialogOpen(true);
                       }}
                       aria-label={
-                        hasExtraFilters ? "筛选记录（已启用筛选条件）" : "筛选记录"
+                        activeExtraFilterCount > 0
+                          ? `筛选记录（已启用 ${activeExtraFilterCount} 项筛选）`
+                          : "筛选记录"
                       }
-                      title="筛选"
-                      className={`relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-accent-subtle hover:text-text ${
-                        hasExtraFilters ? "text-text" : "text-text-muted"
+                      className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-xs transition-colors duration-150 hover:bg-accent-subtle ${
+                        activeExtraFilterCount > 0
+                          ? "font-semibold text-text"
+                          : "font-medium text-text-secondary hover:text-text"
                       }`}
                     >
-                      <ListFilter className="h-4 w-4" strokeWidth={1.85} />
-                      {hasExtraFilters && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accent ring-2 ring-surface"
-                        />
+                      <SlidersHorizontal
+                        className="h-3.5 w-3.5 shrink-0"
+                        strokeWidth={1.85}
+                        aria-hidden="true"
+                      />
+                      <span>筛选</span>
+                      {activeExtraFilterCount > 0 && (
+                        <span className="tabular-digits inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-fg">
+                          {activeExtraFilterCount}
+                        </span>
                       )}
-                    </motion.button>
-
-                    <motion.button
-                      type="button"
-                      whileTap={SNAPPY_TAP}
-                      onClick={() => {
-                        hapticTap(bridge);
-                        onOpenMatters();
-                      }}
-                      aria-label="管理事项"
-                      title="管理事项"
-                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-text-muted transition-colors duration-150 hover:bg-accent-subtle hover:text-text"
-                    >
-                      <SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} />
                     </motion.button>
                   </div>
                 )}
               </div>
 
-              {activeFilterChips.length > 0 && (
+              {/* Mobile expandable borderless search row */}
+              {showMobileInlineSearch && (
+                <div className="relative flex items-center gap-2 border-b border-border py-2">
+                  <Search
+                    className="h-3.5 w-3.5 shrink-0 text-text-muted"
+                    strokeWidth={1.85}
+                    aria-hidden="true"
+                  />
+                  <input
+                    ref={mobileSearchInputRef}
+                    type="search"
+                    aria-label="搜索专注备注"
+                    value={extraFilters.search}
+                    placeholder="搜索备注关键词…"
+                    onChange={(e) =>
+                      setExtraFilters((prev) => ({
+                        ...prev,
+                        search: e.target.value,
+                      }))
+                    }
+                    className="h-7 min-w-0 flex-1 bg-transparent text-xs text-text placeholder:text-text-muted"
+                  />
+                  <button
+                    type="button"
+                    aria-label="清除搜索"
+                    onClick={() => {
+                      setExtraFilters((prev) => ({ ...prev, search: "" }));
+                      setMobileSearchOpen(false);
+                    }}
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-text-muted hover:bg-accent-subtle hover:text-text"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={2} />
+                  </button>
+                </div>
+              )}
+
+              {/* Mobile inline month picker when month preset active */}
+              {!isWide && extraFilters.datePreset === "month" && (
+                <div className="flex items-center justify-between gap-3 border-b border-border py-2 text-xs">
+                  <span className="font-medium text-text-muted">指定月份</span>
+                  <input
+                    type="month"
+                    aria-label="选择筛选月份"
+                    max={maxMonth}
+                    value={extraFilters.monthValue}
+                    onChange={(e) =>
+                      setExtraFilters((prev) => ({
+                        ...prev,
+                        monthValue: e.target.value,
+                      }))
+                    }
+                    className="tabular-digits h-7 border-b border-border-strong bg-transparent px-1 text-xs font-medium text-text focus:border-text"
+                  />
+                </div>
+              )}
+
+              {/* Mobile secondary active filter text line (status / early-exit reason) */}
+              {!isWide && mobileSecondaryChips.length > 0 && (
                 <div
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface-sunken px-3 py-2 text-xs text-text-secondary md:rounded-[8px]"
+                  className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 py-1.5 text-xs text-text-muted"
                   aria-label="当前已启用的筛选条件"
                 >
-                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                    {activeFilterChips.map((chip) => (
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                    {mobileSecondaryChips.map((chip) => (
                       <span
                         key={chip}
-                        className="truncate rounded-full bg-surface-raised px-2.5 py-0.5 font-medium text-text-secondary md:rounded-[6px]"
+                        className="truncate font-medium text-text-secondary"
                       >
                         {chip}
                       </span>
                     ))}
-                    <span className="tabular-digits text-text-muted">
-                      共 {data.totalCount} 条
-                    </span>
                   </div>
                   <motion.button
                     type="button"
@@ -813,8 +1082,9 @@ export function HistoryView({
                     onClick={() => {
                       hapticTap(bridge);
                       setExtraFilters(createDefaultHistoryFilters());
+                      setMobileSearchOpen(false);
                     }}
-                    className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-full px-2 font-medium text-text-secondary transition-colors duration-150 hover:text-text md:rounded-[6px]"
+                    className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-[6px] px-1.5 font-medium text-text-secondary transition-colors duration-150 hover:text-text"
                   >
                     <X className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
                     <span>清除</span>
@@ -824,9 +1094,9 @@ export function HistoryView({
             </div>
           )}
 
-          {/* Filtered Empty vs Session Timeline */}
+          {/* Filtered Empty vs Borderless Session Timeline */}
           {isFilteredEmpty ? (
-            <div className="surface-card flex flex-col items-center px-6 py-10 text-center">
+            <div className="flex flex-col items-center py-14 text-center">
               <p className="text-sm font-medium text-text-secondary">
                 该筛选条件下暂无专注记录
               </p>
@@ -837,7 +1107,7 @@ export function HistoryView({
                   hapticTap(bridge);
                   clearAllFilters();
                 }}
-                className="mt-4 inline-flex min-h-[40px] items-center rounded-full bg-accent-subtle px-5 text-xs font-semibold text-text transition-colors duration-150 hover:bg-border md:min-h-[34px] md:rounded-[8px] md:px-4"
+                className="mt-4 inline-flex min-h-[38px] items-center rounded-full border border-border px-4 text-xs font-semibold text-text transition-colors duration-150 hover:bg-accent-subtle md:min-h-[32px] md:rounded-[8px]"
               >
                 清除全部筛选
               </motion.button>
@@ -845,7 +1115,7 @@ export function HistoryView({
           ) : (
             <SessionTimeline
               sessions={data.sessions}
-              loading={loading}
+              loading={showInitialSkeleton}
               hasMore={data.hasMore}
               loadingMore={loadingMore}
               loadMoreError={loadMoreError}
@@ -881,15 +1151,17 @@ export function HistoryView({
         onClose={() => setEditingSession(null)}
       />
 
-      {/* Multi-dimensional Filter Dialog */}
-      <HistoryFilterDialog
-        open={filterDialogOpen}
-        value={extraFilters}
-        interruptReasons={interruptReasons}
-        usedInterruptReasonIds={data.usedInterruptReasonIds}
-        onApply={setExtraFilters}
-        onClose={() => setFilterDialogOpen(false)}
-      />
+      {/* Multi-dimensional Filter Dialog (mobile only; desktop renders inline controls) */}
+      {!isWide && (
+        <HistoryFilterDialog
+          open={filterDialogOpen}
+          value={extraFilters}
+          interruptReasons={interruptReasons}
+          usedInterruptReasonIds={data.usedInterruptReasonIds}
+          onApply={setExtraFilters}
+          onClose={() => setFilterDialogOpen(false)}
+        />
+      )}
 
       {/* Delete Session Confirmation Sheet */}
       <DeleteSessionConfirmSheet
