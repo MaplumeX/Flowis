@@ -262,6 +262,11 @@ describe("SessionFormDialog", () => {
       />
     );
 
+    // Read-only status bar renders warm-amber early-ended badge with actual/planned ratio
+    const earlyStatusBadge = screen.getByText("提前结束 · 10m / 25m").closest("span[class*='bg-early-subtle']");
+    expect(earlyStatusBadge).not.toBeNull();
+    expect(earlyStatusBadge?.className).toContain("text-early-fg");
+
     // Archived current reason stays visible & selected
     expect(screen.getByRole("button", { name: "旧原因" })).toHaveAttribute(
       "aria-pressed",

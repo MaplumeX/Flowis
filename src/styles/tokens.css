@@ -2,7 +2,8 @@
  * Semantic color tokens must remain the sole palette source for all components.
  * Using raw hex values or pure #000 breaks light/dark contrast invariants.
  * See ADR 2026-12-18-flowis-design-system, ADR 2026-12-19-graphite-lime-color-system,
- * and ADR 2026-12-19-unified-light-dark-design-language.
+ * ADR 2026-12-19-unified-light-dark-design-language, and
+ * ADR 2026-12-21-early-ended-visual-semantics.
  */
 
 :root {
@@ -47,6 +48,19 @@
   --success-400: #2cd0b1;
   --success-700: #156657;
   --success-900: #0b3c33;
+
+  /* Semantic Early-Ended (restrained warm amber derived from --tag-amber #c48234).
+   * Keeps early exits distinct from lime flow, red errors, and neutral notes.
+   * See ADR 2026-12-21-early-ended-visual-semantics. */
+  --early-100: #fcf5ee;
+  --early-200: #f2d9bb;
+  --early-300: #e6bc8b;
+  --early-400: #d79f5d;
+  --early-500: #c48234;
+  --early-600: #a46b28;
+  --early-700: #82541e;
+  --early-800: #603d14;
+  --early-900: #3c260c;
 
   /* Tag Dot Swatches (existing TagColorKey enum preserved, recalibrated for cool graphite) */
   --tag-stone: #717882;
@@ -93,6 +107,11 @@
   --success-subtle: var(--success-100);
   --success-border: var(--success-200);
   --success-fg: var(--success-700);
+
+  --early-subtle: var(--early-100);
+  --early-border: var(--early-200);
+  --early-fg: var(--early-700);
+  --early-mark: var(--early-600);
 
   /* Floating Material 3 inverted Snackbar (never reuses --flow-* lime) */
   /* See ADR 2026-12-19-floating-snackbar-host. */
@@ -172,6 +191,11 @@
   --success-subtle: var(--success-900);
   --success-border: var(--success-700);
   --success-fg: #63ccb6;
+
+  --early-subtle: var(--early-900);
+  --early-border: var(--early-700);
+  --early-fg: var(--early-300);
+  --early-mark: var(--early-400);
 
   --snackbar-bg: var(--neutral-100);
   --snackbar-fg: var(--neutral-950);

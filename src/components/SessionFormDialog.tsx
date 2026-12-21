@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { AlertCircle, Archive, Sparkles, Trash2 } from "lucide-react";
+import { AlertCircle, Archive, Sparkles, TimerOff, Trash2 } from "lucide-react";
 import { CenterDialog } from "./CenterDialog";
 import { DatePicker } from "./DatePicker";
 import { TimePicker } from "./TimePicker";
@@ -499,7 +499,18 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
               </span>
             )}
             {editingSession.status === "early_ended" && (
-              <span className="font-medium text-text-secondary">提前结束</span>
+              <span className="tabular-digits inline-flex items-center gap-1 rounded-full border border-early-border bg-early-subtle px-2 py-0.5 font-medium text-early-fg md:rounded-[6px]">
+                <TimerOff
+                  className="h-3 w-3 shrink-0"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+                <span>
+                  {editingSession.plannedSec > 0
+                    ? `提前结束 · ${formatCompactDuration(editingSession.actualFocusSec)} / ${formatCompactDuration(editingSession.plannedSec)}`
+                    : "提前结束"}
+                </span>
+              </span>
             )}
             {editingSession.pausedSec > 0 && (
               <span className="tabular-digits text-text-muted">

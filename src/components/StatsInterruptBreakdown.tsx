@@ -95,7 +95,8 @@ export function StatsInterruptBreakdown({
                 </div>
               </div>
 
-              {/* Neutral graphite bar only — never reuses --flow-* electric lime. */}
+              {/* Named reasons use warm amber --early-mark; unspecified stays muted graphite.
+                  See ADR 2026-12-21-early-ended-visual-semantics. */}
               <div className="h-2 w-full overflow-hidden rounded-full bg-surface-sunken">
                 <div
                   className="h-full rounded-full"
@@ -103,7 +104,7 @@ export function StatsInterruptBreakdown({
                     width: `${share}%`,
                     backgroundColor: isUnspecified
                       ? "var(--text-muted)"
-                      : "var(--text-secondary)",
+                      : "var(--early-mark)",
                   }}
                 />
               </div>

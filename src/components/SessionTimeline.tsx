@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { AlertCircle, Sparkles } from "lucide-react";
+import { AlertCircle, Sparkles, TimerOff } from "lucide-react";
 import {
   formatCompactDuration,
   formatTimeRange,
@@ -20,8 +20,9 @@ interface SessionTimelineProps {
 }
 
 // Borderless vertical editorial timeline: removes per-day and per-session card shells in favor
-// of a continuous 1px graphite spine, colored matter nodes, and quiet exception-only status cues.
-// See ADR 2026-12-21-history-daily-ledger-redesign and ADR 2026-12-19-focus-record-management.
+// of a continuous 1px graphite spine, matter-encoded nodes, and structured early-ended warm-amber badges.
+// See ADR 2026-12-21-history-daily-ledger-redesign, ADR 2026-12-21-early-ended-visual-semantics,
+// and ADR 2026-12-19-focus-record-management.
 export function SessionTimeline({
   sessions,
   loading,
@@ -101,14 +102,13 @@ export function SessionTimeline({
               const hasMultiple = group.sessions.length > 1;
               const hasNote = Boolean(session.note);
 
-              const exceptionLabel =
-                session.status === "early_ended"
-                  ? session.interruptReasonName
-                    ? `提前结束 · ${session.interruptReasonName}`
-                    : "提前结束"
-                  : session.plannedSec === 0
-                    ? "正计时"
-                    : null;
+              const isEarlyEnded = session.status === "early_ended";
+              const isCountUp = !isEarlyEnded && session.plannedSec === 0;
+              const earlyFullLabel = session.interruptReasonName
+                ? `提前结束 · ${session.interruptReasonName}`
+                : "提前结束";
+              const earlyBadgeLabel = session.interruptReasonName ?? "提前结束";
+              const showPlannedRatio = isEarlyEnded && session.plannedSec > 0;
 
               const timeRangeText = formatTimeRange(
                 session.startedAtMs,
@@ -118,8 +118,10 @@ export function SessionTimeline({
               const labelParts = [
                 session.tagName ?? "无事项",
                 timeRangeText,
-                formatCompactDuration(session.actualFocusSec),
-                exceptionLabel,
+                showPlannedRatio
+                  ? `${formatCompactDuration(session.actualFocusSec)} / ${formatCompactDuration(session.plannedSec)}`
+                  : formatCompactDuration(session.actualFocusSec),
+                isEarlyEnded ? earlyFullLabel : isCountUp ? "正计时" : null,
                 session.note ? `备注：${session.note}` : null,
               ].filter(Boolean);
 
@@ -168,39 +170,48 @@ export function SessionTimeline({
                       )}
                     </span>
 
-                    {/* Row 1 content: matter, exception cue, and mobile time range */}
-                    <div className="col-start-2 row-start-1 min-w-0 md:col-start-3">
-                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                        {session.tagName && session.tagColorKey ? (
-                          <span
-                            title={session.tagName}
-                            className="max-w-full truncate text-sm font-semibold text-text"
-                          >
-                            {session.tagName}
-                          </span>
-                        ) : (
-                          <span className="text-sm font-medium text-text-muted">
-                            无事项
-                          </span>
-                        )}
+                    {/* Row 1 content: matter, structured early-ended badge, and mobile time range */}
+                    <div className="col-start-2 row-start-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 md:col-start-3">
+                      {session.tagName && session.tagColorKey ? (
+                        <span
+                          title={session.tagName}
+                          className="basis-full truncate text-sm font-semibold text-text md:max-w-full md:basis-auto"
+                        >
+                          {session.tagName}
+                        </span>
+                      ) : (
+                        <span className="basis-full text-sm font-medium text-text-muted md:basis-auto">
+                          无事项
+                        </span>
+                      )}
 
-                        {exceptionLabel && (
-                          <span
-                            title={exceptionLabel}
-                            className="max-w-[210px] truncate text-xs font-medium text-text-muted"
-                          >
-                            {exceptionLabel}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Mobile time range sits cleanly directly under the matter title */}
-                      <div className="tabular-digits mt-0.5 text-xs font-medium text-text-muted md:hidden">
+                      {/* Mobile time range sits cleanly under the matter title alongside any status cue */}
+                      <span className="tabular-digits text-xs font-medium text-text-muted md:hidden">
                         {timeRangeText}
-                      </div>
+                      </span>
+
+                      {isEarlyEnded && (
+                        <span
+                          title={earlyFullLabel}
+                          className="inline-flex max-w-[180px] items-center gap-1 rounded-full border border-early-border bg-early-subtle px-2 py-0.5 text-xs font-medium leading-[1.35] text-early-fg md:max-w-[210px] md:rounded-[6px]"
+                        >
+                          <TimerOff
+                            className="h-3 w-3 shrink-0"
+                            strokeWidth={2}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{earlyBadgeLabel}</span>
+                        </span>
+                      )}
+
+                      {isCountUp && (
+                        <span className="text-xs font-medium text-text-muted">
+                          正计时
+                        </span>
+                      )}
                     </div>
 
-                    {/* Row 1 right column: compact lime flow + tabular duration */}
+                    {/* Row 1 right column: compact lime flow + tabular duration (with planned denominator for early exit) */}
                     <div className="tabular-digits col-start-3 row-start-1 flex shrink-0 items-baseline justify-end gap-2 md:col-start-4">
                       {session.overtimeSec > 0 && (
                         <span className="inline-flex items-center gap-0.5 text-xs font-medium text-flow-fg">
@@ -214,9 +225,18 @@ export function SessionTimeline({
                           </span>
                         </span>
                       )}
-                      <span className="min-w-[42px] text-right text-sm font-semibold text-text">
-                        {formatCompactDuration(session.actualFocusSec)}
-                      </span>
+                      {showPlannedRatio ? (
+                        <span className="text-right text-sm font-semibold text-text">
+                          {formatCompactDuration(session.actualFocusSec)}
+                          <span className="ml-1 text-xs font-medium text-text-muted">
+                            / {formatCompactDuration(session.plannedSec)}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="min-w-[42px] text-right text-sm font-semibold text-text">
+                          {formatCompactDuration(session.actualFocusSec)}
+                        </span>
+                      )}
                     </div>
 
                     {/* Row 2 optional note: spans full width right of spine for comfortable CJK measure */}

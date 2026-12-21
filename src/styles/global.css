@@ -29,6 +29,10 @@
   --color-success-subtle: var(--success-subtle);
   --color-success-border: var(--success-border);
   --color-success-fg: var(--success-fg);
+  --color-early-subtle: var(--early-subtle);
+  --color-early-border: var(--early-border);
+  --color-early-fg: var(--early-fg);
+  --color-early-mark: var(--early-mark);
   --color-snackbar-bg: var(--snackbar-bg);
   --color-snackbar-fg: var(--snackbar-fg);
   --color-snackbar-muted: var(--snackbar-muted);

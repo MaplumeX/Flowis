@@ -81,9 +81,19 @@ describe("StatsView", () => {
       ).toBeInTheDocument();
     });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "查看「临时会议」的早退记录" })
-    );
+    // Early-ended status legend and named interruption bar both bind warm-amber --early-mark
+    const earlyStatusDot = screen
+      .getByText("提前结束")
+      .parentElement?.querySelector("span[aria-hidden='true']") as HTMLElement | null;
+    expect(earlyStatusDot?.style.backgroundColor).toBe("var(--early-mark)");
+
+    const meetingBtn = screen.getByRole("button", {
+      name: "查看「临时会议」的早退记录",
+    });
+    const meetingBar = meetingBtn.querySelector("div[style*='var(--early-mark)']");
+    expect(meetingBar).not.toBeNull();
+
+    fireEvent.click(meetingBtn);
     expect(onSelectInterruptReasonHistory).toHaveBeenCalledWith(
       "reason-meeting"
     );
