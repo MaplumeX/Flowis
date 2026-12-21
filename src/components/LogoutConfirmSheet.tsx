@@ -5,6 +5,7 @@ import { hapticTap } from "../lib/haptics";
 import { SNAPPY_TAP } from "../lib/motion";
 import type { FocusBridge } from "../lib/tauriBridge";
 import { BottomSheet } from "./BottomSheet";
+import { Checkbox } from "./Checkbox";
 
 interface LogoutConfirmSheetProps {
   open: boolean;
@@ -102,13 +103,13 @@ export function LogoutConfirmSheet({
             isActiveFocus ? "cursor-not-allowed opacity-60" : "cursor-pointer"
           }`}
         >
-          <input
+          <Checkbox
             id={checkId}
-            type="checkbox"
             checked={isActiveFocus ? false : clearLocal}
             disabled={isActiveFocus || submitting}
-            onChange={(e) => setClearLocal(e.target.checked)}
-            className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--danger-cta)]"
+            variant="danger"
+            onChange={(checked) => setClearLocal(checked)}
+            className="mt-0.5"
           />
           <div className="min-w-0">
             <p className="font-medium text-text">同时清除本机数据</p>

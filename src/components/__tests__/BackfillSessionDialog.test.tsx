@@ -40,9 +40,9 @@ describe("BackfillSessionDialog", () => {
       />
     );
 
-    expect(screen.getByLabelText("日期")).toHaveValue("2026-12-18");
-    expect(screen.getByLabelText("开始时间")).toHaveValue("23:45");
-    expect(screen.getByLabelText("专注时长（分钟）")).toHaveValue(25);
+    expect(screen.getByLabelText("日期")).toHaveAttribute("data-value", "2026-12-18");
+    expect(screen.getByLabelText("开始时间")).toHaveAttribute("data-value", "23:45");
+    expect(screen.getByLabelText("专注时长（分钟）")).toHaveValue("25");
     expect(screen.getByText("将记录 23:45 – 次日 00:10（25 分钟）")).toBeInTheDocument();
 
     // Archived matter is excluded from selection chips
@@ -97,17 +97,19 @@ describe("BackfillSessionDialog", () => {
     fireEvent.change(screen.getByLabelText("专注时长（分钟）"), {
       target: { value: "30" },
     });
-    fireEvent.change(screen.getByLabelText("开始时间"), {
-      target: { value: "13:45" },
-    });
+    fireEvent.click(screen.getByLabelText("开始时间"));
+    fireEvent.click(screen.getByRole("button", { name: "13时" }));
+    fireEvent.click(screen.getByRole("button", { name: "45分" }));
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
     fireEvent.click(screen.getByRole("button", { name: "保存记录" }));
     expect(screen.getByRole("alert")).toHaveTextContent("不能晚于当前时间");
     expect(onSubmit).not.toHaveBeenCalled();
 
     // Valid locally, rejected by overlap check
-    fireEvent.change(screen.getByLabelText("开始时间"), {
-      target: { value: "13:00" },
-    });
+    fireEvent.click(screen.getByLabelText("开始时间"));
+    fireEvent.click(screen.getByRole("button", { name: "13时" }));
+    fireEvent.click(screen.getByRole("button", { name: "00分" }));
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
     fireEvent.click(screen.getByRole("button", { name: "保存记录" }));
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("重叠");

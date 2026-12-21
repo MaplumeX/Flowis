@@ -362,14 +362,14 @@ describe("SessionFormDialog", () => {
         ) as HTMLInputElement | null;
         const timeEl = screen.queryByLabelText(
           "开始时间"
-        ) as HTMLInputElement | null;
+        ) as HTMLButtonElement | null;
         const noteEl = screen.queryByLabelText(
           "备注"
         ) as HTMLTextAreaElement | null;
         if (durationEl && timeEl && noteEl) {
           committedSnapshots.push({
             duration: durationEl.value,
-            time: timeEl.value,
+            time: timeEl.getAttribute("data-value") ?? "",
             note: noteEl.value,
           });
         }
@@ -396,7 +396,7 @@ describe("SessionFormDialog", () => {
     );
 
     expect(screen.getByLabelText("备注")).toHaveValue("第一条记录备注");
-    expect(screen.getByLabelText("专注时长（分钟）")).toHaveValue(25);
+    expect(screen.getByLabelText("专注时长（分钟）")).toHaveValue("25");
 
     // Close dialog (keeps SessionFormDialog mounted just like HistoryView)
     rerender(

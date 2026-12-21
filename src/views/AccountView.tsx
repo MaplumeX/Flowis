@@ -17,6 +17,7 @@ import {
 import { AccountSessionsDialog } from "../components/AccountSessionsDialog";
 import { AccountSwitchDialog } from "../components/AccountSwitchDialog";
 import { ChangePasswordDialog } from "../components/ChangePasswordDialog";
+import { Checkbox } from "../components/Checkbox";
 import { DeleteAccountDialog } from "../components/DeleteAccountDialog";
 import { LogoutConfirmSheet } from "../components/LogoutConfirmSheet";
 import { hapticTap } from "../lib/haptics";
@@ -672,12 +673,11 @@ export function AccountView({
                 htmlFor={httpCheckId}
                 className="flex cursor-pointer items-center gap-2 font-medium"
               >
-                <input
+                <Checkbox
                   id={httpCheckId}
-                  type="checkbox"
                   checked={allowInsecureHttp}
-                  onChange={(e) => setAllowInsecureHttp(e.target.checked)}
-                  className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                  variant={liveHttpSecurity === "public_http" ? "danger" : "default"}
+                  onChange={(checked) => setAllowInsecureHttp(checked)}
                 />
                 <span>允许明文 HTTP 连接</span>
               </label>

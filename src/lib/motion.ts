@@ -168,3 +168,19 @@ export const DIALOG_PANEL_VARIANTS: Variants = {
     transition: { duration: 0.16, ease: EMPHASIZED_ACCEL },
   },
 };
+
+export const POPOVER_VARIANTS: Variants = {
+  initial: { opacity: 0, scale: 0.97, y: -4 },
+  animate: {
+    opacity: 1,
+    scale: 1,
+    y: 0,
+    transition: { duration: 0.14, ease: EMPHASIZED_DECEL },
+  },
+  exit: {
+    opacity: 0,
+    scale: 0.97,
+    y: -3,
+    transition: { duration: 0.1, ease: EMPHASIZED_ACCEL },
+  },
+};

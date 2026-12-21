@@ -55,14 +55,20 @@ describe("HistoryView", () => {
     expect(screen.queryByRole("button", { name: "管理事项" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
 
-    // Matter dropdown keeps archived matters with historical sessions and hides unused archived matters
-    const matterSelect = screen.getByLabelText("按事项筛选专注记录") as HTMLSelectElement;
-    const optionTexts = Array.from(matterSelect.options).map((o) => o.textContent);
-    expect(optionTexts).toContain("深度阅读（已归档）");
-    expect(optionTexts).not.toContain("代码架构（已归档）");
+    // Matter custom dropdown keeps archived matters with historical sessions and hides unused archived matters
+    const matterTrigger = screen.getByRole("combobox", {
+      name: "按事项筛选专注记录",
+    });
+    fireEvent.click(matterTrigger);
+    expect(
+      screen.getByRole("option", { name: "深度阅读（已归档）" })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: "代码架构（已归档）" })
+    ).not.toBeInTheDocument();
 
     // Filter to matterless sessions -> switches masthead to dynamic filtered totals
-    fireEvent.change(matterSelect, { target: { value: "__untagged__" } });
+    fireEvent.click(screen.getByRole("option", { name: "无事项" }));
     await waitFor(() => {
       expect(screen.getByText("当前筛选")).toBeInTheDocument();
       expect(screen.getByText("共 1 条")).toBeInTheDocument();
@@ -167,26 +173,31 @@ describe("HistoryView", () => {
     expect(screen.queryByRole("button", { name: /更多筛选/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
 
-    // Inline date preset selector reveals inline month picker when month is selected
-    const dateSelect = screen.getByLabelText("按时间范围筛选");
-    fireEvent.change(dateSelect, { target: { value: "month" } });
+    // Inline date preset selector reveals inline custom month picker when month is selected
+    const dateSelect = screen.getByRole("combobox", { name: "按时间范围筛选" });
+    fireEvent.click(dateSelect);
+    fireEvent.click(screen.getByRole("option", { name: "指定月份" }));
     expect(await screen.findByLabelText("选择筛选月份")).toBeInTheDocument();
-    fireEvent.change(dateSelect, { target: { value: "all" } });
+    fireEvent.click(dateSelect);
+    fireEvent.click(screen.getByRole("option", { name: "全部时间" }));
     await waitFor(() => {
       expect(screen.queryByLabelText("选择筛选月份")).not.toBeInTheDocument();
     });
 
     // Inline status selector works cleanly
-    const statusSelect = screen.getByLabelText("按状态筛选");
-    fireEvent.change(statusSelect, { target: { value: "overtime" } });
+    const statusSelect = screen.getByRole("combobox", { name: "按状态筛选" });
+    fireEvent.click(statusSelect);
+    fireEvent.click(screen.getByRole("option", { name: "含心流" }));
     await waitFor(() => {
       expect(screen.getByText("当前筛选")).toBeInTheDocument();
     });
-    fireEvent.change(statusSelect, { target: { value: "all" } });
+    fireEvent.click(statusSelect);
+    fireEvent.click(screen.getByRole("option", { name: "全部状态" }));
 
     // Inline interrupt reason selector filters early-ended sessions directly and updates dynamic summary
-    const reasonSelect = screen.getByLabelText("按早退原因筛选");
-    fireEvent.change(reasonSelect, { target: { value: "reason-meeting" } });
+    const reasonSelect = screen.getByRole("combobox", { name: "按早退原因筛选" });
+    fireEvent.click(reasonSelect);
+    fireEvent.click(screen.getByRole("option", { name: "临时会议" }));
 
     await waitFor(() => {
       expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(1);
@@ -266,8 +277,8 @@ describe("HistoryView", () => {
 
     await waitFor(() => {
       expect(
-        (screen.getByLabelText("按事项筛选专注记录") as HTMLSelectElement).value
-      ).toBe("tag-archive-demo");
+        screen.getByRole("combobox", { name: "按事项筛选专注记录" })
+      ).toHaveTextContent("年度复盘整理");
     });
     expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(1);
     expect(screen.getByText("当前筛选")).toBeInTheDocument();
@@ -302,12 +313,12 @@ describe("HistoryView", () => {
       fireEvent.click(screen.getByRole("button", { name: "补记一条" }));
       expect(screen.getByRole("heading", { name: "补记专注" })).toBeInTheDocument();
 
-      fireEvent.change(screen.getByLabelText("日期"), {
-        target: { value: "2026-12-19" },
-      });
-      fireEvent.change(screen.getByLabelText("开始时间"), {
-        target: { value: "10:00" },
-      });
+      fireEvent.click(screen.getByLabelText("日期"));
+      fireEvent.click(screen.getByRole("button", { name: "2026-12-19" }));
+      fireEvent.click(screen.getByLabelText("开始时间"));
+      fireEvent.click(screen.getByRole("button", { name: "10时" }));
+      fireEvent.click(screen.getByRole("button", { name: "00分" }));
+      fireEvent.click(screen.getByRole("button", { name: "确定" }));
       fireEvent.change(screen.getByLabelText("专注时长（分钟）"), {
         target: { value: "30" },
       });
@@ -322,9 +333,8 @@ describe("HistoryView", () => {
       expect(screen.queryByText(/目标 30m/)).not.toBeInTheDocument();
 
       // Filter by tagB (empty), open dialog via controlled prop, backfill under tagA -> resets to 全部事项
-      fireEvent.change(screen.getByLabelText("按事项筛选专注记录"), {
-        target: { value: tagB.id },
-      });
+      fireEvent.click(screen.getByRole("combobox", { name: "按事项筛选专注记录" }));
+      fireEvent.click(screen.getByRole("option", { name: "写作" }));
       await waitFor(() => {
         expect(screen.getByText("该筛选条件下暂无专注记录")).toBeInTheDocument();
       });
@@ -340,12 +350,12 @@ describe("HistoryView", () => {
         />
       );
 
-      fireEvent.change(screen.getByLabelText("日期"), {
-        target: { value: "2026-12-19" },
-      });
-      fireEvent.change(screen.getByLabelText("开始时间"), {
-        target: { value: "11:00" },
-      });
+      fireEvent.click(screen.getByLabelText("日期"));
+      fireEvent.click(screen.getByRole("button", { name: "2026-12-19" }));
+      fireEvent.click(screen.getByLabelText("开始时间"));
+      fireEvent.click(screen.getByRole("button", { name: "11时" }));
+      fireEvent.click(screen.getByRole("button", { name: "00分" }));
+      fireEvent.click(screen.getByRole("button", { name: "确定" }));
       fireEvent.change(screen.getByLabelText("专注时长（分钟）"), {
         target: { value: "25" },
       });
@@ -354,8 +364,8 @@ describe("HistoryView", () => {
 
       await waitFor(() => {
         expect(
-          (screen.getByLabelText("按事项筛选专注记录") as HTMLSelectElement).value
-        ).toBe("");
+          screen.getByRole("combobox", { name: "按事项筛选专注记录" })
+        ).toHaveTextContent("全部事项");
         expect(screen.getAllByText("11:00 – 11:25").length).toBeGreaterThanOrEqual(1);
       });
     } finally {
