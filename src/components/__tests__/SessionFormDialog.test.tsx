@@ -1,6 +1,10 @@
+import { useLayoutEffect } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { SessionFormDialog } from "../SessionFormDialog";
+import {
+  SessionFormDialog,
+  type SessionFormDialogProps,
+} from "../SessionFormDialog";
 import type { FocusSession, Tag } from "../../types/focus";
 
 const TAGS: Tag[] = [
@@ -300,5 +304,127 @@ describe("SessionFormDialog", () => {
     expect(
       screen.getByText("修改时长后将按新时长重新记录，原有早退原因会被清除。")
     ).toBeInTheDocument();
+  });
+
+  it("synchronizes form fields before paint when opening a different session so previous record data never flashes", () => {
+    const startA = new Date(2026, 11, 19, 9, 0, 0).getTime();
+    const startB = new Date(2026, 11, 19, 14, 30, 0).getTime();
+    const fixedNow = new Date(2026, 11, 19, 18, 0, 0).getTime();
+
+    const sessionA: FocusSession = {
+      id: "sess-a",
+      tagId: "t-active",
+      tagName: "代码架构",
+      tagColorKey: "slate",
+      startedAtMs: startA,
+      endedAtMs: startA + 25 * 60_000,
+      plannedSec: 25 * 60,
+      actualFocusSec: 25 * 60,
+      overtimeSec: 0,
+      pausedSec: 0,
+      status: "completed",
+      note: "第一条记录备注",
+      interruptReasonId: null,
+      interruptReasonName: null,
+    };
+
+    const sessionB: FocusSession = {
+      id: "sess-b",
+      tagId: null,
+      tagName: null,
+      tagColorKey: null,
+      startedAtMs: startB,
+      endedAtMs: startB + 45 * 60_000,
+      plannedSec: 45 * 60,
+      actualFocusSec: 45 * 60,
+      overtimeSec: 0,
+      pausedSec: 0,
+      status: "completed",
+      note: "第二条记录备注",
+      interruptReasonId: null,
+      interruptReasonName: null,
+    };
+
+    const committedSnapshots: Array<{
+      duration: string;
+      time: string;
+      note: string;
+    }> = [];
+
+    function ObservedDialog(
+      props: SessionFormDialogProps & { recordSnapshots: boolean }
+    ) {
+      const { recordSnapshots, ...dialogProps } = props;
+      useLayoutEffect(() => {
+        if (!recordSnapshots) return;
+        const durationEl = screen.queryByLabelText(
+          "专注时长（分钟）"
+        ) as HTMLInputElement | null;
+        const timeEl = screen.queryByLabelText(
+          "开始时间"
+        ) as HTMLButtonElement | null;
+        const noteEl = screen.queryByLabelText(
+          "备注"
+        ) as HTMLTextAreaElement | null;
+        if (durationEl && timeEl && noteEl) {
+          committedSnapshots.push({
+            duration: durationEl.value,
+            time: timeEl.getAttribute("data-value") ?? "",
+            note: noteEl.value,
+          });
+        }
+      });
+      return <SessionFormDialog {...dialogProps} />;
+    }
+
+    const baseProps = {
+      mode: "edit" as const,
+      tags: TAGS,
+      now: () => fixedNow,
+      onUpdate: vi.fn().mockResolvedValue(undefined),
+      onRequestDelete: vi.fn(),
+      onClose: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <ObservedDialog
+        {...baseProps}
+        open
+        session={sessionA}
+        recordSnapshots={false}
+      />
+    );
+
+    expect(screen.getByLabelText("备注")).toHaveValue("第一条记录备注");
+    expect(screen.getByLabelText("专注时长（分钟）")).toHaveValue("25");
+
+    // Close dialog (keeps SessionFormDialog mounted just like HistoryView)
+    rerender(
+      <ObservedDialog
+        {...baseProps}
+        open={false}
+        session={null}
+        recordSnapshots={false}
+      />
+    );
+
+    // Open session B and assert the very first committed DOM frame already shows B, never A
+    rerender(
+      <ObservedDialog
+        {...baseProps}
+        open
+        session={sessionB}
+        recordSnapshots
+      />
+    );
+
+    expect(committedSnapshots.length).toBeGreaterThan(0);
+    for (const snap of committedSnapshots) {
+      expect(snap).toEqual({
+        duration: "45",
+        time: "14:30",
+        note: "第二条记录备注",
+      });
+    }
   });
 });
