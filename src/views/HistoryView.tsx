@@ -43,6 +43,7 @@ import {
   TAG_COLOR_VAR,
   UNSPECIFIED_INTERRUPT_REASON_ID,
   type FocusSession,
+  type HistoryCustomDateRange,
   type HistoryDatePreset,
   type HistoryPayload,
   type InterruptReason,
@@ -59,6 +60,7 @@ interface HistoryViewProps {
   initialFilter?: string | null;
   initialStatusFilter?: SessionStatusFilter;
   initialInterruptReasonId?: string | null;
+  initialCustomRange?: HistoryCustomDateRange | null;
   defaultDurationMin?: number;
   quickDurationsMin?: readonly number[];
   backfillOpen?: boolean;
@@ -129,6 +131,7 @@ export function HistoryView({
   initialFilter,
   initialStatusFilter,
   initialInterruptReasonId,
+  initialCustomRange,
   defaultDurationMin = 25,
   quickDurationsMin = DEFAULT_QUICK_DURATIONS_MIN,
   backfillOpen: controlledBackfillOpen,
@@ -164,6 +167,7 @@ export function HistoryView({
     ...createDefaultHistoryFilters(),
     statusFilter: initialStatusFilter ?? "all",
     interruptReasonId: initialInterruptReasonId ?? null,
+    customRange: initialCustomRange ?? null,
   }));
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -178,7 +182,8 @@ export function HistoryView({
   useEffect(() => {
     if (
       initialStatusFilter === undefined &&
-      initialInterruptReasonId === undefined
+      initialInterruptReasonId === undefined &&
+      initialCustomRange === undefined
     ) {
       return;
     }
@@ -186,8 +191,9 @@ export function HistoryView({
       ...createDefaultHistoryFilters(),
       statusFilter: initialStatusFilter ?? "all",
       interruptReasonId: initialInterruptReasonId ?? null,
+      customRange: initialCustomRange ?? null,
     });
-  }, [initialStatusFilter, initialInterruptReasonId]);
+  }, [initialStatusFilter, initialInterruptReasonId, initialCustomRange]);
 
   useEffect(() => {
     if (isWide && filterDialogOpen) {
@@ -236,11 +242,16 @@ export function HistoryView({
     (cursor?: { startedAtMs: number; id: string }) => {
       const now = new Date();
       const { todayStartMs, weekStartMs } = getLocalDayAndWeekBounds(now);
-      const { rangeStartMs, rangeEndMs } = getHistoryDateRangeBounds(
-        extraFilters.datePreset,
-        extraFilters.monthValue,
-        now
-      );
+      const { rangeStartMs, rangeEndMs } = extraFilters.customRange
+        ? {
+            rangeStartMs: extraFilters.customRange.startMs,
+            rangeEndMs: extraFilters.customRange.endMs,
+          }
+        : getHistoryDateRangeBounds(
+            extraFilters.datePreset,
+            extraFilters.monthValue,
+            now
+          );
       return {
         tagId: selectedFilter,
         statusFilter: extraFilters.statusFilter,
@@ -404,11 +415,13 @@ export function HistoryView({
 
   const dateTriggerLabel = useMemo(
     () =>
-      getHistoryDatePresetLabel(
-        extraFilters.datePreset,
-        extraFilters.monthValue
-      ),
-    [extraFilters.datePreset, extraFilters.monthValue]
+      extraFilters.customRange
+        ? extraFilters.customRange.label
+        : getHistoryDatePresetLabel(
+            extraFilters.datePreset,
+            extraFilters.monthValue
+          ),
+    [extraFilters.customRange, extraFilters.datePreset, extraFilters.monthValue]
   );
 
   const hasExtraFilters = hasActiveHistoryFilters(extraFilters);
@@ -416,7 +429,9 @@ export function HistoryView({
 
   const activeFilterChips = useMemo(() => {
     const chips: string[] = [];
-    if (extraFilters.datePreset !== "all") {
+    if (extraFilters.customRange) {
+      chips.push(extraFilters.customRange.label);
+    } else if (extraFilters.datePreset !== "all") {
       chips.push(
         getHistoryDatePresetLabel(
           extraFilters.datePreset,
@@ -541,10 +556,19 @@ export function HistoryView({
     return opts;
   }, [activeFilterTags, archivedFilterTags]);
 
-  const dateDropdownOptions = useMemo<DropdownOption[]>(
-    () => DATE_PRESET_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
-    []
-  );
+  const dateDropdownOptions = useMemo<DropdownOption[]>(() => {
+    const base = DATE_PRESET_OPTIONS.map((opt) => ({
+      value: opt.value,
+      label: opt.label,
+    }));
+    if (extraFilters.customRange) {
+      return [
+        { value: "__custom__", label: extraFilters.customRange.label },
+        ...base,
+      ];
+    }
+    return base;
+  }, [extraFilters.customRange]);
 
   const statusDropdownOptions = useMemo<DropdownOption[]>(
     () => STATUS_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
@@ -738,21 +762,33 @@ export function HistoryView({
                   {/* Time range custom dropdown */}
                   <DropdownSelect
                     ariaLabel="按时间范围筛选"
-                    value={extraFilters.datePreset}
+                    value={
+                      extraFilters.customRange
+                        ? "__custom__"
+                        : extraFilters.datePreset
+                    }
                     options={dateDropdownOptions}
                     triggerLabel={
-                      isWide && extraFilters.datePreset === "month"
+                      isWide &&
+                      !extraFilters.customRange &&
+                      extraFilters.datePreset === "month"
                         ? "指定月份"
                         : dateTriggerLabel
                     }
-                    active={extraFilters.datePreset !== "all"}
-                    minMenuWidth={148}
+                    active={
+                      extraFilters.customRange !== null ||
+                      extraFilters.datePreset !== "all"
+                    }
+                    maxTriggerWidthClass="max-w-[168px]"
+                    minMenuWidth={156}
                     onChange={(val) => {
+                      if (val === "__custom__") return;
                       hapticTap(bridge);
                       const nextPreset = val as HistoryDatePreset;
                       setExtraFilters((prev) => ({
                         ...prev,
                         datePreset: nextPreset,
+                        customRange: null,
                         monthValue:
                           nextPreset === "month" && !prev.monthValue
                             ? toLocalMonthInputValue(Date.now())
@@ -762,7 +798,9 @@ export function HistoryView({
                   />
 
                   {/* Desktop inline month picker when month preset active */}
-                  {isWide && extraFilters.datePreset === "month" && (
+                  {isWide &&
+                    !extraFilters.customRange &&
+                    extraFilters.datePreset === "month" && (
                     <MonthPicker
                       variant="inline"
                       ariaLabel="选择筛选月份"

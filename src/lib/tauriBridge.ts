@@ -11,17 +11,20 @@ import {
   MIN_DURATION_MIN,
   UNSPECIFIED_INTERRUPT_REASON_ID,
   normalizeQuickDurations,
+  type AllBucketGranularity,
   type AppSettings,
   type BackgroundReminderStatus,
   type FinishResult,
   type FocusSession,
   type HapticKind,
+  type HeatmapDay,
   type HistoryPayload,
   type HistoryQuery,
   type HourlyBucket,
   type InterruptReason,
   type InterruptReasonStatItem,
   type PlatformInfo,
+  type PreviousPeriodSummary,
   type SessionStatus,
   type StatsPayload,
   type StatsQuery,
@@ -31,7 +34,9 @@ import {
   type TimerPhase,
   type TimerSnapshot,
   type TrendBucket,
+  type TrendTagSegment,
   type UpdateSessionInput,
+  type WeekdayBucket,
 } from "../types/focus";
 import type {
   AccountState,
@@ -1176,9 +1181,46 @@ export function createMockBridge(options?: {
       const HOUR_MS = 3_600_000;
       const hydrated = sessions.map(hydrateSession);
 
-      const activeDaySet = new Set<number>();
+      const hasStart = query.rangeStartMs !== undefined && query.rangeStartMs !== null;
+      const hasEnd = query.rangeEndMs !== undefined && query.rangeEndMs !== null;
+      const isAllPeriod = !hasStart && !hasEnd;
+      if (hasStart !== hasEnd) {
+        throw new Error("统计时间范围无效");
+      }
+      if (!isAllPeriod) {
+        if ((query.rangeEndMs as number) <= (query.rangeStartMs as number)) {
+          throw new Error("统计时间范围无效");
+        }
+        if (query.bucketStartsMs.length === 0) {
+          throw new Error("统计分桶不能为空");
+        }
+      }
+
+      const normalizedTagFilter = query.tagId?.trim() || null;
+      const hasAnySessionsGlobal = hydrated.length > 0;
+      const usedTagSet = new Set<string>();
       for (const s of hydrated) {
+        if (s.tagId !== null) usedTagSet.add(s.tagId);
+      }
+
+      const matchesTag = (s: FocusSession): boolean => {
+        if (normalizedTagFilter === null) return true;
+        if (normalizedTagFilter === "__untagged__") return s.tagId === null;
+        return s.tagId === normalizedTagFilter;
+      };
+
+      const scopedSessions = hydrated.filter(matchesTag);
+      const activeDaySet = new Set<number>();
+      let firstSessionMs: number | null = null;
+      let latestSessionMs: number | null = null;
+      for (const s of scopedSessions) {
         activeDaySet.add(Math.floor((s.startedAtMs - query.todayStartMs) / DAY_MS));
+        if (firstSessionMs === null || s.startedAtMs < firstSessionMs) {
+          firstSessionMs = s.startedAtMs;
+        }
+        if (latestSessionMs === null || s.startedAtMs > latestSessionMs) {
+          latestSessionMs = s.startedAtMs;
+        }
       }
       const sortedDays = Array.from(activeDaySet).sort((a, b) => a - b);
       let longestStreakDays = 0;
@@ -1197,15 +1239,78 @@ export function createMockBridge(options?: {
         cursor -= 1;
       }
 
-      const trendBuckets: TrendBucket[] = query.bucketStartsMs.map((start) => ({
-        bucketStartMs: start,
+      const tzOffsetMs = query.tzOffsetMin * 60_000;
+      let effectiveRange: [number, number] | null = null;
+      let bucketBounds: Array<[number, number]> = [];
+      let allBucketGranularity: AllBucketGranularity | null = null;
+
+      if (isAllPeriod) {
+        if (firstSessionMs !== null) {
+          const endAnchorMs = Math.max(latestSessionMs ?? query.todayStartMs, query.todayStartMs);
+          const firstLocal = new Date(firstSessionMs + tzOffsetMs);
+          const endLocal = new Date(endAnchorMs + tzOffsetMs);
+          const startYear = firstLocal.getUTCFullYear();
+          const startMonth = firstLocal.getUTCMonth();
+          const endYear = endLocal.getUTCFullYear();
+          const endMonth = endLocal.getUTCMonth();
+          const spanMonths = (endYear - startYear) * 12 + (endMonth - startMonth) + 1;
+          if (spanMonths > 24) {
+            allBucketGranularity = "year";
+            for (let y = startYear; y <= endYear; y += 1) {
+              const bStart = Date.UTC(y, 0, 1) - tzOffsetMs;
+              const bEnd = Date.UTC(y + 1, 0, 1) - tzOffsetMs;
+              bucketBounds.push([bStart, bEnd]);
+            }
+          } else {
+            allBucketGranularity = "month";
+            let curY = startYear;
+            let curM = startMonth;
+            while (true) {
+              const nextY = curM === 11 ? curY + 1 : curY;
+              const nextM = curM === 11 ? 0 : curM + 1;
+              const bStart = Date.UTC(curY, curM, 1) - tzOffsetMs;
+              const bEnd = Date.UTC(nextY, nextM, 1) - tzOffsetMs;
+              bucketBounds.push([bStart, bEnd]);
+              if (curY === endYear && curM === endMonth) break;
+              curY = nextY;
+              curM = nextM;
+            }
+          }
+          effectiveRange = [
+            bucketBounds[0][0],
+            bucketBounds[bucketBounds.length - 1][1],
+          ];
+        } else {
+          allBucketGranularity = "month";
+        }
+      } else {
+        const start = query.rangeStartMs as number;
+        const end = query.rangeEndMs as number;
+        effectiveRange = [start, end];
+        bucketBounds = query.bucketStartsMs.map((bStart, idx) => [
+          bStart,
+          query.bucketStartsMs[idx + 1] ?? end,
+        ]);
+      }
+
+      const trendBuckets: TrendBucket[] = bucketBounds.map(([bStart, bEnd]) => ({
+        bucketStartMs: bStart,
+        bucketEndMs: bEnd,
         plannedFocusSec: 0,
         overtimeSec: 0,
         sessionCount: 0,
+        tagSegments: [],
       }));
+      const bucketTagMaps: Array<Map<string, number>> = trendBuckets.map(
+        () => new Map<string, number>()
+      );
       const hourlyBuckets: HourlyBucket[] = Array.from(
         { length: 24 },
         (_, hour) => ({ hour, focusSec: 0, sessionCount: 0 })
+      );
+      const weekdayBuckets: WeekdayBucket[] = Array.from(
+        { length: 7 },
+        (_, weekday) => ({ weekday, focusSec: 0, sessionCount: 0 })
       );
       const statusBreakdown = {
         completedCount: 0,
@@ -1218,88 +1323,168 @@ export function createMockBridge(options?: {
       const tagMap = new Map<string, TagStatItem>();
       const reasonMap = new Map<string, InterruptReasonStatItem>();
       const rangeDays = new Set<number>();
-      const tzOffsetMs = query.tzOffsetMin * 60_000;
       let totalFocusSec = 0;
       let totalOvertimeSec = 0;
+      let totalPausedSec = 0;
+      let longestSessionSec = 0;
       let sessionCount = 0;
 
-      for (const s of hydrated) {
-        if (s.startedAtMs < query.rangeStartMs || s.startedAtMs >= query.rangeEndMs) {
-          continue;
-        }
-        totalFocusSec += s.actualFocusSec;
-        totalOvertimeSec += s.overtimeSec;
-        sessionCount += 1;
-        rangeDays.add(Math.floor((s.startedAtMs - query.todayStartMs) / DAY_MS));
-
-        let bucketIdx = -1;
-        for (let i = 0; i < query.bucketStartsMs.length; i += 1) {
-          if (query.bucketStartsMs[i] <= s.startedAtMs) bucketIdx = i;
-          else break;
-        }
-        if (bucketIdx >= 0) {
-          trendBuckets[bucketIdx].plannedFocusSec += Math.max(
-            0,
-            s.actualFocusSec - s.overtimeSec
-          );
-          trendBuckets[bucketIdx].overtimeSec += s.overtimeSec;
-          trendBuckets[bucketIdx].sessionCount += 1;
-        }
-
-        const localMs = s.startedAtMs + tzOffsetMs;
-        const hourIdx = ((Math.floor(localMs / HOUR_MS) % 24) + 24) % 24;
-        hourlyBuckets[hourIdx].focusSec += s.actualFocusSec;
-        hourlyBuckets[hourIdx].sessionCount += 1;
-
-        if (s.status === "completed") {
-          statusBreakdown.completedCount += 1;
-          statusBreakdown.completedFocusSec += s.actualFocusSec;
-        } else if (s.status === "overtime") {
-          statusBreakdown.overtimeCount += 1;
-          statusBreakdown.overtimeFocusSec += s.actualFocusSec;
-        } else {
-          statusBreakdown.earlyEndedCount += 1;
-          statusBreakdown.earlyEndedFocusSec += s.actualFocusSec;
-          const rKey = s.interruptReasonId ?? UNSPECIFIED_INTERRUPT_REASON_ID;
-          let rItem = reasonMap.get(rKey);
-          if (!rItem) {
-            const matchedReason = s.interruptReasonId
-              ? interruptReasons.find((r) => r.id === s.interruptReasonId)
-              : null;
-            rItem = {
-              reasonId: rKey,
-              name:
-                rKey === UNSPECIFIED_INTERRUPT_REASON_ID
-                  ? "未记录原因"
-                  : s.interruptReasonName ?? "未记录原因",
-              archived: Boolean(matchedReason?.archivedAtMs),
-              sessionCount: 0,
-              totalFocusSec: 0,
-            };
-            reasonMap.set(rKey, rItem);
+      if (effectiveRange !== null) {
+        const [rangeStart, rangeEnd] = effectiveRange;
+        for (const s of scopedSessions) {
+          if (s.startedAtMs < rangeStart || s.startedAtMs >= rangeEnd) {
+            continue;
           }
-          rItem.sessionCount += 1;
-          rItem.totalFocusSec += s.actualFocusSec;
-        }
+          const key = s.tagId ?? "__untagged__";
+          totalFocusSec += s.actualFocusSec;
+          totalOvertimeSec += s.overtimeSec;
+          totalPausedSec += s.pausedSec;
+          if (s.actualFocusSec > longestSessionSec) {
+            longestSessionSec = s.actualFocusSec;
+          }
+          sessionCount += 1;
+          rangeDays.add(Math.floor((s.startedAtMs - query.todayStartMs) / DAY_MS));
 
-        const key = s.tagId ?? "__untagged__";
-        let item = tagMap.get(key);
-        if (!item) {
-          const matchedTag = s.tagId ? tags.find((t) => t.id === s.tagId) : null;
-          item = {
-            tagId: key,
-            name: key === "__untagged__" ? "无事项" : s.tagName ?? "无事项",
-            colorKey: key === "__untagged__" ? "stone" : s.tagColorKey ?? "stone",
-            archived: Boolean(matchedTag?.archivedAtMs),
-            totalFocusSec: 0,
-            overtimeSec: 0,
-            sessionCount: 0,
-          };
-          tagMap.set(key, item);
+          let bucketIdx = -1;
+          for (let i = 0; i < bucketBounds.length; i += 1) {
+            if (bucketBounds[i][0] <= s.startedAtMs) bucketIdx = i;
+            else break;
+          }
+          if (bucketIdx >= 0) {
+            trendBuckets[bucketIdx].plannedFocusSec += Math.max(
+              0,
+              s.actualFocusSec - s.overtimeSec
+            );
+            trendBuckets[bucketIdx].overtimeSec += s.overtimeSec;
+            trendBuckets[bucketIdx].sessionCount += 1;
+            const bMap = bucketTagMaps[bucketIdx];
+            bMap.set(key, (bMap.get(key) ?? 0) + s.actualFocusSec);
+          }
+
+          const localMs = s.startedAtMs + tzOffsetMs;
+          const hourIdx = ((Math.floor(localMs / HOUR_MS) % 24) + 24) % 24;
+          hourlyBuckets[hourIdx].focusSec += s.actualFocusSec;
+          hourlyBuckets[hourIdx].sessionCount += 1;
+
+          const weekdayIdx = (((Math.floor(localMs / DAY_MS) + 3) % 7) + 7) % 7;
+          weekdayBuckets[weekdayIdx].focusSec += s.actualFocusSec;
+          weekdayBuckets[weekdayIdx].sessionCount += 1;
+
+          if (s.status === "completed") {
+            statusBreakdown.completedCount += 1;
+            statusBreakdown.completedFocusSec += s.actualFocusSec;
+          } else if (s.status === "overtime") {
+            statusBreakdown.overtimeCount += 1;
+            statusBreakdown.overtimeFocusSec += s.actualFocusSec;
+          } else {
+            statusBreakdown.earlyEndedCount += 1;
+            statusBreakdown.earlyEndedFocusSec += s.actualFocusSec;
+            const rKey = s.interruptReasonId ?? UNSPECIFIED_INTERRUPT_REASON_ID;
+            let rItem = reasonMap.get(rKey);
+            if (!rItem) {
+              const matchedReason = s.interruptReasonId
+                ? interruptReasons.find((r) => r.id === s.interruptReasonId)
+                : null;
+              rItem = {
+                reasonId: rKey,
+                name:
+                  rKey === UNSPECIFIED_INTERRUPT_REASON_ID
+                    ? "未记录原因"
+                    : s.interruptReasonName ?? "未记录原因",
+                archived: Boolean(matchedReason?.archivedAtMs),
+                sessionCount: 0,
+                totalFocusSec: 0,
+              };
+              reasonMap.set(rKey, rItem);
+            }
+            rItem.sessionCount += 1;
+            rItem.totalFocusSec += s.actualFocusSec;
+          }
+
+          let item = tagMap.get(key);
+          if (!item) {
+            const matchedTag = s.tagId ? tags.find((t) => t.id === s.tagId) : null;
+            item = {
+              tagId: key,
+              name: key === "__untagged__" ? "无事项" : s.tagName ?? "无事项",
+              colorKey: key === "__untagged__" ? "stone" : s.tagColorKey ?? "stone",
+              archived: Boolean(matchedTag?.archivedAtMs),
+              totalFocusSec: 0,
+              overtimeSec: 0,
+              sessionCount: 0,
+            };
+            tagMap.set(key, item);
+          }
+          item.totalFocusSec += s.actualFocusSec;
+          item.overtimeSec += s.overtimeSec;
+          item.sessionCount += 1;
         }
-        item.totalFocusSec += s.actualFocusSec;
-        item.overtimeSec += s.overtimeSec;
-        item.sessionCount += 1;
+      }
+
+      for (let i = 0; i < trendBuckets.length; i += 1) {
+        const segments: TrendTagSegment[] = Array.from(bucketTagMaps[i].entries())
+          .map(([tagId, focusSec]) => ({ tagId, focusSec }))
+          .sort((a, b) => b.focusSec - a.focusSec || a.tagId.localeCompare(b.tagId));
+        trendBuckets[i].tagSegments = segments;
+      }
+
+      let previousSummary: PreviousPeriodSummary | null = null;
+      if (
+        query.prevRangeStartMs != null &&
+        query.prevRangeEndMs != null &&
+        query.prevRangeEndMs > query.prevRangeStartMs
+      ) {
+        let prevFocus = 0;
+        let prevOvertime = 0;
+        let prevCount = 0;
+        const prevDays = new Set<number>();
+        for (const s of scopedSessions) {
+          if (
+            s.startedAtMs >= query.prevRangeStartMs &&
+            s.startedAtMs < query.prevRangeEndMs
+          ) {
+            prevFocus += s.actualFocusSec;
+            prevOvertime += s.overtimeSec;
+            prevCount += 1;
+            prevDays.add(Math.floor((s.startedAtMs - query.todayStartMs) / DAY_MS));
+          }
+        }
+        previousSummary = {
+          totalFocusSec: prevFocus,
+          totalOvertimeSec: prevOvertime,
+          sessionCount: prevCount,
+          activeDays: prevDays.size,
+        };
+      }
+
+      const heatmapDays: HeatmapDay[] = [];
+      if (
+        query.heatmapStartMs != null &&
+        query.heatmapEndMs != null &&
+        query.heatmapEndMs > query.heatmapStartMs
+      ) {
+        const dayMap = new Map<number, { focusSec: number; sessionCount: number }>();
+        for (const s of scopedSessions) {
+          if (
+            s.startedAtMs >= query.heatmapStartMs &&
+            s.startedAtMs < query.heatmapEndMs
+          ) {
+            const dayOffset = Math.floor((s.startedAtMs - query.todayStartMs) / DAY_MS);
+            const dayStartMs = query.todayStartMs + dayOffset * DAY_MS;
+            const prevDay = dayMap.get(dayStartMs) ?? { focusSec: 0, sessionCount: 0 };
+            prevDay.focusSec += s.actualFocusSec;
+            prevDay.sessionCount += 1;
+            dayMap.set(dayStartMs, prevDay);
+          }
+        }
+        const sortedHeat = Array.from(dayMap.entries()).sort((a, b) => a[0] - b[0]);
+        for (const [dayStartMs, info] of sortedHeat) {
+          heatmapDays.push({
+            dayStartMs,
+            focusSec: info.focusSec,
+            sessionCount: info.sessionCount,
+          });
+        }
       }
 
       const tagStats = Array.from(tagMap.values()).sort(
@@ -1322,14 +1507,22 @@ export function createMockBridge(options?: {
       );
 
       return {
-        hasAnySessions: hydrated.length > 0,
+        hasAnySessionsGlobal,
+        hasAnySessions: scopedSessions.length > 0,
+        firstSessionMs,
         totalFocusSec,
         totalOvertimeSec,
+        totalPausedSec,
+        longestSessionSec,
         sessionCount,
         activeDaysInRange: rangeDays.size,
+        allBucketGranularity,
+        previousSummary,
         trendBuckets,
         tagStats,
         hourlyBuckets,
+        weekdayBuckets,
+        heatmapDays,
         statusBreakdown,
         streak: {
           currentStreakDays,
@@ -1338,6 +1531,7 @@ export function createMockBridge(options?: {
           activeToday,
         },
         interruptReasonStats,
+        usedTagIds: Array.from(usedTagSet).sort(),
       };
     },
     async createManualSession(startedAtMs, durationMin, tagId, note = null) {

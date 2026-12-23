@@ -113,6 +113,15 @@
   --early-fg: var(--early-700);
   --early-mark: var(--early-600);
 
+  /* Activity heatmap intensity ramp (teal-emerald aligned with --success-*,
+   * keeping --flow-* electric lime strictly reserved for overtime flow).
+   * See ADR 2026-12-23-enhanced-focus-statistics. */
+  --heat-0: var(--neutral-150);
+  --heat-1: #cdeee6;
+  --heat-2: #7fd4c1;
+  --heat-3: #2fa08a;
+  --heat-4: var(--success-700);
+
   /* Floating Material 3 inverted Snackbar (never reuses --flow-* lime) */
   /* See ADR 2026-12-19-floating-snackbar-host. */
   --snackbar-bg: var(--neutral-900);
@@ -196,6 +205,12 @@
   --early-border: var(--early-700);
   --early-fg: var(--early-300);
   --early-mark: var(--early-400);
+
+  --heat-0: var(--neutral-950);
+  --heat-1: #123c35;
+  --heat-2: #1c6053;
+  --heat-3: #2fa08a;
+  --heat-4: var(--success-fg);
 
   --snackbar-bg: var(--neutral-100);
   --snackbar-fg: var(--neutral-950);

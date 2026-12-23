@@ -141,6 +141,10 @@ describe("App navigation shell", () => {
     expect(
       screen.getByRole("heading", { name: "专注记录" })
     ).toBeInTheDocument();
+    // Period-scoped drill-down carries the active week range label into HistoryView
+    expect(
+      screen.getByRole("combobox", { name: "按时间范围筛选" })
+    ).toHaveTextContent(/本周/);
 
     // Popping returns cleanly to Stats
     fireEvent.click(screen.getByRole("button", { name: "返回" }));

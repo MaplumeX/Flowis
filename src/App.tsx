@@ -40,18 +40,12 @@ import { SettingsDisplayView } from "./views/SettingsDisplayView";
 import { SettingsFocusView } from "./views/SettingsFocusView";
 import { SettingsSystemView } from "./views/SettingsSystemView";
 import { StatsView } from "./views/StatsView";
-import type { FocusSession, SessionStatusFilter } from "./types/focus";
+import type { FocusSession, HistoryDrilldownFilter } from "./types/focus";
 import { TimerView } from "./views/TimerView";
 
 interface NavigationState {
   tab: RootTab;
   stack: PushedRoute[];
-}
-
-interface HistoryDrilldownFilter {
-  tagId: string | null;
-  statusFilter?: SessionStatusFilter;
-  interruptReasonId?: string | null;
 }
 
 const DESKTOP_VIEW_VARIANTS = {
@@ -699,6 +693,11 @@ export default function App() {
                               ? drilldownHistoryFilter.interruptReasonId
                               : undefined
                           }
+                          initialCustomRange={
+                            desktopView.historyFromStats
+                              ? drilldownHistoryFilter.customRange
+                              : undefined
+                          }
                           defaultDurationMin={engine.settings.lastDurationMin}
                           quickDurationsMin={engine.settings.quickDurationsMin}
                           backfillOpen={
@@ -733,16 +732,8 @@ export default function App() {
                       ) : desktopView.destination === "stats" ? (
                         <StatsView
                           bridge={engine.bridge}
-                          onSelectMatterHistory={(tagId) =>
-                            openHistoryDrilldown({ tagId })
-                          }
-                          onSelectInterruptReasonHistory={(reasonId) =>
-                            openHistoryDrilldown({
-                              tagId: null,
-                              statusFilter: "early_ended",
-                              interruptReasonId: reasonId,
-                            })
-                          }
+                          tags={engine.tags}
+                          onDrillDownHistory={openHistoryDrilldown}
                           onGoToTimer={() => openDesktopDestination("timer")}
                         />
                       ) : desktopView.destination === "matters" ? (
@@ -875,16 +866,8 @@ export default function App() {
                     ) : activeTab === "stats" ? (
                       <StatsView
                         bridge={engine.bridge}
-                        onSelectMatterHistory={(tagId) =>
-                          openHistoryDrilldown({ tagId })
-                        }
-                        onSelectInterruptReasonHistory={(reasonId) =>
-                          openHistoryDrilldown({
-                            tagId: null,
-                            statusFilter: "early_ended",
-                            interruptReasonId: reasonId,
-                          })
-                        }
+                        tags={engine.tags}
+                        onDrillDownHistory={openHistoryDrilldown}
                         onGoToTimer={() => switchTab("timer")}
                       />
                     ) : (
@@ -980,6 +963,9 @@ export default function App() {
                           }
                           initialInterruptReasonId={
                             drilldownHistoryFilter.interruptReasonId
+                          }
+                          initialCustomRange={
+                            drilldownHistoryFilter.customRange
                           }
                           defaultDurationMin={engine.settings.lastDurationMin}
                           quickDurationsMin={engine.settings.quickDurationsMin}

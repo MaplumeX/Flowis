@@ -760,11 +760,12 @@ mod tests {
 
         let stats = db
             .get_stats(&crate::models::StatsQuery {
-                range_start_ms: T0 - 1000,
-                range_end_ms: T0 + 86_400_000,
+                range_start_ms: Some(T0 - 1000),
+                range_end_ms: Some(T0 + 86_400_000),
                 bucket_starts_ms: vec![T0 - 1000],
                 today_start_ms: T0 - 1000,
                 tz_offset_min: 0,
+                ..Default::default()
             })
             .unwrap();
         assert_eq!(stats.total_focus_sec, 4500);

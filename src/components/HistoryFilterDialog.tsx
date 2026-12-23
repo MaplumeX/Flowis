@@ -8,6 +8,7 @@ import { hapticConfirm, hapticTap } from "../lib/haptics";
 import { SNAPPY_TAP } from "../lib/motion";
 import {
   UNSPECIFIED_INTERRUPT_REASON_ID,
+  type HistoryCustomDateRange,
   type HistoryDatePreset,
   type InterruptReason,
   type SessionStatusFilter,
@@ -16,6 +17,7 @@ import {
 export interface HistoryFilterState {
   datePreset: HistoryDatePreset;
   monthValue: string;
+  customRange: HistoryCustomDateRange | null;
   statusFilter: SessionStatusFilter;
   interruptReasonId: string | null;
   search: string;
@@ -27,6 +29,7 @@ export function createDefaultHistoryFilters(
   return {
     datePreset: "all",
     monthValue: toLocalMonthInputValue(nowMs),
+    customRange: null,
     statusFilter: "all",
     interruptReasonId: null,
     search: "",
@@ -36,6 +39,7 @@ export function createDefaultHistoryFilters(
 export function hasActiveHistoryFilters(filters: HistoryFilterState): boolean {
   return (
     filters.datePreset !== "all" ||
+    filters.customRange !== null ||
     filters.statusFilter !== "all" ||
     filters.interruptReasonId !== null ||
     filters.search.trim().length > 0
@@ -165,7 +169,8 @@ export function HistoryFilterDialog({
           </legend>
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
             {DATE_PRESETS.map((opt) => {
-              const active = draft.datePreset === opt.value;
+              const active =
+                draft.customRange === null && draft.datePreset === opt.value;
               return (
                 <motion.button
                   key={opt.value}
@@ -177,6 +182,7 @@ export function HistoryFilterDialog({
                     setDraft((prev) => ({
                       ...prev,
                       datePreset: opt.value,
+                      customRange: null,
                       monthValue:
                         opt.value === "month" && !prev.monthValue
                           ? toLocalMonthInputValue(now())
@@ -194,6 +200,24 @@ export function HistoryFilterDialog({
               );
             })}
           </div>
+
+          {draft.customRange !== null && (
+            <div className="mt-2.5 flex items-center justify-between gap-2 rounded-md border border-border bg-surface-sunken px-3 py-2 text-xs">
+              <span className="truncate font-medium text-text">
+                已限定区间：{draft.customRange.label}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap();
+                  setDraft((prev) => ({ ...prev, customRange: null }));
+                }}
+                className="shrink-0 font-semibold text-text-secondary transition-colors duration-150 hover:text-text"
+              >
+                清除区间
+              </button>
+            </div>
+          )}
 
           {draft.datePreset === "month" && (
             <div className="mt-3">

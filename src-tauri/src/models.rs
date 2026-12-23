@@ -316,23 +316,46 @@ pub struct HistoryPayload {
     pub filtered_overtime_sec: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct StatsQuery {
-    pub range_start_ms: i64,
-    pub range_end_ms: i64,
+    #[serde(default)]
+    pub range_start_ms: Option<i64>,
+    #[serde(default)]
+    pub range_end_ms: Option<i64>,
+    #[serde(default)]
     pub bucket_starts_ms: Vec<i64>,
     pub today_start_ms: i64,
     pub tz_offset_min: i32,
+    #[serde(default)]
+    pub prev_range_start_ms: Option<i64>,
+    #[serde(default)]
+    pub prev_range_end_ms: Option<i64>,
+    #[serde(default)]
+    pub heatmap_start_ms: Option<i64>,
+    #[serde(default)]
+    pub heatmap_end_ms: Option<i64>,
+    #[serde(default)]
+    pub tag_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrendTagSegment {
+    pub tag_id: String,
+    pub focus_sec: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TrendBucket {
     pub bucket_start_ms: i64,
+    pub bucket_end_ms: i64,
     pub planned_focus_sec: u64,
     pub overtime_sec: u64,
     pub session_count: u64,
+    #[serde(default)]
+    pub tag_segments: Vec<TrendTagSegment>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -353,6 +376,32 @@ pub struct HourlyBucket {
     pub hour: u8,
     pub focus_sec: u64,
     pub session_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WeekdayBucket {
+    /// 0 = Monday .. 6 = Sunday
+    pub weekday: u8,
+    pub focus_sec: u64,
+    pub session_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HeatmapDay {
+    pub day_start_ms: i64,
+    pub focus_sec: u64,
+    pub session_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviousPeriodSummary {
+    pub total_focus_sec: u64,
+    pub total_overtime_sec: u64,
+    pub session_count: u64,
+    pub active_days: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -388,18 +437,28 @@ pub struct InterruptReasonStatItem {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct StatsPayload {
+    pub has_any_sessions_global: bool,
     pub has_any_sessions: bool,
+    pub first_session_ms: Option<i64>,
     pub total_focus_sec: u64,
     pub total_overtime_sec: u64,
+    pub total_paused_sec: u64,
+    pub longest_session_sec: u64,
     pub session_count: u64,
     pub active_days_in_range: u64,
+    pub all_bucket_granularity: Option<String>,
+    pub previous_summary: Option<PreviousPeriodSummary>,
     pub trend_buckets: Vec<TrendBucket>,
     pub tag_stats: Vec<TagStatItem>,
     pub hourly_buckets: Vec<HourlyBucket>,
+    pub weekday_buckets: Vec<WeekdayBucket>,
+    pub heatmap_days: Vec<HeatmapDay>,
     pub status_breakdown: StatusBreakdown,
     pub streak: StreakSummary,
     #[serde(default)]
     pub interrupt_reason_stats: Vec<InterruptReasonStatItem>,
+    #[serde(default)]
+    pub used_tag_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
