@@ -33,6 +33,7 @@ describe("HistoryFilterDialog", () => {
     expect(onApply).toHaveBeenCalledWith({
       datePreset: "month",
       monthValue: "2026-11",
+      customRange: null,
       statusFilter: "overtime",
       interruptReasonId: null,
       search: "复盘",
@@ -51,6 +52,7 @@ describe("HistoryFilterDialog", () => {
         value={{
           datePreset: "last_7d",
           monthValue: "2026-10",
+          customRange: null,
           statusFilter: "early_ended",
           interruptReasonId: "r1",
           search: "打断",
@@ -67,6 +69,7 @@ describe("HistoryFilterDialog", () => {
     expect(onApply).toHaveBeenCalledWith({
       datePreset: "all",
       monthValue: "2026-12",
+      customRange: null,
       statusFilter: "all",
       interruptReasonId: null,
       search: "",
@@ -110,6 +113,7 @@ describe("HistoryFilterDialog", () => {
     expect(onApply).toHaveBeenLastCalledWith({
       datePreset: "all",
       monthValue: "2026-12",
+      customRange: null,
       statusFilter: "early_ended",
       interruptReasonId: "r-arch",
       search: "",

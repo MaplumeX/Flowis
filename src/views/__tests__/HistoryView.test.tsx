@@ -493,4 +493,44 @@ describe("HistoryView", () => {
     expect(badge.className).toContain("text-early-fg");
     expect(within(row).getByText("/ 25m")).toBeInTheDocument();
   });
+
+  it("applies and clears injected custom drill-down date ranges from StatsView", async () => {
+    const bridge = createMockBridge({ richHistory: true });
+    const tags = await bridge.listTags();
+    const now = new Date();
+    const todayStart = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate()
+    ).getTime();
+
+    render(
+      <HistoryView
+        bridge={bridge}
+        tags={tags}
+        previewStateOverride={null}
+        initialCustomRange={{
+          startMs: todayStart,
+          endMs: todayStart + 86_400_000,
+          label: "自定义今日",
+        }}
+        onGoToTimer={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("当前筛选")).toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(2);
+    });
+    expect(
+      screen.getByRole("combobox", { name: "按时间范围筛选" })
+    ).toHaveTextContent("自定义今日");
+
+    // Switching back to 全部时间 clears the custom drill-down range
+    fireEvent.click(screen.getByRole("combobox", { name: "按时间范围筛选" }));
+    fireEvent.click(screen.getByRole("option", { name: "全部时间" }));
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(7);
+    });
+  });
 });

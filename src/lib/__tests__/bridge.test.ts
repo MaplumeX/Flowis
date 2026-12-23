@@ -607,4 +607,40 @@ describe("createMockBridge state machine parity", () => {
       bridge.setInterruptReasonArchived(r1.id, false)
     ).resolves.toMatchObject({ archivedAtMs: null });
   });
+
+  it("mirrors Rust enhanced getStats: matter slicing, previous comparison, heatmap, weekdays, and all period", async () => {
+    const now = new Date(2026, 11, 23, 18, 0, 0); // Wed 2026-12-23
+    const bridge = createMockBridge({ richHistory: true, now: () => now.getTime() });
+    const emptyTag = await bridge.createTag("未开始事项", "plum");
+
+    const weekSpec = buildStatsPeriod("week", 0, now);
+    const weekStats = await bridge.getStats(weekSpec.query);
+    expect(weekStats.hasAnySessionsGlobal).toBe(true);
+    expect(weekStats.hasAnySessions).toBe(true);
+    expect(weekStats.longestSessionSec).toBeGreaterThanOrEqual(2280);
+    expect(weekStats.totalPausedSec).toBeGreaterThanOrEqual(45);
+    expect(weekStats.weekdayBuckets).toHaveLength(7);
+    expect(weekStats.heatmapDays.length).toBeGreaterThanOrEqual(5);
+    expect(weekStats.previousSummary).not.toBeNull();
+    expect(weekStats.usedTagIds).toContain("tag-archive-demo");
+    expect(
+      weekStats.trendBuckets.some((b) => b.tagSegments.length > 0 && b.bucketEndMs > b.bucketStartMs)
+    ).toBe(true);
+
+    // Filtering by a zero-session matter keeps hasAnySessionsGlobal=true and hasAnySessions=false
+    const emptyMatterSpec = buildStatsPeriod("week", 0, now, emptyTag.id);
+    const emptyMatterStats = await bridge.getStats(emptyMatterSpec.query);
+    expect(emptyMatterStats.hasAnySessionsGlobal).toBe(true);
+    expect(emptyMatterStats.hasAnySessions).toBe(false);
+    expect(emptyMatterStats.sessionCount).toBe(0);
+    expect(emptyMatterStats.streak.currentStreakDays).toBe(0);
+
+    // All-time period aggregates all 7 richHistory sessions
+    const allSpec = buildStatsPeriod("all", 0, now);
+    const allStats = await bridge.getStats(allSpec.query);
+    expect(allStats.allBucketGranularity).toBe("month");
+    expect(allStats.sessionCount).toBe(7);
+    expect(allStats.previousSummary).toBeNull();
+    expect(allStats.firstSessionMs).not.toBeNull();
+  });
 });

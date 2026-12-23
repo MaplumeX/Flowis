@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -8,11 +8,12 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::models::{
-    ActiveSessionRecord, AppSettings, CueMode, FocusSession, HistoryPayload, HistoryQuery,
-    HistorySummary, HourlyBucket, InterruptReason, InterruptReasonStatItem, SessionStatus,
-    StatsPayload, StatsQuery, StatusBreakdown, StreakSummary, SyncChangesBatch, SyncDirtyBatch,
-    SyncInterruptReasonRecord, SyncSessionRecord, SyncSettingRecord, SyncStateRecord,
-    SyncTagRecord, Tag, TagStatItem, ThemeMode, TimerMode, TrendBucket, UpdateSessionInput,
+    ActiveSessionRecord, AppSettings, CueMode, FocusSession, HeatmapDay, HistoryPayload,
+    HistoryQuery, HistorySummary, HourlyBucket, InterruptReason, InterruptReasonStatItem,
+    PreviousPeriodSummary, SessionStatus, StatsPayload, StatsQuery, StatusBreakdown, StreakSummary,
+    SyncChangesBatch, SyncDirtyBatch, SyncInterruptReasonRecord, SyncSessionRecord,
+    SyncSettingRecord, SyncStateRecord, SyncTagRecord, Tag, TagStatItem, ThemeMode, TimerMode,
+    TrendBucket, TrendTagSegment, UpdateSessionInput, WeekdayBucket,
 };
 
 #[derive(Debug, Error)]
@@ -82,6 +83,45 @@ fn escape_like_pattern(raw: &str) -> String {
         }
     }
     out
+}
+
+fn build_stats_tag_clause(tag_filter: Option<&str>) -> (&'static str, Option<String>) {
+    match tag_filter {
+        None => ("", None),
+        Some("__untagged__") => ("AND t.id IS NULL", None),
+        Some(tid) => ("AND t.id = ?3", Some(tid.to_string())),
+    }
+}
+
+/// Converts days since 1970-01-01 to proleptic Gregorian (year, month, day).
+fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
+    let z = days_since_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (year, m as u32, d as u32)
+}
+
+/// Converts proleptic Gregorian (year, month, day) to days since 1970-01-01.
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = u64::from(month);
+    let d = u64::from(day);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + (doe as i64) - 719_468
+}
+
+fn local_midnight_ms(year: i64, month: u32, day: u32, tz_offset_ms: i64) -> i64 {
+    days_from_civil(year, month, day) * 86_400_000 - tz_offset_ms
 }
 
 // Keeps quick anchors valid for the 1-120m ruler and prevents duplicate keys/layoutId collisions.
@@ -1894,31 +1934,84 @@ impl Database {
     }
 
     pub fn get_stats(&self, query: &StatsQuery) -> Result<StatsPayload, DbError> {
-        if query.range_end_ms <= query.range_start_ms {
-            return Err(DbError::Invalid("统计时间范围无效".to_string()));
-        }
-        if query.bucket_starts_ms.is_empty() {
-            return Err(DbError::Invalid("统计分桶不能为空".to_string()));
-        }
-
         const DAY_MS: i64 = 86_400_000;
         const HOUR_MS: i64 = 3_600_000;
 
-        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let is_all_period = match (query.range_start_ms, query.range_end_ms) {
+            (Some(start), Some(end)) => {
+                if end <= start {
+                    return Err(DbError::Invalid("统计时间范围无效".to_string()));
+                }
+                if query.bucket_starts_ms.is_empty() {
+                    return Err(DbError::Invalid("统计分桶不能为空".to_string()));
+                }
+                false
+            }
+            (None, None) => true,
+            _ => return Err(DbError::Invalid("统计时间范围无效".to_string())),
+        };
 
-        // Compute global lenient streak without LIMIT 200 so long histories stay accurate.
-        // See ADR 2026-12-19-focus-statistics-view.
-        let mut all_days_stmt =
-            conn.prepare("SELECT started_at_ms FROM focus_sessions WHERE deleted_at_ms IS NULL")?;
-        let all_timestamps = all_days_stmt.query_map([], |row| row.get::<_, i64>(0))?;
+        let normalized_tag_filter = query
+            .tag_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string);
+
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tz_offset_ms = i64::from(query.tz_offset_min) * 60_000;
+
+        // Track global existence and used tag IDs independently of the active tag filter so
+        // selecting a zero-session matter keeps the filter toolbar visible and archived matters
+        // with history stay selectable.
+        // See ADR 2026-12-23-enhanced-focus-statistics.
+        let mut global_stmt = conn.prepare(
+            "SELECT s.started_at_ms,
+                    CASE WHEN t.id IS NOT NULL THEN s.tag_id ELSE NULL END
+             FROM focus_sessions s
+             LEFT JOIN tags t ON s.tag_id = t.id AND t.deleted_at_ms IS NULL
+             WHERE s.deleted_at_ms IS NULL",
+        )?;
+        let global_rows = global_stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+        })?;
+
+        let mut has_any_sessions_global = false;
+        let mut used_tag_set = BTreeSet::new();
         let mut active_days = BTreeSet::new();
-        for ts in all_timestamps {
-            let started_ms = ts?;
+        let mut first_session_ms: Option<i64> = None;
+        let mut latest_session_ms: Option<i64> = None;
+
+        for row in global_rows {
+            let (started_ms, resolved_tag_id) = row?;
+            has_any_sessions_global = true;
+            if let Some(ref tid) = resolved_tag_id {
+                used_tag_set.insert(tid.clone());
+            }
+
+            let matches_tag = match normalized_tag_filter.as_deref() {
+                None => true,
+                Some("__untagged__") => resolved_tag_id.is_none(),
+                Some(target) => resolved_tag_id.as_deref() == Some(target),
+            };
+            if !matches_tag {
+                continue;
+            }
+
             let day_offset = (started_ms - query.today_start_ms).div_euclid(DAY_MS);
             active_days.insert(day_offset);
+            first_session_ms = Some(match first_session_ms {
+                Some(prev) => prev.min(started_ms),
+                None => started_ms,
+            });
+            latest_session_ms = Some(match latest_session_ms {
+                Some(prev) => prev.max(started_ms),
+                None => started_ms,
+            });
         }
-        drop(all_days_stmt);
+        drop(global_stmt);
 
+        let used_tag_ids: Vec<String> = used_tag_set.into_iter().collect();
         let has_any_sessions = !active_days.is_empty();
         let active_today = active_days.contains(&0);
         let mut longest_streak_days: u64 = 0;
@@ -1958,20 +2051,102 @@ impl Database {
             active_today,
         };
 
-        let mut trend_buckets: Vec<TrendBucket> = query
-            .bucket_starts_ms
+        let (effective_range, bucket_bounds, all_bucket_granularity) = if is_all_period {
+            if let Some(first_ms) = first_session_ms {
+                let end_anchor_ms = latest_session_ms
+                    .unwrap_or(query.today_start_ms)
+                    .max(query.today_start_ms);
+                let (start_year, start_month, _) =
+                    civil_from_days(first_ms.saturating_add(tz_offset_ms).div_euclid(DAY_MS));
+                let (end_year, end_month, _) = civil_from_days(
+                    end_anchor_ms
+                        .saturating_add(tz_offset_ms)
+                        .div_euclid(DAY_MS),
+                );
+                let span_months = (end_year - start_year) * 12
+                    + (i64::from(end_month) - i64::from(start_month))
+                    + 1;
+                if span_months > 24 {
+                    let mut bounds = Vec::new();
+                    for y in start_year..=end_year {
+                        let b_start = local_midnight_ms(y, 1, 1, tz_offset_ms);
+                        let b_end = local_midnight_ms(y + 1, 1, 1, tz_offset_ms);
+                        bounds.push((b_start, b_end));
+                    }
+                    let range_start = bounds[0].0;
+                    let range_end = bounds.last().map(|b| b.1).unwrap_or(range_start + DAY_MS);
+                    (
+                        Some((range_start, range_end)),
+                        bounds,
+                        Some("year".to_string()),
+                    )
+                } else {
+                    let mut bounds = Vec::new();
+                    let mut cur_y = start_year;
+                    let mut cur_m = start_month;
+                    loop {
+                        let (next_y, next_m) = if cur_m == 12 {
+                            (cur_y + 1, 1)
+                        } else {
+                            (cur_y, cur_m + 1)
+                        };
+                        let b_start = local_midnight_ms(cur_y, cur_m, 1, tz_offset_ms);
+                        let b_end = local_midnight_ms(next_y, next_m, 1, tz_offset_ms);
+                        bounds.push((b_start, b_end));
+                        if cur_y == end_year && cur_m == end_month {
+                            break;
+                        }
+                        cur_y = next_y;
+                        cur_m = next_m;
+                    }
+                    let range_start = bounds[0].0;
+                    let range_end = bounds.last().map(|b| b.1).unwrap_or(range_start + DAY_MS);
+                    (
+                        Some((range_start, range_end)),
+                        bounds,
+                        Some("month".to_string()),
+                    )
+                }
+            } else {
+                (None, Vec::new(), Some("month".to_string()))
+            }
+        } else {
+            let start = query.range_start_ms.unwrap();
+            let end = query.range_end_ms.unwrap();
+            let mut bounds = Vec::with_capacity(query.bucket_starts_ms.len());
+            for (idx, &b_start) in query.bucket_starts_ms.iter().enumerate() {
+                let b_end = query.bucket_starts_ms.get(idx + 1).copied().unwrap_or(end);
+                bounds.push((b_start, b_end));
+            }
+            (Some((start, end)), bounds, None)
+        };
+
+        let bucket_starts: Vec<i64> = bucket_bounds.iter().map(|(s, _)| *s).collect();
+        let mut trend_buckets: Vec<TrendBucket> = bucket_bounds
             .iter()
-            .map(|&start| TrendBucket {
+            .map(|&(start, end)| TrendBucket {
                 bucket_start_ms: start,
+                bucket_end_ms: end,
                 planned_focus_sec: 0,
                 overtime_sec: 0,
                 session_count: 0,
+                tag_segments: Vec::new(),
             })
             .collect();
+        let mut bucket_tag_maps: Vec<HashMap<String, u64>> =
+            vec![HashMap::new(); trend_buckets.len()];
 
         let mut hourly_buckets: Vec<HourlyBucket> = (0..24)
             .map(|hour| HourlyBucket {
                 hour,
+                focus_sec: 0,
+                session_count: 0,
+            })
+            .collect();
+
+        let mut weekday_buckets: Vec<WeekdayBucket> = (0..7)
+            .map(|weekday| WeekdayBucket {
+                weekday,
                 focus_sec: 0,
                 session_count: 0,
             })
@@ -1988,140 +2163,260 @@ impl Database {
 
         let mut total_focus_sec: u64 = 0;
         let mut total_overtime_sec: u64 = 0;
+        let mut total_paused_sec: u64 = 0;
+        let mut longest_session_sec: u64 = 0;
         let mut session_count: u64 = 0;
         let mut range_days = BTreeSet::new();
         let mut tag_map: HashMap<String, TagStatItem> = HashMap::new();
         let mut reason_map: HashMap<String, InterruptReasonStatItem> = HashMap::new();
-        let tz_offset_ms = i64::from(query.tz_offset_min) * 60_000;
 
-        let mut stmt = conn.prepare(
-            "SELECT CASE WHEN t.id IS NOT NULL THEN s.tag_id ELSE NULL END,
-                    t.name, t.color_key, t.archived_at_ms,
-                    s.started_at_ms, s.actual_focus_sec, s.overtime_sec, s.status,
-                    CASE WHEN r.id IS NOT NULL THEN s.interrupt_reason_id ELSE NULL END,
-                    r.name, r.archived_at_ms
-             FROM focus_sessions s
-             LEFT JOIN tags t ON s.tag_id = t.id AND t.deleted_at_ms IS NULL
-             LEFT JOIN interrupt_reasons r ON s.interrupt_reason_id = r.id AND r.deleted_at_ms IS NULL
-             WHERE s.deleted_at_ms IS NULL AND s.started_at_ms >= ?1 AND s.started_at_ms < ?2
-             ORDER BY s.started_at_ms ASC",
-        )?;
-
-        let rows = stmt.query_map(params![query.range_start_ms, query.range_end_ms], |row| {
-            Ok((
-                row.get::<_, Option<String>>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<i64>>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, i64>(5)?.max(0) as u64,
-                row.get::<_, i64>(6)?.max(0) as u64,
-                row.get::<_, String>(7)?,
-                row.get::<_, Option<String>>(8)?,
-                row.get::<_, Option<String>>(9)?,
-                row.get::<_, Option<i64>>(10)?,
-            ))
-        })?;
-
-        for row in rows {
-            let (
-                tag_id,
-                tag_name,
-                tag_color,
-                archived_at,
-                started_ms,
-                focus_sec,
-                ot_sec,
-                status,
-                reason_id,
-                reason_name,
-                reason_archived_at,
-            ) = row?;
-            let planned_part = focus_sec.saturating_sub(ot_sec);
-
-            total_focus_sec += focus_sec;
-            total_overtime_sec += ot_sec;
-            session_count += 1;
-            range_days.insert((started_ms - query.today_start_ms).div_euclid(DAY_MS));
-
-            let pos = query.bucket_starts_ms.partition_point(|&b| b <= started_ms);
-            if pos > 0 {
-                let bucket = &mut trend_buckets[pos - 1];
-                bucket.planned_focus_sec += planned_part;
-                bucket.overtime_sec += ot_sec;
-                bucket.session_count += 1;
+        if let Some((range_start, range_end)) = effective_range {
+            let (tag_clause, tag_param) = build_stats_tag_clause(normalized_tag_filter.as_deref());
+            let sql = format!(
+                "SELECT CASE WHEN t.id IS NOT NULL THEN s.tag_id ELSE NULL END,
+                        t.name, t.color_key, t.archived_at_ms,
+                        s.started_at_ms, s.actual_focus_sec, s.overtime_sec, s.paused_sec, s.status,
+                        CASE WHEN r.id IS NOT NULL THEN s.interrupt_reason_id ELSE NULL END,
+                        r.name, r.archived_at_ms
+                 FROM focus_sessions s
+                 LEFT JOIN tags t ON s.tag_id = t.id AND t.deleted_at_ms IS NULL
+                 LEFT JOIN interrupt_reasons r ON s.interrupt_reason_id = r.id AND r.deleted_at_ms IS NULL
+                 WHERE s.deleted_at_ms IS NULL AND s.started_at_ms >= ?1 AND s.started_at_ms < ?2 {tag_clause}
+                 ORDER BY s.started_at_ms ASC"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let mut query_params: Vec<SqlValue> =
+                vec![SqlValue::Integer(range_start), SqlValue::Integer(range_end)];
+            if let Some(tid) = tag_param {
+                query_params.push(SqlValue::Text(tid));
             }
 
-            let local_ms = started_ms.saturating_add(tz_offset_ms);
-            let hour_idx = local_ms.div_euclid(HOUR_MS).rem_euclid(24) as usize;
-            hourly_buckets[hour_idx].focus_sec += focus_sec;
-            hourly_buckets[hour_idx].session_count += 1;
+            let rows = stmt.query_map(params_from_iter(query_params.iter()), |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<i64>>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)?.max(0) as u64,
+                    row.get::<_, i64>(6)?.max(0) as u64,
+                    row.get::<_, i64>(7)?.max(0) as u64,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, Option<String>>(9)?,
+                    row.get::<_, Option<String>>(10)?,
+                    row.get::<_, Option<i64>>(11)?,
+                ))
+            })?;
 
-            match SessionStatus::from_db(&status) {
-                SessionStatus::Completed => {
-                    status_breakdown.completed_count += 1;
-                    status_breakdown.completed_focus_sec += focus_sec;
+            for row in rows {
+                let (
+                    tag_id,
+                    tag_name,
+                    tag_color,
+                    archived_at,
+                    started_ms,
+                    focus_sec,
+                    ot_sec,
+                    paused_sec,
+                    status,
+                    reason_id,
+                    reason_name,
+                    reason_archived_at,
+                ) = row?;
+                let planned_part = focus_sec.saturating_sub(ot_sec);
+                let key = tag_id.unwrap_or_else(|| "__untagged__".to_string());
+
+                total_focus_sec += focus_sec;
+                total_overtime_sec += ot_sec;
+                total_paused_sec += paused_sec;
+                if focus_sec > longest_session_sec {
+                    longest_session_sec = focus_sec;
                 }
-                SessionStatus::Overtime => {
-                    status_breakdown.overtime_count += 1;
-                    status_breakdown.overtime_focus_sec += focus_sec;
+                session_count += 1;
+                range_days.insert((started_ms - query.today_start_ms).div_euclid(DAY_MS));
+
+                let pos = bucket_starts.partition_point(|&b| b <= started_ms);
+                if pos > 0 {
+                    let b_idx = pos - 1;
+                    let bucket = &mut trend_buckets[b_idx];
+                    bucket.planned_focus_sec += planned_part;
+                    bucket.overtime_sec += ot_sec;
+                    bucket.session_count += 1;
+                    *bucket_tag_maps[b_idx].entry(key.clone()).or_insert(0) += focus_sec;
                 }
-                SessionStatus::EarlyEnded => {
-                    status_breakdown.early_ended_count += 1;
-                    status_breakdown.early_ended_focus_sec += focus_sec;
-                    let r_key =
-                        reason_id.unwrap_or_else(|| UNSPECIFIED_INTERRUPT_REASON_ID.to_string());
-                    let r_entry = reason_map.entry(r_key.clone()).or_insert_with(|| {
-                        if r_key == UNSPECIFIED_INTERRUPT_REASON_ID {
-                            InterruptReasonStatItem {
-                                reason_id: r_key,
-                                name: "未记录原因".to_string(),
-                                archived: false,
-                                session_count: 0,
-                                total_focus_sec: 0,
+
+                let local_ms = started_ms.saturating_add(tz_offset_ms);
+                let hour_idx = local_ms.div_euclid(HOUR_MS).rem_euclid(24) as usize;
+                hourly_buckets[hour_idx].focus_sec += focus_sec;
+                hourly_buckets[hour_idx].session_count += 1;
+
+                // 1970-01-01 was Thursday (index 3 in 0=Monday..6=Sunday).
+                let weekday_idx = (local_ms.div_euclid(DAY_MS) + 3).rem_euclid(7) as usize;
+                weekday_buckets[weekday_idx].focus_sec += focus_sec;
+                weekday_buckets[weekday_idx].session_count += 1;
+
+                match SessionStatus::from_db(&status) {
+                    SessionStatus::Completed => {
+                        status_breakdown.completed_count += 1;
+                        status_breakdown.completed_focus_sec += focus_sec;
+                    }
+                    SessionStatus::Overtime => {
+                        status_breakdown.overtime_count += 1;
+                        status_breakdown.overtime_focus_sec += focus_sec;
+                    }
+                    SessionStatus::EarlyEnded => {
+                        status_breakdown.early_ended_count += 1;
+                        status_breakdown.early_ended_focus_sec += focus_sec;
+                        let r_key = reason_id
+                            .unwrap_or_else(|| UNSPECIFIED_INTERRUPT_REASON_ID.to_string());
+                        let r_entry = reason_map.entry(r_key.clone()).or_insert_with(|| {
+                            if r_key == UNSPECIFIED_INTERRUPT_REASON_ID {
+                                InterruptReasonStatItem {
+                                    reason_id: r_key,
+                                    name: "未记录原因".to_string(),
+                                    archived: false,
+                                    session_count: 0,
+                                    total_focus_sec: 0,
+                                }
+                            } else {
+                                InterruptReasonStatItem {
+                                    reason_id: r_key,
+                                    name: reason_name.unwrap_or_else(|| "未记录原因".to_string()),
+                                    archived: reason_archived_at.is_some(),
+                                    session_count: 0,
+                                    total_focus_sec: 0,
+                                }
                             }
-                        } else {
-                            InterruptReasonStatItem {
-                                reason_id: r_key,
-                                name: reason_name.unwrap_or_else(|| "未记录原因".to_string()),
-                                archived: reason_archived_at.is_some(),
-                                session_count: 0,
-                                total_focus_sec: 0,
-                            }
+                        });
+                        r_entry.session_count += 1;
+                        r_entry.total_focus_sec += focus_sec;
+                    }
+                }
+
+                let entry = tag_map.entry(key.clone()).or_insert_with(|| {
+                    if key == "__untagged__" {
+                        TagStatItem {
+                            tag_id: key,
+                            name: "无事项".to_string(),
+                            color_key: "stone".to_string(),
+                            archived: false,
+                            total_focus_sec: 0,
+                            overtime_sec: 0,
+                            session_count: 0,
                         }
-                    });
-                    r_entry.session_count += 1;
-                    r_entry.total_focus_sec += focus_sec;
-                }
+                    } else {
+                        TagStatItem {
+                            tag_id: key,
+                            name: tag_name.unwrap_or_else(|| "无事项".to_string()),
+                            color_key: tag_color.unwrap_or_else(|| "stone".to_string()),
+                            archived: archived_at.is_some(),
+                            total_focus_sec: 0,
+                            overtime_sec: 0,
+                            session_count: 0,
+                        }
+                    }
+                });
+                entry.total_focus_sec += focus_sec;
+                entry.overtime_sec += ot_sec;
+                entry.session_count += 1;
             }
+        }
 
-            let key = tag_id.unwrap_or_else(|| "__untagged__".to_string());
-            let entry = tag_map.entry(key.clone()).or_insert_with(|| {
-                if key == "__untagged__" {
-                    TagStatItem {
-                        tag_id: key,
-                        name: "无事项".to_string(),
-                        color_key: "stone".to_string(),
-                        archived: false,
-                        total_focus_sec: 0,
-                        overtime_sec: 0,
-                        session_count: 0,
-                    }
-                } else {
-                    TagStatItem {
-                        tag_id: key,
-                        name: tag_name.unwrap_or_else(|| "无事项".to_string()),
-                        color_key: tag_color.unwrap_or_else(|| "stone".to_string()),
-                        archived: archived_at.is_some(),
-                        total_focus_sec: 0,
-                        overtime_sec: 0,
-                        session_count: 0,
-                    }
-                }
+        for (bucket, tag_counts) in trend_buckets.iter_mut().zip(bucket_tag_maps) {
+            let mut segments: Vec<TrendTagSegment> = tag_counts
+                .into_iter()
+                .map(|(tag_id, focus_sec)| TrendTagSegment { tag_id, focus_sec })
+                .collect();
+            segments.sort_by(|a, b| {
+                b.focus_sec
+                    .cmp(&a.focus_sec)
+                    .then_with(|| a.tag_id.cmp(&b.tag_id))
             });
-            entry.total_focus_sec += focus_sec;
-            entry.overtime_sec += ot_sec;
-            entry.session_count += 1;
+            bucket.tag_segments = segments;
+        }
+
+        let previous_summary = match (query.prev_range_start_ms, query.prev_range_end_ms) {
+            (Some(p_start), Some(p_end)) if p_end > p_start => {
+                let (tag_clause, tag_param) =
+                    build_stats_tag_clause(normalized_tag_filter.as_deref());
+                let sql = format!(
+                    "SELECT s.started_at_ms, s.actual_focus_sec, s.overtime_sec
+                     FROM focus_sessions s
+                     LEFT JOIN tags t ON s.tag_id = t.id AND t.deleted_at_ms IS NULL
+                     WHERE s.deleted_at_ms IS NULL AND s.started_at_ms >= ?1 AND s.started_at_ms < ?2 {tag_clause}"
+                );
+                let mut stmt = conn.prepare(&sql)?;
+                let mut query_params: Vec<SqlValue> =
+                    vec![SqlValue::Integer(p_start), SqlValue::Integer(p_end)];
+                if let Some(tid) = tag_param {
+                    query_params.push(SqlValue::Text(tid));
+                }
+                let rows = stmt.query_map(params_from_iter(query_params.iter()), |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?.max(0) as u64,
+                        row.get::<_, i64>(2)?.max(0) as u64,
+                    ))
+                })?;
+                let mut prev_focus = 0u64;
+                let mut prev_overtime = 0u64;
+                let mut prev_count = 0u64;
+                let mut prev_days = BTreeSet::new();
+                for row in rows {
+                    let (started_ms, focus_sec, ot_sec) = row?;
+                    prev_focus += focus_sec;
+                    prev_overtime += ot_sec;
+                    prev_count += 1;
+                    prev_days.insert((started_ms - query.today_start_ms).div_euclid(DAY_MS));
+                }
+                Some(PreviousPeriodSummary {
+                    total_focus_sec: prev_focus,
+                    total_overtime_sec: prev_overtime,
+                    session_count: prev_count,
+                    active_days: prev_days.len() as u64,
+                })
+            }
+            _ => None,
+        };
+
+        let mut heatmap_days = Vec::new();
+        if let (Some(h_start), Some(h_end)) = (query.heatmap_start_ms, query.heatmap_end_ms) {
+            if h_end > h_start {
+                let (tag_clause, tag_param) =
+                    build_stats_tag_clause(normalized_tag_filter.as_deref());
+                let sql = format!(
+                    "SELECT s.started_at_ms, s.actual_focus_sec
+                     FROM focus_sessions s
+                     LEFT JOIN tags t ON s.tag_id = t.id AND t.deleted_at_ms IS NULL
+                     WHERE s.deleted_at_ms IS NULL AND s.started_at_ms >= ?1 AND s.started_at_ms < ?2 {tag_clause}"
+                );
+                let mut stmt = conn.prepare(&sql)?;
+                let mut query_params: Vec<SqlValue> =
+                    vec![SqlValue::Integer(h_start), SqlValue::Integer(h_end)];
+                if let Some(tid) = tag_param {
+                    query_params.push(SqlValue::Text(tid));
+                }
+                let rows = stmt.query_map(params_from_iter(query_params.iter()), |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?.max(0) as u64))
+                })?;
+                let mut day_map: BTreeMap<i64, (u64, u64)> = BTreeMap::new();
+                for row in rows {
+                    let (started_ms, focus_sec) = row?;
+                    let day_offset = (started_ms - query.today_start_ms).div_euclid(DAY_MS);
+                    let day_start_ms = query.today_start_ms + day_offset * DAY_MS;
+                    let entry = day_map.entry(day_start_ms).or_insert((0, 0));
+                    entry.0 += focus_sec;
+                    entry.1 += 1;
+                }
+                heatmap_days = day_map
+                    .into_iter()
+                    .map(|(day_start_ms, (focus_sec, session_count))| HeatmapDay {
+                        day_start_ms,
+                        focus_sec,
+                        session_count,
+                    })
+                    .collect();
+            }
         }
 
         let mut tag_stats: Vec<TagStatItem> = tag_map.into_values().collect();
@@ -2146,17 +2441,26 @@ impl Database {
         });
 
         Ok(StatsPayload {
+            has_any_sessions_global,
             has_any_sessions,
+            first_session_ms,
             total_focus_sec,
             total_overtime_sec,
+            total_paused_sec,
+            longest_session_sec,
             session_count,
             active_days_in_range: range_days.len() as u64,
+            all_bucket_granularity,
+            previous_summary,
             trend_buckets,
             tag_stats,
             hourly_buckets,
+            weekday_buckets,
+            heatmap_days,
             status_breakdown,
             streak,
             interrupt_reason_stats,
+            used_tag_ids,
         })
     }
 
@@ -3020,11 +3324,12 @@ mod tests {
         let today = 1_766_102_400_000; // 2025-12-19 00:00:00Z
         let payload = db
             .get_stats(&StatsQuery {
-                range_start_ms: today - 4 * DAY_MS,
-                range_end_ms: today + 3 * DAY_MS,
+                range_start_ms: Some(today - 4 * DAY_MS),
+                range_end_ms: Some(today + 3 * DAY_MS),
                 bucket_starts_ms: (0..7).map(|i| today - 4 * DAY_MS + i * DAY_MS).collect(),
                 today_start_ms: today,
                 tz_offset_min: 0,
+                ..Default::default()
             })
             .unwrap();
 
@@ -3056,11 +3361,12 @@ mod tests {
         }
         let payload = db
             .get_stats(&StatsQuery {
-                range_start_ms: today,
-                range_end_ms: today + DAY_MS,
+                range_start_ms: Some(today),
+                range_end_ms: Some(today + DAY_MS),
                 bucket_starts_ms: vec![today],
                 today_start_ms: today,
                 tz_offset_min: 0,
+                ..Default::default()
             })
             .unwrap();
 
@@ -3103,11 +3409,12 @@ mod tests {
         }
         let payload = db
             .get_stats(&StatsQuery {
-                range_start_ms: today_local,
-                range_end_ms: today_local + DAY_MS,
+                range_start_ms: Some(today_local),
+                range_end_ms: Some(today_local + DAY_MS),
                 bucket_starts_ms: vec![today_local],
                 today_start_ms: today_local,
                 tz_offset_min: 480,
+                ..Default::default()
             })
             .unwrap();
 
@@ -3164,11 +3471,12 @@ mod tests {
 
         let payload = db
             .get_stats(&StatsQuery {
-                range_start_ms: week_start,
-                range_end_ms: week_start + 3 * DAY_MS,
+                range_start_ms: Some(week_start),
+                range_end_ms: Some(week_start + 3 * DAY_MS),
                 bucket_starts_ms: vec![week_start, week_start + DAY_MS, today_local],
                 today_start_ms: today_local,
                 tz_offset_min: 480,
+                ..Default::default()
             })
             .unwrap();
 
@@ -4018,11 +4326,12 @@ mod tests {
 
         let stats = db
             .get_stats(&StatsQuery {
-                range_start_ms: base,
-                range_end_ms: base + DAY_MS,
+                range_start_ms: Some(base),
+                range_end_ms: Some(base + DAY_MS),
                 bucket_starts_ms: vec![base],
                 today_start_ms: base,
                 tz_offset_min: 0,
+                ..Default::default()
             })
             .unwrap();
         assert_eq!(stats.status_breakdown.early_ended_count, 4);
@@ -4066,5 +4375,185 @@ mod tests {
         let restored = db.restore_session(&ee3, now + 2).unwrap();
         assert_eq!(restored.interrupt_reason_id, None);
         assert_eq!(restored.status, SessionStatus::EarlyEnded);
+    }
+
+    #[test]
+    fn stats_supports_matter_slicing_comparison_heatmap_weekdays_and_all_period() {
+        let db = Database::open_in_memory().unwrap();
+        let write_tag = db.create_tag("写作", Some("amber"), 1_000).unwrap();
+        let code_tag = db.create_tag("编码", Some("sage"), 2_000).unwrap();
+        let empty_tag = db.create_tag("空事项", Some("slate"), 3_000).unwrap();
+
+        // 2025-12-19 00:00:00Z is Friday (weekday = 4 in 0=Mon..6=Sun).
+        let today = local_midnight_ms(2025, 12, 19, 0);
+        let prev_week_start = today - 11 * DAY_MS; // Mon 2025-12-08
+        let cur_week_start = today - 4 * DAY_MS; // Mon 2025-12-15
+
+        // Previous period: write_tag on Mon 2025-12-08 (1200s)
+        db.insert_session(&make_session(
+            "prev-1",
+            Some(&write_tag.id),
+            prev_week_start + 10 * HOUR_MS,
+            1200,
+            0,
+            SessionStatus::Completed,
+        ))
+        .unwrap();
+        // Current week: write_tag on Thu 2025-12-18 (2400s, paused 180s) & Fri 2025-12-19 (3600s, overtime 600s)
+        let mut s_thu = make_session(
+            "cur-1",
+            Some(&write_tag.id),
+            today - DAY_MS + 9 * HOUR_MS,
+            2400,
+            0,
+            SessionStatus::Completed,
+        );
+        s_thu.paused_sec = 180;
+        db.insert_session(&s_thu).unwrap();
+
+        db.insert_session(&make_session(
+            "cur-2",
+            Some(&write_tag.id),
+            today + 14 * HOUR_MS,
+            3600,
+            600,
+            SessionStatus::Overtime,
+        ))
+        .unwrap();
+        // Current week: code_tag on Fri 2025-12-19 (1500s)
+        db.insert_session(&make_session(
+            "cur-3",
+            Some(&code_tag.id),
+            today + 16 * HOUR_MS,
+            1500,
+            0,
+            SessionStatus::Completed,
+        ))
+        .unwrap();
+
+        // 1. All-matters current week with previous comparison + heatmap + tag segments
+        let week_stats = db
+            .get_stats(&StatsQuery {
+                range_start_ms: Some(cur_week_start),
+                range_end_ms: Some(cur_week_start + 7 * DAY_MS),
+                bucket_starts_ms: (0..7).map(|i| cur_week_start + i * DAY_MS).collect(),
+                today_start_ms: today,
+                tz_offset_min: 0,
+                prev_range_start_ms: Some(prev_week_start),
+                prev_range_end_ms: Some(prev_week_start + 5 * DAY_MS),
+                heatmap_start_ms: Some(prev_week_start),
+                heatmap_end_ms: Some(cur_week_start + 7 * DAY_MS),
+                tag_id: None,
+            })
+            .unwrap();
+
+        assert!(week_stats.has_any_sessions_global);
+        assert!(week_stats.has_any_sessions);
+        assert_eq!(week_stats.total_focus_sec, 7500);
+        assert_eq!(week_stats.total_paused_sec, 180);
+        assert_eq!(week_stats.longest_session_sec, 3600);
+        assert_eq!(week_stats.used_tag_ids.len(), 2);
+
+        let prev_summary = week_stats.previous_summary.expect("previous summary");
+        assert_eq!(prev_summary.total_focus_sec, 1200);
+        assert_eq!(prev_summary.session_count, 1);
+
+        // Weekday buckets: Thu=3 (2400s), Fri=4 (5100s)
+        assert_eq!(week_stats.weekday_buckets[3].focus_sec, 2400);
+        assert_eq!(week_stats.weekday_buckets[4].focus_sec, 5100);
+        assert_eq!(week_stats.weekday_buckets[4].session_count, 2);
+
+        // Trend bucket end & per-bucket tag segments on Friday (idx 4)
+        let fri_bucket = &week_stats.trend_buckets[4];
+        assert_eq!(fri_bucket.bucket_start_ms, today);
+        assert_eq!(fri_bucket.bucket_end_ms, today + DAY_MS);
+        assert_eq!(fri_bucket.tag_segments.len(), 2);
+        assert_eq!(fri_bucket.tag_segments[0].tag_id, write_tag.id);
+        assert_eq!(fri_bucket.tag_segments[0].focus_sec, 3600);
+        assert_eq!(fri_bucket.tag_segments[1].tag_id, code_tag.id);
+        assert_eq!(fri_bucket.tag_segments[1].focus_sec, 1500);
+
+        // Heatmap has 3 active days (Dec 8, Dec 18, Dec 19)
+        assert_eq!(week_stats.heatmap_days.len(), 3);
+        assert_eq!(week_stats.heatmap_days[2].day_start_ms, today);
+        assert_eq!(week_stats.heatmap_days[2].focus_sec, 5100);
+        assert_eq!(week_stats.heatmap_days[2].session_count, 2);
+
+        // 2. Matter-sliced stats for code_tag -> streak is 1 day, previous_summary is 0
+        let code_stats = db
+            .get_stats(&StatsQuery {
+                range_start_ms: Some(cur_week_start),
+                range_end_ms: Some(cur_week_start + 7 * DAY_MS),
+                bucket_starts_ms: (0..7).map(|i| cur_week_start + i * DAY_MS).collect(),
+                today_start_ms: today,
+                tz_offset_min: 0,
+                prev_range_start_ms: Some(prev_week_start),
+                prev_range_end_ms: Some(prev_week_start + 5 * DAY_MS),
+                heatmap_start_ms: Some(prev_week_start),
+                heatmap_end_ms: Some(cur_week_start + 7 * DAY_MS),
+                tag_id: Some(code_tag.id.clone()),
+            })
+            .unwrap();
+        assert_eq!(code_stats.total_focus_sec, 1500);
+        assert_eq!(code_stats.streak.current_streak_days, 1);
+        assert_eq!(code_stats.heatmap_days.len(), 1);
+        assert_eq!(code_stats.previous_summary.unwrap().total_focus_sec, 0);
+
+        // 3. Zero-session matter preserves has_any_sessions_global=true while has_any_sessions=false
+        let empty_matter_stats = db
+            .get_stats(&StatsQuery {
+                range_start_ms: Some(cur_week_start),
+                range_end_ms: Some(cur_week_start + 7 * DAY_MS),
+                bucket_starts_ms: (0..7).map(|i| cur_week_start + i * DAY_MS).collect(),
+                today_start_ms: today,
+                tz_offset_min: 0,
+                tag_id: Some(empty_tag.id.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(empty_matter_stats.has_any_sessions_global);
+        assert!(!empty_matter_stats.has_any_sessions);
+        assert_eq!(empty_matter_stats.session_count, 0);
+
+        // 4. All-time period: <= 24 months uses monthly buckets; > 24 months switches to yearly
+        let all_month = db
+            .get_stats(&StatsQuery {
+                today_start_ms: today,
+                tz_offset_min: 0,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(all_month.all_bucket_granularity.as_deref(), Some("month"));
+        assert_eq!(all_month.trend_buckets.len(), 1);
+        assert_eq!(all_month.total_focus_sec, 8700);
+        assert_eq!(
+            all_month.first_session_ms,
+            Some(prev_week_start + 10 * HOUR_MS)
+        );
+
+        // Add an older session from 2022 -> span > 24 months -> yearly buckets (2022..=2025)
+        db.insert_session(&make_session(
+            "ancient-1",
+            None,
+            local_midnight_ms(2022, 6, 15, 0) + 10 * HOUR_MS,
+            900,
+            0,
+            SessionStatus::Completed,
+        ))
+        .unwrap();
+        let all_year = db
+            .get_stats(&StatsQuery {
+                today_start_ms: today,
+                tz_offset_min: 0,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(all_year.all_bucket_granularity.as_deref(), Some("year"));
+        assert_eq!(all_year.trend_buckets.len(), 4); // 2022, 2023, 2024, 2025
+        assert_eq!(all_year.trend_buckets[0].planned_focus_sec, 900);
+        assert_eq!(
+            all_year.trend_buckets[3].planned_focus_sec + all_year.trend_buckets[3].overtime_sec,
+            8700
+        );
     }
 }

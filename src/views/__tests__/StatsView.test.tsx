@@ -227,4 +227,109 @@ describe("StatsView", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("supports all period, matter slicing with filtered empty state, heatmap day drill-down, trend matter stack, weekday rhythm, and status drill-down", async () => {
+    const bridge = createMockBridge({ richHistory: true });
+    const emptyTag = await bridge.createTag("零记录事项", "plum");
+    const tags = await bridge.listTags();
+    const onDrillDownHistory = vi.fn();
+
+    render(
+      <StatsView
+        bridge={bridge}
+        tags={tags}
+        previewStateOverride={null}
+        onDrillDownHistory={onDrillDownHistory}
+        onGoToTimer={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("专注热力图")).toBeInTheDocument();
+      expect(screen.getByText("均次")).toBeInTheDocument();
+      expect(screen.getByText("最长")).toBeInTheDocument();
+      expect(screen.getByText(/完成率/)).toBeInTheDocument();
+    });
+
+    // Switch to 全部 period: hides prev/next buttons
+    fireEvent.click(screen.getByRole("tab", { name: "全部" }));
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "全部" })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      );
+      expect(screen.queryByRole("button", { name: "上一期" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "下一期" })).not.toBeInTheDocument();
+    });
+
+    // Switch back to 月 to verify period-scoped drill-down
+    fireEvent.click(screen.getByRole("tab", { name: "月" }));
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "按事项" })).toBeInTheDocument();
+    });
+
+    // Toggle trend stack to 按事项 and rhythm to 星期
+    fireEvent.click(screen.getByRole("tab", { name: "按事项" }));
+    expect(screen.getByRole("tab", { name: "按事项" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "星期" }));
+    expect(screen.getByRole("tab", { name: "星期" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+
+    // Click status row -> drills down with status + period range
+    fireEvent.click(
+      screen.getByRole("button", { name: "查看「正常完成」的专注记录" })
+    );
+    expect(onDrillDownHistory).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tagId: null,
+        statusFilter: "completed",
+        customRange: expect.objectContaining({
+          startMs: expect.any(Number),
+          endMs: expect.any(Number),
+        }),
+      })
+    );
+
+    // Click an active heatmap day -> reveals detail strip and drills down to that day
+    const activeHeatCells = screen.getAllByRole("button", {
+      name: /，专注 .+，\d+ 次$/,
+    });
+    expect(activeHeatCells.length).toBeGreaterThan(0);
+    fireEvent.click(activeHeatCells[activeHeatCells.length - 1]);
+    fireEvent.click(screen.getByRole("button", { name: "查看当日记录" }));
+    expect(onDrillDownHistory).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tagId: null,
+        customRange: expect.objectContaining({
+          startMs: expect.any(Number),
+          endMs: expect.any(Number),
+        }),
+      })
+    );
+
+    // Filter to a single matter -> hides 事项分布 and trend 按事项 toggle
+    fireEvent.click(screen.getByRole("combobox", { name: "按事项筛选统计" }));
+    fireEvent.click(screen.getByRole("option", { name: "产品写作" }));
+    await waitFor(() => {
+      expect(screen.queryByText("事项分布")).not.toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: "按事项" })).not.toBeInTheDocument();
+      expect(screen.getByText("产品写作 · 专注热力图")).toBeInTheDocument();
+    });
+
+    // Filter to zero-session matter -> keeps toolbar visible and offers 查看全部事项
+    fireEvent.click(screen.getByRole("combobox", { name: "按事项筛选统计" }));
+    fireEvent.click(screen.getByRole("option", { name: emptyTag.name }));
+    await waitFor(() => {
+      expect(screen.getByText("「零记录事项」暂无专注记录")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "查看全部事项" }));
+    await waitFor(() => {
+      expect(screen.getByText("事项分布")).toBeInTheDocument();
+    });
+  });
 });

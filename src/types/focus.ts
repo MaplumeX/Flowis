@@ -39,6 +39,19 @@ export interface FocusSession {
 export type SessionStatusFilter = "all" | SessionStatus;
 export type HistoryDatePreset = "all" | "today" | "last_7d" | "last_30d" | "month";
 
+export interface HistoryCustomDateRange {
+  startMs: number;
+  endMs: number;
+  label: string;
+}
+
+export interface HistoryDrilldownFilter {
+  tagId: string | null;
+  statusFilter?: SessionStatusFilter;
+  interruptReasonId?: string | null;
+  customRange?: HistoryCustomDateRange | null;
+}
+
 export interface HistoryQuery {
   tagId: string | null;
   statusFilter?: SessionStatusFilter;
@@ -185,21 +198,34 @@ export interface HistoryPayload {
   filteredOvertimeSec: number;
 }
 
-export type StatsPeriod = "week" | "month" | "year";
+export type StatsPeriod = "week" | "month" | "year" | "all";
+export type AllBucketGranularity = "month" | "year";
 
 export interface StatsQuery {
-  rangeStartMs: number;
-  rangeEndMs: number;
+  rangeStartMs?: number | null;
+  rangeEndMs?: number | null;
   bucketStartsMs: number[];
   todayStartMs: number;
   tzOffsetMin: number;
+  prevRangeStartMs?: number | null;
+  prevRangeEndMs?: number | null;
+  heatmapStartMs?: number | null;
+  heatmapEndMs?: number | null;
+  tagId?: string | null;
+}
+
+export interface TrendTagSegment {
+  tagId: string;
+  focusSec: number;
 }
 
 export interface TrendBucket {
   bucketStartMs: number;
+  bucketEndMs: number;
   plannedFocusSec: number;
   overtimeSec: number;
   sessionCount: number;
+  tagSegments: TrendTagSegment[];
 }
 
 export interface TagStatItem {
@@ -216,6 +242,26 @@ export interface HourlyBucket {
   hour: number;
   focusSec: number;
   sessionCount: number;
+}
+
+export interface WeekdayBucket {
+  /** 0 = Monday .. 6 = Sunday */
+  weekday: number;
+  focusSec: number;
+  sessionCount: number;
+}
+
+export interface HeatmapDay {
+  dayStartMs: number;
+  focusSec: number;
+  sessionCount: number;
+}
+
+export interface PreviousPeriodSummary {
+  totalFocusSec: number;
+  totalOvertimeSec: number;
+  sessionCount: number;
+  activeDays: number;
 }
 
 export interface StatusBreakdown {
@@ -243,17 +289,26 @@ export interface InterruptReasonStatItem {
 }
 
 export interface StatsPayload {
+  hasAnySessionsGlobal: boolean;
   hasAnySessions: boolean;
+  firstSessionMs: number | null;
   totalFocusSec: number;
   totalOvertimeSec: number;
+  totalPausedSec: number;
+  longestSessionSec: number;
   sessionCount: number;
   activeDaysInRange: number;
+  allBucketGranularity: AllBucketGranularity | null;
+  previousSummary: PreviousPeriodSummary | null;
   trendBuckets: TrendBucket[];
   tagStats: TagStatItem[];
   hourlyBuckets: HourlyBucket[];
+  weekdayBuckets: WeekdayBucket[];
+  heatmapDays: HeatmapDay[];
   statusBreakdown: StatusBreakdown;
   streak: StreakSummary;
   interruptReasonStats: InterruptReasonStatItem[];
+  usedTagIds: string[];
 }
 
 export const TAG_COLOR_KEYS: readonly TagColorKey[] = [
