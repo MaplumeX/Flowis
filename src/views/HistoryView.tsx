@@ -69,6 +69,7 @@ interface HistoryViewProps {
   onCloseBackfill?: () => void;
   onSessionDeleted?: (session: FocusSession) => void;
   onDataMutated?: () => void;
+  onCreateInterruptReason?: (name: string) => Promise<InterruptReason>;
   onGoToTimer: () => void;
   onReturnToStats?: () => void;
 }
@@ -140,6 +141,7 @@ export function HistoryView({
   onCloseBackfill,
   onSessionDeleted,
   onDataMutated,
+  onCreateInterruptReason,
   onGoToTimer,
   onReturnToStats,
 }: HistoryViewProps) {
@@ -383,17 +385,30 @@ export function HistoryView({
     return selectedTag?.name ?? "全部事项";
   }, [selectedFilter, selectedTag]);
 
+  const [localCreatedReasons, setLocalCreatedReasons] = useState<
+    InterruptReason[]
+  >([]);
+
+  const effectiveInterruptReasons = useMemo(() => {
+    if (localCreatedReasons.length === 0) return interruptReasons;
+    const seen = new Set(interruptReasons.map((r) => r.id));
+    return [
+      ...interruptReasons,
+      ...localCreatedReasons.filter((r) => !seen.has(r.id)),
+    ];
+  }, [interruptReasons, localCreatedReasons]);
+
   const activeInterruptReasons = useMemo(
-    () => interruptReasons.filter((r) => r.archivedAtMs === null),
-    [interruptReasons]
+    () => effectiveInterruptReasons.filter((r) => r.archivedAtMs === null),
+    [effectiveInterruptReasons]
   );
 
   const archivedFilterReasons = useMemo(() => {
     const usedSet = new Set(data.usedInterruptReasonIds);
-    return interruptReasons.filter(
+    return effectiveInterruptReasons.filter(
       (r) => r.archivedAtMs !== null && usedSet.has(r.id)
     );
-  }, [interruptReasons, data.usedInterruptReasonIds]);
+  }, [effectiveInterruptReasons, data.usedInterruptReasonIds]);
 
   const showDesktopReasonSelect =
     (extraFilters.statusFilter === "all" ||
@@ -408,10 +423,11 @@ export function HistoryView({
       return "未记录原因";
     }
     return (
-      interruptReasons.find((r) => r.id === extraFilters.interruptReasonId)
-        ?.name ?? "全部早退原因"
+      effectiveInterruptReasons.find(
+        (r) => r.id === extraFilters.interruptReasonId
+      )?.name ?? "全部早退原因"
     );
-  }, [extraFilters.interruptReasonId, interruptReasons]);
+  }, [extraFilters.interruptReasonId, effectiveInterruptReasons]);
 
   const dateTriggerLabel = useMemo(
     () =>
@@ -446,7 +462,7 @@ export function HistoryView({
       if (extraFilters.interruptReasonId === UNSPECIFIED_INTERRUPT_REASON_ID) {
         chips.push("早退原因：未记录原因");
       } else {
-        const reasonName = interruptReasons.find(
+        const reasonName = effectiveInterruptReasons.find(
           (r) => r.id === extraFilters.interruptReasonId
         )?.name;
         if (reasonName) {
@@ -459,7 +475,7 @@ export function HistoryView({
       chips.push(`备注含“${trimmedSearch}”`);
     }
     return chips;
-  }, [extraFilters, interruptReasons]);
+  }, [extraFilters, effectiveInterruptReasons]);
 
   const activeExtraFilterCount = activeFilterChips.length;
   const maxMonth = toLocalMonthInputValue(Date.now());
@@ -514,6 +530,21 @@ export function HistoryView({
     onDataMutated?.();
     await loadHistory();
   };
+
+  const handleCreateInterruptReason = useCallback(
+    async (name: string) => {
+      if (onCreateInterruptReason) {
+        return await onCreateInterruptReason(name);
+      }
+      const created = await bridge.createInterruptReason(name);
+      setLocalCreatedReasons((prev) =>
+        prev.some((r) => r.id === created.id) ? prev : [...prev, created]
+      );
+      onDataMutated?.();
+      return created;
+    },
+    [bridge, onCreateInterruptReason, onDataMutated]
+  );
 
   const initialBackfillTagId = useMemo(() => {
     if (
@@ -601,7 +632,7 @@ export function HistoryView({
       if (extraFilters.interruptReasonId === UNSPECIFIED_INTERRUPT_REASON_ID) {
         chips.push("早退原因：未记录原因");
       } else {
-        const reasonName = interruptReasons.find(
+        const reasonName = effectiveInterruptReasons.find(
           (r) => r.id === extraFilters.interruptReasonId
         )?.name;
         if (reasonName) {
@@ -614,7 +645,7 @@ export function HistoryView({
       chips.push(`备注含“${trimmed}”`);
     }
     return chips;
-  }, [extraFilters, interruptReasons, showMobileInlineSearch]);
+  }, [extraFilters, effectiveInterruptReasons, showMobileInlineSearch]);
 
   return (
     <div className="mx-auto flex w-full max-w-[720px] flex-1 flex-col gap-4 pt-3 pb-8">
@@ -1101,7 +1132,8 @@ export function HistoryView({
         open={editingSession !== null}
         session={editingSession}
         tags={tags}
-        interruptReasons={interruptReasons}
+        interruptReasons={effectiveInterruptReasons}
+        onCreateInterruptReason={handleCreateInterruptReason}
         quickDurationsMin={quickDurationsMin}
         onUpdate={handleUpdateSession}
         onRequestDelete={(session) => setPendingDeleteSession(session)}
@@ -1113,7 +1145,7 @@ export function HistoryView({
         <HistoryFilterDialog
           open={filterDialogOpen}
           value={extraFilters}
-          interruptReasons={interruptReasons}
+          interruptReasons={effectiveInterruptReasons}
           usedInterruptReasonIds={data.usedInterruptReasonIds}
           onApply={setExtraFilters}
           onClose={() => setFilterDialogOpen(false)}

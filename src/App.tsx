@@ -722,6 +722,7 @@ export default function App() {
                           }}
                           onSessionDeleted={handleSessionDeleted}
                           onDataMutated={accountSync.scheduleMutationSync}
+                          onCreateInterruptReason={handleCreateInterruptReason}
                           onGoToTimer={() => openDesktopDestination("timer")}
                           onReturnToStats={
                             desktopView.historyFromStats
@@ -861,6 +862,7 @@ export default function App() {
                         onCloseBackfill={() => setTabHistoryBackfillOpen(false)}
                         onSessionDeleted={handleSessionDeleted}
                         onDataMutated={accountSync.scheduleMutationSync}
+                        onCreateInterruptReason={handleCreateInterruptReason}
                         onGoToTimer={() => switchTab("timer")}
                       />
                     ) : activeTab === "stats" ? (
@@ -979,6 +981,7 @@ export default function App() {
                           }
                           onSessionDeleted={handleSessionDeleted}
                           onDataMutated={accountSync.scheduleMutationSync}
+                          onCreateInterruptReason={handleCreateInterruptReason}
                           onGoToTimer={() => switchTab("timer")}
                         />
                       ) : route === "about" ? (

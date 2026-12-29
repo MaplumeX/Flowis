@@ -533,4 +533,53 @@ describe("HistoryView", () => {
       expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(7);
     });
   });
+
+  it("allows creating and assigning a new interrupt reason while editing an early-ended session with 0 existing reasons", async () => {
+    let clock = new Date(2026, 11, 21, 10, 0, 0).getTime();
+    const bridge = createMockBridge({ empty: true, now: () => clock });
+    await bridge.startFocus(25, null);
+    clock += 10 * 60_000;
+    await bridge.finishFocus(null, null);
+
+    render(
+      <HistoryView
+        bridge={bridge}
+        tags={[]}
+        interruptReasons={[]}
+        previewStateOverride={null}
+        onGoToTimer={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: /^编辑专注记录/ })).toHaveLength(1);
+    });
+
+    fireEvent.click(screen.getAllByRole("button", { name: /^编辑专注记录/ })[0]);
+    expect(screen.getByRole("heading", { name: "编辑专注记录" })).toBeInTheDocument();
+    expect(screen.getByText("提前结束原因")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "新增原因" }));
+    fireEvent.change(screen.getByLabelText("新早退原因名称"), {
+      target: { value: "突发沟通" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "突发沟通" })).toHaveAttribute(
+        "aria-pressed",
+        "true"
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+
+    await waitFor(() => {
+      const row = screen.getByRole("button", { name: /^编辑专注记录/ });
+      expect(row).toHaveAccessibleName(/提前结束 · 突发沟通/);
+      expect(within(row).getByTitle("提前结束 · 突发沟通")).toHaveTextContent(
+        "突发沟通"
+      );
+    });
+  });
 });
