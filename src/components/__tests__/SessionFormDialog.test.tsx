@@ -5,7 +5,7 @@ import {
   SessionFormDialog,
   type SessionFormDialogProps,
 } from "../SessionFormDialog";
-import type { FocusSession, Tag } from "../../types/focus";
+import type { FocusSession, InterruptReason, Tag } from "../../types/focus";
 
 const TAGS: Tag[] = [
   {
@@ -431,5 +431,148 @@ describe("SessionFormDialog", () => {
         note: "第二条记录备注",
       });
     }
+  });
+
+  it("shows interrupt reason section and inline creation when editing an early_ended session with 0 reasons", async () => {
+    const startMs = new Date(2026, 11, 19, 9, 0, 0).getTime();
+    const fixedNow = startMs + 120 * 60_000;
+    const earlySession: FocusSession = {
+      id: "sess-ee-empty",
+      tagId: null,
+      tagName: null,
+      tagColorKey: null,
+      startedAtMs: startMs,
+      endedAtMs: startMs + 10 * 60_000,
+      plannedSec: 25 * 60,
+      actualFocusSec: 10 * 60,
+      overtimeSec: 0,
+      pausedSec: 0,
+      status: "early_ended",
+      note: null,
+      interruptReasonId: null,
+      interruptReasonName: null,
+    };
+
+    const created: InterruptReason = {
+      id: "r-new",
+      name: "临时电话",
+      createdAtMs: 5000,
+      archivedAtMs: null,
+      sortOrder: 0,
+    };
+    const onCreateInterruptReason = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("该早退原因已存在"))
+      .mockResolvedValueOnce(created);
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+
+    render(
+      <SessionFormDialog
+        mode="edit"
+        open
+        session={earlySession}
+        tags={TAGS}
+        interruptReasons={[]}
+        onCreateInterruptReason={onCreateInterruptReason}
+        now={() => fixedNow}
+        onUpdate={onUpdate}
+        onRequestDelete={vi.fn()}
+        onClose={onClose}
+      />
+    );
+
+    // Section is visible even with 0 existing reasons
+    expect(screen.getByText("提前结束原因")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "未选择" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+
+    // Open inline creator and press Escape -> closes only inline box, not dialog
+    fireEvent.click(screen.getByRole("button", { name: "新增原因" }));
+    const addInput = screen.getByLabelText("新早退原因名称");
+    fireEvent.keyDown(addInput, { key: "Escape" });
+    expect(screen.queryByLabelText("新早退原因名称")).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Reopen, test error display, then succeed via Enter without submitting parent form
+    fireEvent.click(screen.getByRole("button", { name: "新增原因" }));
+    const retryInput = screen.getByLabelText("新早退原因名称");
+    fireEvent.change(retryInput, { target: { value: "临时电话" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "该早退原因已存在"
+    );
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(retryInput, { key: "Enter" });
+    await waitFor(() => {
+      expect(onCreateInterruptReason).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("button", { name: "临时电话" })).toHaveAttribute(
+        "aria-pressed",
+        "true"
+      );
+    });
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    // Save session with the newly created and auto-selected reason
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => {
+      expect(onUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: "sess-ee-empty",
+          interruptReasonId: "r-new",
+        })
+      );
+    });
+  });
+
+  it("hides inline reason creation when 12 active reasons cap is reached in edit mode", () => {
+    const startMs = new Date(2026, 11, 19, 9, 0, 0).getTime();
+    const fixedNow = startMs + 120 * 60_000;
+    const earlySession: FocusSession = {
+      id: "sess-ee-cap",
+      tagId: null,
+      tagName: null,
+      tagColorKey: null,
+      startedAtMs: startMs,
+      endedAtMs: startMs + 10 * 60_000,
+      plannedSec: 25 * 60,
+      actualFocusSec: 10 * 60,
+      overtimeSec: 0,
+      pausedSec: 0,
+      status: "early_ended",
+      note: null,
+      interruptReasonId: null,
+      interruptReasonName: null,
+    };
+    const fullReasons: InterruptReason[] = Array.from({ length: 12 }, (_, i) => ({
+      id: `r-${i}`,
+      name: `原因${i + 1}`,
+      createdAtMs: 1000 + i,
+      archivedAtMs: null,
+      sortOrder: i,
+    }));
+
+    render(
+      <SessionFormDialog
+        mode="edit"
+        open
+        session={earlySession}
+        tags={TAGS}
+        interruptReasons={fullReasons}
+        onCreateInterruptReason={vi.fn()}
+        now={() => fixedNow}
+        onUpdate={vi.fn()}
+        onRequestDelete={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText("已达 12 个上限")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "新增原因" })
+    ).not.toBeInTheDocument();
   });
 });

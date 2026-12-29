@@ -1,9 +1,17 @@
-import { useId, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { AlertCircle, Archive, Sparkles, TimerOff, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  Archive,
+  Plus,
+  Sparkles,
+  TimerOff,
+  Trash2,
+} from "lucide-react";
 import { CenterDialog } from "./CenterDialog";
 import { DatePicker } from "./DatePicker";
 import { TimePicker } from "./TimePicker";
+import { useAndroidBack } from "../hooks/useAndroidBack";
 import {
   formatClockTime,
   formatCompactDuration,
@@ -15,7 +23,9 @@ import { hapticConfirm, hapticTap } from "../lib/haptics";
 import { SNAPPY_TAP } from "../lib/motion";
 import {
   DEFAULT_QUICK_DURATIONS_MIN,
+  MAX_ACTIVE_INTERRUPT_REASONS,
   MAX_DURATION_MIN,
+  MAX_INTERRUPT_REASON_LEN,
   MAX_NOTE_LENGTH,
   MIN_DURATION_MIN,
   TAG_COLOR_VAR,
@@ -48,6 +58,7 @@ export type SessionFormDialogProps =
       session: FocusSession | null;
       tags: Tag[];
       interruptReasons?: InterruptReason[];
+      onCreateInterruptReason?: (name: string) => Promise<InterruptReason>;
       quickDurationsMin?: readonly number[];
       now?: () => number;
       onUpdate: (input: UpdateSessionInput) => Promise<void>;
@@ -164,6 +175,8 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
   } = props;
 
   const editingSession = mode === "edit" ? props.session : null;
+  const onCreateInterruptReason =
+    mode === "edit" ? props.onCreateInterruptReason : undefined;
   const interruptReasons = useMemo(
     () => (mode === "edit" ? props.interruptReasons ?? [] : []),
     [mode, props]
@@ -173,21 +186,6 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
     () => tags.filter((t) => t.archivedAtMs === null),
     [tags]
   );
-
-  const activeInterruptReasons = useMemo(
-    () => interruptReasons.filter((r) => r.archivedAtMs === null),
-    [interruptReasons]
-  );
-
-  const archivedCurrentReason = useMemo(() => {
-    if (!editingSession?.interruptReasonId) return null;
-    return (
-      interruptReasons.find(
-        (r) =>
-          r.id === editingSession.interruptReasonId && r.archivedAtMs !== null
-      ) ?? null
-    );
-  }, [editingSession, interruptReasons]);
 
   // Preserve an already-archived matter chip in edit mode so editing a note never drops it silently.
   const archivedCurrentTag = useMemo(() => {
@@ -210,6 +208,11 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
     buildInitialFormState(syncKey, props, activeTags, now)
   );
   const [submitting, setSubmitting] = useState(false);
+  const [inlineAddOpen, setInlineAddOpen] = useState(false);
+  const [newReasonName, setNewReasonName] = useState("");
+  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [creatingReason, setCreatingReason] = useState(false);
+  const [createdReasons, setCreatedReasons] = useState<InterruptReason[]>([]);
 
   // Sync form fields during render when opening or switching sessions so the dialog
   // never paints stale state from a previously opened record on its first frame.
@@ -219,7 +222,39 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
     } else {
       setFormState(buildInitialFormState(syncKey, props, activeTags, now));
     }
+    setInlineAddOpen(false);
+    setNewReasonName("");
+    setInlineError(null);
+    setCreatingReason(false);
+    setCreatedReasons([]);
   }
+
+  const mergedInterruptReasons = useMemo(() => {
+    if (createdReasons.length === 0) return interruptReasons;
+    const seen = new Set(interruptReasons.map((r) => r.id));
+    return [
+      ...interruptReasons,
+      ...createdReasons.filter((r) => !seen.has(r.id)),
+    ];
+  }, [interruptReasons, createdReasons]);
+
+  const activeInterruptReasons = useMemo(
+    () => mergedInterruptReasons.filter((r) => r.archivedAtMs === null),
+    [mergedInterruptReasons]
+  );
+
+  const archivedCurrentReason = useMemo(() => {
+    if (!editingSession?.interruptReasonId) return null;
+    return (
+      mergedInterruptReasons.find(
+        (r) =>
+          r.id === editingSession.interruptReasonId && r.archivedAtMs !== null
+      ) ?? null
+    );
+  }, [editingSession, mergedInterruptReasons]);
+
+  const isAtReasonCap =
+    activeInterruptReasons.length >= MAX_ACTIVE_INTERRUPT_REASONS;
 
   const {
     todayDateStr,
@@ -243,8 +278,63 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
   const dateId = useId();
   const timeId = useId();
   const durationId = useId();
+  const newReasonInputId = useId();
+  const inlineErrorId = useId();
   const noteId = useId();
   const errorId = useId();
+
+  const closeInlineAdd = useCallback(() => {
+    setInlineAddOpen(false);
+    setNewReasonName("");
+    setInlineError(null);
+  }, []);
+
+  useAndroidBack(
+    isDialogOpen &&
+      mode === "edit" &&
+      editingSession?.status === "early_ended" &&
+      !durationTouched &&
+      inlineAddOpen &&
+      !creatingReason,
+    closeInlineAdd
+  );
+
+  const handleInlineCreateReason = async () => {
+    if (!onCreateInterruptReason || creatingReason) return;
+    const trimmed = newReasonName.trim();
+    if (!trimmed) {
+      setInlineError("请输入早退原因名称");
+      return;
+    }
+    if (Array.from(trimmed).length > MAX_INTERRUPT_REASON_LEN) {
+      setInlineError(`早退原因不能超过 ${MAX_INTERRUPT_REASON_LEN} 个字符`);
+      return;
+    }
+    if (isAtReasonCap) {
+      setInlineError(
+        `最多保留 ${MAX_ACTIVE_INTERRUPT_REASONS} 个活跃早退原因，请先归档或删除后再添加`
+      );
+      return;
+    }
+    setCreatingReason(true);
+    setInlineError(null);
+    try {
+      const created = await onCreateInterruptReason(trimmed);
+      hapticConfirm();
+      setCreatedReasons((prev) =>
+        prev.some((r) => r.id === created.id) ? prev : [...prev, created]
+      );
+      patchForm({ selectedInterruptReasonId: created.id });
+      setNewReasonName("");
+      setInlineAddOpen(false);
+    } catch (err) {
+      setInlineError(
+        err instanceof Error ? err.message : "新增早退原因失败，请重试"
+      );
+    } finally {
+      setCreatingReason(false);
+    }
+  };
 
   const parsedDuration = useMemo(() => {
     if (!/^\d+$/.test(durationInput.trim())) return null;
@@ -425,7 +515,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
     <CenterDialog
       open={isDialogOpen}
       onClose={onClose}
-      dismissDisabled={submitting}
+      dismissDisabled={submitting || creatingReason}
       maxHeightClassName="max-h-[86dvh]"
       title={mode === "create" ? "补记专注" : "编辑专注记录"}
       footer={
@@ -437,7 +527,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
           {mode === "edit" && editingSession && (
             <motion.button
               type="button"
-              disabled={submitting}
+              disabled={submitting || creatingReason}
               whileTap={SNAPPY_TAP}
               onClick={() => {
                 hapticTap();
@@ -453,7 +543,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
           <div className="flex items-center gap-2">
             <motion.button
               type="button"
-              disabled={submitting}
+              disabled={submitting || creatingReason}
               whileTap={SNAPPY_TAP}
               onClick={() => {
                 hapticTap();
@@ -466,7 +556,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
             <motion.button
               type="submit"
               form={formId}
-              disabled={submitting}
+              disabled={submitting || creatingReason}
               whileTap={SNAPPY_TAP}
               className="inline-flex h-10 items-center justify-center rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover disabled:opacity-50 md:h-9 md:rounded-[8px] md:px-4"
             >
@@ -750,21 +840,31 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
         {mode === "edit" &&
           editingSession?.status === "early_ended" &&
           !durationTouched &&
-          (activeInterruptReasons.length > 0 || archivedCurrentReason !== null) && (
+          (activeInterruptReasons.length > 0 ||
+            archivedCurrentReason !== null ||
+            Boolean(onCreateInterruptReason)) && (
             <fieldset className="border-0 p-0">
-              <legend className="text-xs font-medium text-text-secondary">
-                提前结束原因
-              </legend>
+              <div className="flex items-baseline justify-between gap-2">
+                <legend className="text-xs font-medium text-text-secondary">
+                  提前结束原因
+                </legend>
+                {onCreateInterruptReason && isAtReasonCap && (
+                  <span className="text-xs text-text-muted">
+                    已达 {MAX_ACTIVE_INTERRUPT_REASONS} 个上限
+                  </span>
+                )}
+              </div>
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
                 <motion.button
                   type="button"
+                  disabled={submitting || creatingReason}
                   whileTap={SNAPPY_TAP}
                   onClick={() => {
                     hapticTap();
                     patchForm({ selectedInterruptReasonId: null });
                   }}
                   aria-pressed={selectedInterruptReasonId === null}
-                  className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
+                  className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs transition-colors duration-150 disabled:opacity-50 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                     selectedInterruptReasonId === null
                       ? "bg-accent font-semibold text-accent-fg"
                       : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
@@ -779,6 +879,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
                     <motion.button
                       key={reason.id}
                       type="button"
+                      disabled={submitting || creatingReason}
                       title={reason.name}
                       whileTap={SNAPPY_TAP}
                       onClick={() => {
@@ -786,7 +887,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
                         patchForm({ selectedInterruptReasonId: reason.id });
                       }}
                       aria-pressed={active}
-                      className={`inline-flex min-h-[36px] max-w-[160px] items-center rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
+                      className={`inline-flex min-h-[36px] max-w-[160px] items-center rounded-full px-3 text-xs transition-colors duration-150 disabled:opacity-50 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                         active
                           ? "bg-accent font-semibold text-accent-fg"
                           : "bg-surface-sunken font-medium text-text-secondary hover:text-text"
@@ -800,6 +901,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
                 {archivedCurrentReason && (
                   <motion.button
                     type="button"
+                    disabled={submitting || creatingReason}
                     title={`${archivedCurrentReason.name}（已归档）`}
                     whileTap={SNAPPY_TAP}
                     onClick={() => {
@@ -811,7 +913,7 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
                     aria-pressed={
                       selectedInterruptReasonId === archivedCurrentReason.id
                     }
-                    className={`inline-flex min-h-[36px] max-w-[168px] items-center gap-1.5 rounded-full px-3 text-xs transition-colors duration-150 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
+                    className={`inline-flex min-h-[36px] max-w-[168px] items-center gap-1.5 rounded-full px-3 text-xs transition-colors duration-150 disabled:opacity-50 md:min-h-[30px] md:rounded-[6px] md:px-2.5 ${
                       selectedInterruptReasonId === archivedCurrentReason.id
                         ? "bg-accent font-semibold text-accent-fg"
                         : "border border-border bg-surface font-medium text-text-muted hover:text-text-secondary"
@@ -827,7 +929,101 @@ export function SessionFormDialog(props: SessionFormDialogProps) {
                     </span>
                   </motion.button>
                 )}
+
+                {onCreateInterruptReason && !isAtReasonCap && !inlineAddOpen && (
+                  <motion.button
+                    type="button"
+                    disabled={submitting || creatingReason}
+                    whileTap={SNAPPY_TAP}
+                    onClick={() => {
+                      hapticTap();
+                      setInlineError(null);
+                      setInlineAddOpen(true);
+                    }}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-dashed border-border-strong bg-surface-raised px-3 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-accent-subtle hover:text-text disabled:opacity-50 md:min-h-[30px] md:rounded-[6px] md:px-2.5"
+                  >
+                    <Plus
+                      className="h-3.5 w-3.5"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />
+                    <span>新增原因</span>
+                  </motion.button>
+                )}
               </div>
+
+              {onCreateInterruptReason && inlineAddOpen && (
+                <div className="mt-3 flex flex-col gap-2">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor={newReasonInputId} className="sr-only">
+                      新早退原因名称
+                    </label>
+                    <input
+                      id={newReasonInputId}
+                      type="text"
+                      autoFocus
+                      disabled={creatingReason}
+                      value={newReasonName}
+                      maxLength={MAX_INTERRUPT_REASON_LEN}
+                      onChange={(e) => {
+                        setNewReasonName(e.target.value);
+                        if (inlineError) setInlineError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void handleInlineCreateReason();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          e.nativeEvent.stopPropagation();
+                          closeInlineAdd();
+                        }
+                      }}
+                      placeholder={`输入原因（最多 ${MAX_INTERRUPT_REASON_LEN} 字）`}
+                      aria-invalid={inlineError ? "true" : "false"}
+                      aria-describedby={inlineError ? inlineErrorId : undefined}
+                      className={`h-11 min-w-0 flex-1 rounded-md border bg-surface px-3 text-sm text-text transition-colors duration-150 placeholder:text-text-muted md:h-9 md:rounded-[8px] ${
+                        inlineError
+                          ? "border-danger-border"
+                          : "border-border-strong focus:border-text"
+                      }`}
+                      style={{ boxShadow: "var(--shadow-inset)" }}
+                    />
+                    <motion.button
+                      type="button"
+                      disabled={creatingReason || !newReasonName.trim()}
+                      whileTap={SNAPPY_TAP}
+                      onClick={() => void handleInlineCreateReason()}
+                      className="inline-flex h-11 shrink-0 items-center justify-center rounded-full bg-accent px-4 text-xs font-semibold text-accent-fg transition-colors duration-150 hover:bg-accent-hover disabled:opacity-50 md:h-9 md:rounded-[8px] md:px-3.5"
+                    >
+                      {creatingReason ? "添加中…" : "添加"}
+                    </motion.button>
+                    <motion.button
+                      type="button"
+                      disabled={creatingReason}
+                      whileTap={SNAPPY_TAP}
+                      onClick={() => {
+                        hapticTap();
+                        closeInlineAdd();
+                      }}
+                      className="inline-flex h-11 shrink-0 items-center justify-center rounded-full px-2.5 text-xs font-medium text-text-secondary transition-colors duration-150 hover:text-text md:h-9 md:rounded-[8px]"
+                    >
+                      取消
+                    </motion.button>
+                  </div>
+                  {inlineError && (
+                    <p
+                      id={inlineErrorId}
+                      role="alert"
+                      className="text-xs font-medium text-danger-fg"
+                    >
+                      {inlineError}
+                    </p>
+                  )}
+                </div>
+              )}
             </fieldset>
           )}
 

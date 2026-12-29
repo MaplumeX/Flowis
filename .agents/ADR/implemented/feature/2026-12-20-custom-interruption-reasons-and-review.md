@@ -35,7 +35,7 @@ Flowis provides an opt-in, user-defined **interruption reasons** entity spanning
 
 ### 4. History, editing, filtering, and `#stats` review
 - `SessionTimeline` displays `提前结束 · <原因>` (truncated with `title`) when present.
-- `SessionFormDialog` (`mode="edit"`) allows selecting, changing, clearing, or retaining an already-archived reason on `early_ended` records; explicitly editing duration to normalize a record to `completed` clears `interrupt_reason_id` and warns the user.
+- `SessionFormDialog` (`mode="edit"`) allows selecting, changing, clearing, inline-creating (`+ 新增原因`, even when 0 active reasons exist), or retaining an already-archived reason on `early_ended` records; explicitly editing duration to normalize a record to `completed` clears `interrupt_reason_id` and warns the user.
 - `HistoryFilterDialog` adds an `早退原因` filter (`全部`, `未记录原因` / `__none__`, active reasons, and archived reasons with history). Choosing a reason auto-scopes `statusFilter = "early_ended"`, while switching status to `completed` or `overtime` clears the reason filter.
 - `StatsView` renders a conditional `早退原因` card (`StatsInterruptBreakdown`) below `会话状态` whenever the selected period has `earlyEndedCount > 0`. Named reasons sort descending by count then duration, with `未记录原因` (`__none__`) placed last so counts reconcile 100% with `earlyEndedCount`. Clicking any row pushes `#history` with `statusFilter = "early_ended"` + reason ID *(evolved from all-time scope to carry the active period range and matter filter in [the enhanced focus statistics decision](2026-12-23-enhanced-focus-statistics.md))*.
 
